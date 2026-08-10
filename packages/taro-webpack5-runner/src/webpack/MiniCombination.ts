@@ -5,6 +5,8 @@ import {
   getMiniOutputConfig
 } from '@tarojs/runner-utils/bundler/config/MiniCombination'
 
+import { SHARED_GLOBAL_ASYNC } from '../shared-runtime/constants'
+import { REG_SHARED_REACT, shouldShareExternal } from '../shared-runtime/externals'
 import { componentConfig } from '../utils/component'
 import { BuildNativePlugin } from './BuildNativePlugin'
 import { Combination } from './Combination'
@@ -30,7 +32,22 @@ export class MiniCombination extends Combination<IMiniBuildConfig> {
       createBuildNativePlugin: () => BuildNativePlugin.getPlugin(this),
       createMiniPlugin: () => new MiniWebpackPlugin(this),
       createMiniModule: () => new MiniWebpackModule(this),
-      componentConfig
+      componentConfig,
+      getOptimization: () => this.getOptimization(Boolean(config.sharedRuntime)),
+      mergeChain: (chain, merged) => {
+        const { sharedRuntime = false, sharedRuntimeExtraPackages = [], globalObject = 'wx' } = config
+        // 共享运行时（split）：把 Taro/React 运行时 external 到全局，产物里不再含这些包，
+        // 由运行时核（同步核 + 异步核）在加载时挂到平台全局对象供业务包读取。
+        const sharedExternals: any[] = sharedRuntime
+          ? [({ request }, cb) => {
+            if (shouldShareExternal(request, sharedRuntimeExtraPackages)) {
+              return cb(null, `${globalObject}.${SHARED_GLOBAL_ASYNC}[${JSON.stringify(request)}]`)
+            }
+            cb()
+          }]
+          : []
+        chain.merge({ ...merged, externals: sharedExternals })
+      }
     })
   }
 
@@ -52,7 +69,19 @@ export class MiniCombination extends Combination<IMiniBuildConfig> {
     return getMiniAliasConfig(this.config)
   }
 
-  getOptimization () {
-    return getMiniOptimizationConfig()
+  getOptimization (sharedRuntime = false) {
+    const optimization = getMiniOptimizationConfig()
+    if (!sharedRuntime) return optimization
+
+    const { cacheGroups } = optimization.splitChunks
+    const vendorsTest = cacheGroups.vendors.test
+    cacheGroups.vendors.test = module => {
+      // sharedRuntime 下 react 全家桶已 external，从 vendors 剔出，避免产出空 chunk
+      if (REG_SHARED_REACT.test(module.rawRequest || '')) return false
+      return vendorsTest(module)
+    }
+    // sharedRuntime 下 @tarojs/* 已 external，不再产出 taro chunk
+    delete cacheGroups.taro
+    return optimization
   }
 }
