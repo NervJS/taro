@@ -3,6 +3,8 @@ import { runMiniBuild } from '@tarojs/runner-utils/bundler/runner'
 import Prebundle from '@tarojs/webpack5-prebundle'
 import webpack from 'webpack'
 
+import { buildSharedRuntime } from './shared-runtime/build-shared-runtime'
+import { warnTopLevelImperativeApi } from './shared-runtime/scan-imperative-api'
 import { MiniCombination } from './webpack/MiniCombination'
 
 import type { Configuration, Stats } from 'webpack'
@@ -33,9 +35,17 @@ export default async function build (appPath: string, rawConfig: IMiniBuildConfi
     console.warn(chalk.yellow('依赖预编译失败，已经为您跳过预编译步骤，但是编译速度可能会受到影响。'))
   }
 
+  const config = combination.config
   return runMiniBuild<Stats, Configuration>({
-    config: combination.config,
+    config,
     bundlerConfig: combination.chain.toConfig(),
-    createCompiler: cfg => webpack(cfg)
+    createCompiler: cfg => webpack(cfg),
+    beforeFinish: async () => {
+      if (!config.sharedRuntime) return
+      // 编译期扫描业务源码顶层命令式 API 同步调用，告警不阻断
+      warnTopLevelImperativeApi(combination.sourceDir)
+      // 主构建成功后产出同步核 + 异步子包到 dist
+      await buildSharedRuntime(combination)
+    }
   })
 }
