@@ -21,6 +21,7 @@ import { sources } from 'webpack'
 import EntryDependency from 'webpack/lib/dependencies/EntryDependency'
 
 import TaroSingleEntryDependency from '../dependencies/TaroSingleEntryDependency'
+import { SHARED_GLOBAL_ASYNC } from '../shared-runtime/constants'
 import { componentConfig } from '../utils/component'
 import { getChunkEntryModule, getChunkIdOrName } from '../utils/webpack'
 import TaroLoadChunksPlugin from './TaroLoadChunksPlugin'
@@ -109,6 +110,26 @@ export default class TaroMiniPlugin extends BaseMiniPlugin<MiniCombination, IOpt
         })
       }
     })
+  }
+
+  getEntryLoaderConfig (
+    miniType: META_TYPE,
+    entryName: string,
+    resourcePath: string
+  ): { loaderName: string, options: Record<string, any> } | null {
+    const resolved = super.getEntryLoaderConfig(miniType, entryName, resourcePath)
+    if (!resolved || !this.options.combination.config.sharedRuntime) return resolved
+    if (miniType !== META_TYPE.ENTRY && miniType !== META_TYPE.PAGE) return resolved
+
+    // 共享运行时（split）：透传业务包身份和共享全局键名，供 app/page loader 注入多包 App 隔离。
+    const sharedRuntimePkgId = this.currentCompiler?.options.output?.chunkLoadingGlobal || 'webpackJsonp'
+    resolved.options = {
+      ...resolved.options,
+      sharedRuntime: true,
+      sharedRuntimePkgId,
+      sharedRuntimeGlobalKey: SHARED_GLOBAL_ASYNC
+    }
+    return resolved
   }
 
   protected async onProcessAssetsAdditional (compilation: Compilation, compiler: Compiler) {
