@@ -278,7 +278,7 @@ export default class SubPackageIndiePlugin {
         if (indieMatch.isMainPackageRoot) {
           return {
             ...context,
-            importStatement: `@import ${JSON.stringify(urlToRequest('./app' + this.options.fileType.style))};\n`,
+            importStatement: this.buildMainRootAppStyleImport(page.name, indieMatch.root),
             shouldSkip: false,
             isMainPackageRoot: true,
           }
@@ -295,7 +295,7 @@ export default class SubPackageIndiePlugin {
       if (indieMatch.isMainPackageRoot) {
         return {
           ...context,
-          importStatement: `@import ${JSON.stringify(urlToRequest('./app' + this.options.fileType.style))};\n`,
+          importStatement: this.buildMainRootAppStyleImport(page.name, indieMatch.root),
           shouldSkip: false,
           isMainPackageRoot: true,
         }
@@ -303,6 +303,34 @@ export default class SubPackageIndiePlugin {
 
       return context
     })
+  }
+
+  /**
+   * mainPackageRoot 页面/组件 wxss 里 @import app 样式的语句。
+   * app 样式随 runtime chunks 落在归一化后的 mainPackageRoot，需按页面产物目录重算相对路径。
+   */
+  buildMainRootAppStyleImport (pageName: string, root: string): string {
+    const styleExt = this.options.fileType.style
+    const rel = path.posix.relative(path.posix.dirname(`${pageName}${styleExt}`), `${root}/app${styleExt}`)
+    return `@import ${JSON.stringify(urlToRequest(rel))};\n`
+  }
+
+  /**
+   * 生成注入 app.js 的递归组件注册函数。共享运行时下 @tarojs/runtime 被 external，
+   * 需在遍历 webpack 模块前先从共享全局读取 createRecursiveComponentConfig。
+   */
+  buildRecursiveComponentRegistrarExpr (): string {
+    const sharedRuntime = !!this.options.combination.config.sharedRuntime
+    let sharedLookup = ''
+    if (sharedRuntime) {
+      const globalObject = this.options.combination.config.output?.globalObject || 'wx'
+      const globalKey = this.options.combination.sharedRuntimeGlobalKey
+      const g = `${globalObject}[${JSON.stringify(globalKey)}]`
+      sharedLookup =
+        `var g=typeof ${globalObject}!=="undefined"?${g}:undefined;` +
+        `if(g&&g["@tarojs/runtime"]&&typeof g["@tarojs/runtime"].createRecursiveComponentConfig==="function"){createRecursiveComponentConfig=g["@tarojs/runtime"].createRecursiveComponentConfig;}`
+    }
+    return `(typeof globalThis.__taroRegisterRecursiveComponent==="function"||(globalThis.__taroRegisterRecursiveComponent=function(componentName,forceCustomWrapper){let createRecursiveComponentConfig;${sharedLookup}if(typeof createRecursiveComponentConfig!=="function"){const cache=__webpack_require__.c||{};for(const key in cache){const exports=cache[key]&&cache[key].exports;if(exports&&typeof exports.createRecursiveComponentConfig==="function"){createRecursiveComponentConfig=exports.createRecursiveComponentConfig;break;}}}if(typeof createRecursiveComponentConfig!=="function"){const modules=__webpack_require__.m||{};for(const moduleId in modules){const moduleFactory=modules[moduleId];if(!moduleFactory||typeof moduleFactory!=="function")continue;const source=String(moduleFactory);if(source.indexOf("createRecursiveComponentConfig")===-1)continue;const exports=__webpack_require__(moduleId);if(exports&&typeof exports.createRecursiveComponentConfig==="function"){createRecursiveComponentConfig=exports.createRecursiveComponentConfig;break;}}}if(typeof createRecursiveComponentConfig!=="function"){throw new Error("Cannot find createRecursiveComponentConfig in webpack modules");}Component(createRecursiveComponentConfig(componentName,forceCustomWrapper));}))`
   }
 
   getRootRelativePath (fromPath: string, root: string, targetPath: string) {
@@ -1273,7 +1301,7 @@ registerRecursiveComponent(${args.join(', ')})
     if (appJsContent) {
       const { RawSource } = compiler.webpack.sources
       const originalSource = String((appJsContent as any).source?.() || String(appJsContent))
-      const registrarExpr = `(typeof globalThis.__taroRegisterRecursiveComponent==="function"||(globalThis.__taroRegisterRecursiveComponent=function(componentName,forceCustomWrapper){const cache=__webpack_require__.c||{};let createRecursiveComponentConfig;for(const key in cache){const exports=cache[key]&&cache[key].exports;if(exports&&typeof exports.createRecursiveComponentConfig==="function"){createRecursiveComponentConfig=exports.createRecursiveComponentConfig;break;}}if(typeof createRecursiveComponentConfig!=="function"){const modules=__webpack_require__.m||{};for(const moduleId in modules){const moduleFactory=modules[moduleId];if(!moduleFactory||typeof moduleFactory!=="function")continue;const source=String(moduleFactory);if(source.indexOf("createRecursiveComponentConfig")===-1)continue;const exports=__webpack_require__(moduleId);if(exports&&typeof exports.createRecursiveComponentConfig==="function"){createRecursiveComponentConfig=exports.createRecursiveComponentConfig;break;}}}if(typeof createRecursiveComponentConfig!=="function"){throw new Error("Cannot find createRecursiveComponentConfig in webpack modules");}Component(createRecursiveComponentConfig(componentName,forceCustomWrapper));}))`
+      const registrarExpr = this.buildRecursiveComponentRegistrarExpr()
       let patchedSource = originalSource
 
       if (/,\s*exports\.taroApp\s*=/.test(patchedSource)) {
