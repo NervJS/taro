@@ -62,6 +62,14 @@ export default class TaroMiniPlugin extends BaseMiniPlugin<MiniCombination, IOpt
     return componentConfig
   }
 
+  applySubPackageIndiePlugin () {
+    super.applySubPackageIndiePlugin()
+    if (this.options.newBlended && this.subPackageIndiePlugin) {
+      // 供主构建结束后的 buildSharedRuntime 读取 mainPackageRoots，把同步核拷进各自包含分包。
+      this.options.combination.subPackageIndiePlugin = this.subPackageIndiePlugin
+    }
+  }
+
   protected getTemplateDir () {
     return path.resolve(__dirname, '..', 'template')
   }
