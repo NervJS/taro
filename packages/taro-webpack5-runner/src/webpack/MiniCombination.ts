@@ -35,12 +35,19 @@ export class MiniCombination extends Combination<IMiniBuildConfig> {
       componentConfig,
       getOptimization: () => this.getOptimization(Boolean(config.sharedRuntime)),
       mergeChain: (chain, merged) => {
-        const { sharedRuntime = false, sharedRuntimeExtraPackages = [], globalObject = 'wx' } = config
+        const {
+          sharedRuntime = false,
+          sharedRuntimeExtraPackages = [],
+          sharedRuntimeSyncExtraPackages = [],
+          globalObject = 'wx'
+        } = config
+        // 两类 extraPackages 都属于共享 external 清单，执行时机差异只体现在同步核/异步核 entry 归属。
+        const allExtraPackages = [...sharedRuntimeExtraPackages, ...sharedRuntimeSyncExtraPackages]
         // 共享运行时（split）：把 Taro/React 运行时 external 到全局，产物里不再含这些包，
         // 由运行时核（同步核 + 异步核）在加载时挂到平台全局对象供业务包读取。
         const sharedExternals: any[] = sharedRuntime
           ? [({ request }, cb) => {
-            if (shouldShareExternal(request, sharedRuntimeExtraPackages)) {
+            if (shouldShareExternal(request, allExtraPackages)) {
               return cb(null, `${globalObject}.${SHARED_GLOBAL_ASYNC}[${JSON.stringify(request)}]`)
             }
             cb()
