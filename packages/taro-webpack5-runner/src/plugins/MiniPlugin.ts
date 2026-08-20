@@ -129,7 +129,7 @@ export default class TaroMiniPlugin extends BaseMiniPlugin<MiniCombination, IOpt
     if (!resolved || !this.options.combination.config.sharedRuntime) return resolved
     if (miniType !== META_TYPE.ENTRY && miniType !== META_TYPE.PAGE) return resolved
 
-    // 共享运行时（split）：透传业务包身份和共享全局键名，供 app/page loader 注入多包 App 隔离。
+    // 共享运行时（split 模式）：透传业务包身份和共享全局键名，供 app/page loader 注入多包 App 隔离。
     const sharedRuntimePkgId = this.currentCompiler?.options.output?.chunkLoadingGlobal || 'webpackJsonp'
     resolved.options = {
       ...resolved.options,
