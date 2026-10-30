@@ -21,6 +21,7 @@ import { urlToRequest } from 'loader-utils'
 import { SyncHook, SyncWaterfallHook } from 'tapable'
 
 import AsyncSubPackagePlugin from './asyncSubPackagePlugin'
+import { assertDeclaredPages } from './asyncSubPackageRules'
 import { validatePrerenderPages } from './prerender'
 import SubPackageIndiePlugin, { subPackageIndieCustomWrapperRootsKey } from './subPackageIndiePlugin'
 import {
@@ -224,12 +225,14 @@ export abstract class BaseMiniPlugin<
   applyAsyncSubPackagePlugin (compiler: any) {
     if (!this.subPackageIndiePlugin) { return }
     const asyncRootMap = this.subPackageIndiePlugin.getAsyncSubPackageRootMap()
-    if (asyncRootMap.size === 0 && !this.asyncSubPackagePlugin) { return }
+    const asyncRules = this.subPackageIndiePlugin.getAsyncSubPackageRules()
+    if (asyncRootMap.size === 0 && asyncRules.length === 0 && !this.asyncSubPackagePlugin) { return }
 
     if (!this.asyncSubPackagePlugin) {
       this.asyncSubPackagePlugin = new AsyncSubPackagePlugin(this)
     }
     this.asyncSubPackagePlugin.updateAsyncRootMap(asyncRootMap)
+    this.asyncSubPackagePlugin.updateAsyncRules(asyncRules)
     this.asyncSubPackagePlugin.updateAsyncRuntimeRoots(this.subPackageIndiePlugin.getAsyncSubPackageRuntimeRoots())
     this.asyncSubPackagePlugin.apply(compiler)
   }
@@ -666,10 +669,10 @@ export abstract class BaseMiniPlugin<
       throw new Error('缺少 app 全局配置文件，请检查！')
     }
 
-    const appPages = this.appConfig.pages
-    if (!appPages || !appPages.length) {
-      throw new Error('全局配置缺少 pages 字段，请检查！')
-    }
+    const appPages = this.appConfig.pages || []
+    assertDeclaredPages(this.appConfig, {
+      allowEmptyMainPages: this.isWeappSubPackageIndieEnabled(),
+    })
 
     if (!this.isWatch && this.options.logger?.quiet === false) {
       printLog(processTypeEnum.COMPILE, '发现入口', this.getShowPath(this.appEntry))

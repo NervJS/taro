@@ -6,6 +6,7 @@ import postcss from 'postcss'
 import { createAsyncCommonChunkName, getAsyncRootAssetNames, getAsyncRootForModule, getSingleAsyncRootForModules, getSourceRootForResource, normalizePathForAsyncSubPackage } from './asyncSubPackage'
 
 import type { SubPackage } from '@tarojs/taro'
+import type { NormalizedAsyncSubPackageRule } from './asyncSubPackageRules'
 import type { BaseMiniPlugin } from './miniPlugin'
 import type { AsyncSubPackageRuntimeRoot } from './subPackageIndiePlugin'
 
@@ -214,6 +215,7 @@ export default class AsyncSubPackagePlugin {
   miniPlugin: TaroMiniPlugin
   asyncRootMap: Map<string, string> = new Map()
   asyncRuntimeRoots: AsyncSubPackageRuntimeRoot[] = []
+  asyncRules: NormalizedAsyncSubPackageRule[] = []
   private appliedCompilers: WeakSet<Compiler> = new WeakSet()
   private miniHooksApplied = false
   private asyncModuleCache = new WeakMap<any, string | null | undefined>()
@@ -231,6 +233,10 @@ export default class AsyncSubPackagePlugin {
   updateAsyncRootMap (asyncRootMap: Map<string, string>) {
     this.asyncRootMap = new Map(asyncRootMap)
     this.asyncRuntimeRoots = Array.from(asyncRootMap.entries()).map(([sourceRoot, asyncRoot]) => ({ sourceRoot, asyncRoot }))
+  }
+
+  updateAsyncRules (asyncRules: NormalizedAsyncSubPackageRule[]) {
+    this.asyncRules = asyncRules
   }
 
   updateAsyncRuntimeRoots (asyncRuntimeRoots: AsyncSubPackageRuntimeRoot[]) {
