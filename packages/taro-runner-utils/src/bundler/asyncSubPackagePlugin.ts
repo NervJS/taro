@@ -725,10 +725,10 @@ export default class AsyncSubPackagePlugin {
     const publicPath = RuntimeGlobals?.publicPath
     if (!loadScript || !ensureChunkHandlers || !getChunkScriptFilename || !publicPath || !RuntimeModule) return
 
-    const sharedRuntimeGate: SharedRuntimeGate | null = this.miniPlugin.options.combination.config.sharedRuntime
+    const sharedRuntimeGate: SharedRuntimeGate | null = this.miniPlugin.options.combination?.config?.sharedRuntime
       ? {
-        globalObject: this.miniPlugin.options.combination.config.output?.globalObject || 'wx',
-        globalKey: this.miniPlugin.options.combination.sharedRuntimeGlobalKey,
+        globalObject: this.miniPlugin.options.combination?.config?.output?.globalObject || 'wx',
+        globalKey: this.miniPlugin.options.combination?.sharedRuntimeGlobalKey,
       }
       : null
     const MiniAsyncSubPackageRuntimeModule = createMiniAsyncSubPackageRuntimeModuleClass(
