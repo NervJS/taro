@@ -5,7 +5,7 @@ import {
   getMiniOutputConfig
 } from '@tarojs/runner-utils/bundler/config/MiniCombination'
 
-import { SHARED_GLOBAL_ASYNC } from '../shared-runtime/constants'
+import { SHARED_ASYNC_ROOT, SHARED_GLOBAL_ASYNC } from '../shared-runtime/constants'
 import { REG_SHARED_REACT, shouldShareExternal } from '../shared-runtime/externals'
 import { componentConfig } from '../utils/component'
 import { BuildNativePlugin } from './BuildNativePlugin'
@@ -25,6 +25,7 @@ export class MiniCombination extends Combination<IMiniBuildConfig> {
   // 供主构建结束后的 buildSharedRuntime 读取 mainPackageRoots(把同步核拷进每个 mainPackageRoot 实现自包含)。
   subPackageIndiePlugin?: SubPackageIndiePlugin
   readonly sharedRuntimeGlobalKey = SHARED_GLOBAL_ASYNC
+  readonly sharedRuntimeAsyncRoot = SHARED_ASYNC_ROOT
   optimizeMainPackage: { enable?: boolean | undefined, exclude?: any[] | undefined } = {
     enable: true
   }
