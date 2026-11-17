@@ -21,8 +21,9 @@ import { urlToRequest } from 'loader-utils'
 import { SyncHook, SyncWaterfallHook } from 'tapable'
 
 import AsyncSubPackagePlugin from './asyncSubPackagePlugin'
-import { assertDeclaredPages } from './asyncSubPackageRules'
+import { normalizeAsyncSubPackageRules } from './asyncSubPackageConfig'
 import { validatePrerenderPages } from './prerender'
+import { assertDeclaredPages } from './subpackagePageHelpers'
 import SubPackageIndiePlugin, { subPackageIndieCustomWrapperRootsKey } from './subPackageIndiePlugin'
 import {
   computeForceCustomWrapperForIndependentPackage,
@@ -143,6 +144,7 @@ export abstract class BaseMiniPlugin<
   loadChunksPlugin: any
   subPackageIndiePlugin: SubPackageIndiePlugin | null = null
   asyncSubPackagePlugin: AsyncSubPackagePlugin | null = null
+  private warnedIgnoredAsyncSubPackages = false
   protected currentCompiler: any
 
   constructor (options: IBaseMiniPluginOptions<TCombination>) {
@@ -223,17 +225,43 @@ export abstract class BaseMiniPlugin<
   }
 
   applyAsyncSubPackagePlugin (compiler: any) {
-    if (!this.subPackageIndiePlugin) { return }
-    const asyncRootMap = this.subPackageIndiePlugin.getAsyncSubPackageRootMap()
-    const asyncRules = this.subPackageIndiePlugin.getAsyncSubPackageRules()
-    if (asyncRootMap.size === 0 && asyncRules.length === 0 && !this.asyncSubPackagePlugin) { return }
+    const asyncRootMap = new Map<string, string>()
+    if (this.subPackageIndiePlugin) {
+      for (const [sourceRoot, asyncRoot] of this.subPackageIndiePlugin.getAsyncSubPackageRootMap()) {
+        asyncRootMap.set(sourceRoot, asyncRoot)
+      }
+    }
 
+    const rawRules: unknown = (this.appConfig as any)?.asyncSubPackages
+    const asyncRules = Array.isArray(rawRules) && rawRules.length > 0
+      ? normalizeAsyncSubPackageRules(rawRules as any, { reservedRoots: [this.options.combination.sharedRuntimeAsyncRoot] })
+      : []
+
+    if (asyncRootMap.size > 0 && asyncRules.length > 0) {
+      throw new Error('[taro asyncSubPackage] 不允许同时使用旧的 subPackageIndie 异步配置与顶层 asyncSubPackages，请统一使用顶层 asyncSubPackages。')
+    }
+
+    if (asyncRootMap.size === 0 && asyncRules.length === 0 && !this.asyncSubPackagePlugin) { return }
     if (!this.asyncSubPackagePlugin) {
       this.asyncSubPackagePlugin = new AsyncSubPackagePlugin(this)
     }
     this.asyncSubPackagePlugin.updateAsyncRootMap(asyncRootMap)
     this.asyncSubPackagePlugin.updateAsyncRules(asyncRules)
-    this.asyncSubPackagePlugin.updateAsyncRuntimeRoots(this.subPackageIndiePlugin.getAsyncSubPackageRuntimeRoots())
+
+    const legacyRuntimeRoots = this.subPackageIndiePlugin
+      ? this.subPackageIndiePlugin.getAsyncSubPackageRuntimeRoots()
+      : []
+    if (asyncRules.length > 0) {
+      // 新文件规则没有 subPackageIndie 布局时，以业务输出根为 require.async 锚点。
+      const known = new Set(legacyRuntimeRoots.map(item => item.asyncRoot))
+      const added = Array.from(new Set(asyncRules.flatMap(rule => rule.roots)))
+        .filter(root => !known.has(root))
+        .map(root => ({ sourceRoot: '', asyncRoot: root }))
+      this.asyncSubPackagePlugin.updateAsyncRuntimeRoots([...legacyRuntimeRoots, ...added])
+    } else {
+      this.asyncSubPackagePlugin.updateAsyncRuntimeRoots(legacyRuntimeRoots)
+    }
+
     this.asyncSubPackagePlugin.apply(compiler)
   }
 
@@ -658,8 +686,14 @@ export abstract class BaseMiniPlugin<
       await modifyAppConfig(appConfig)
     }
     if (!this.isWeappSubPackageIndieEnabled()) {
+      const ignored = Array.isArray((appConfig as any).asyncSubPackages) && (appConfig as any).asyncSubPackages.length > 0
+      if (ignored && !this.warnedIgnoredAsyncSubPackages) {
+        this.warnedIgnoredAsyncSubPackages = true
+        printLog(processTypeEnum.WARNING, 'asyncSubPackages', '当前平台或构建模式不支持 asyncSubPackages，配置将被忽略。请使用微信小程序 weapp + --new-blended。')
+      }
       delete appConfig.forceCustomWrapper
       delete appConfig.subPackageIndie
+      delete (appConfig as any).asyncSubPackages
     }
     return appConfig as AppConfig
   }
@@ -1175,7 +1209,7 @@ export abstract class BaseMiniPlugin<
 
     config = this.hooks.modifyConfig.call(config, componentName)
 
-    const unofficialConfigs = ['enableShareAppMessage', 'enableShareTimeline', 'enablePageMeta', 'components', 'forceCustomWrapper', 'subPackageIndie']
+    const unofficialConfigs = ['enableShareAppMessage', 'enableShareTimeline', 'enablePageMeta', 'components', 'forceCustomWrapper', 'subPackageIndie', 'asyncSubPackages']
     unofficialConfigs.forEach(item => {
       delete config[item]
     })
