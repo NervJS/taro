@@ -5,10 +5,6 @@ import { urlToRequest } from 'loader-utils'
 
 import { addRequireToSourceWith } from './loadChunks'
 import {
-  collectDeclaredPagePaths,
-  normalizeAsyncSubPackageRules,
-} from './asyncSubPackageRules'
-import {
   type BaseMiniPlugin,
   type IBaseMiniPluginResolvedOptions,
   baseCompName,
@@ -19,7 +15,6 @@ import {
 
 import type { RecursiveTemplate, UnRecursiveTemplate } from '@tarojs/shared/dist/template'
 import type { AppConfig, Config } from '@tarojs/taro'
-import type { NormalizedAsyncSubPackageRule } from './asyncSubPackageRules'
 
 type Compilation = any
 type Compiler = any
@@ -30,16 +25,11 @@ export const subPackageIndieCustomWrapperRootsKey = '__taroSubPackageIndieCustom
 
 export type SubPackageIndieConfig = NonNullable<AppConfig['subPackageIndie']>[number]
 export type NormalizedSubPackageIndieConfig = {
-  /** async-only 模式下为 null */
-  mainPackageRoot: string | null
+  mainPackageRoot: string
   subPackageRoots: string[]
   disableRecursiveComponentRoots: Set<string>
-  /** 旧模式：sourceRoot -> asyncRoot */
+  /** sourceRoot -> asyncRoot */
   asyncSubPackageRootMap: Map<string, string>
-  /** 是否 async-only 模式 */
-  asyncOnly: boolean
-  /** async-only 模式：异步归属规则 */
-  asyncRules: NormalizedAsyncSubPackageRule[]
 }
 export type AsyncSubPackageRuntimeRoot = {
   sourceRoot: string
@@ -383,23 +373,10 @@ export default class SubPackageIndiePlugin {
     }
 
     const appPages = new Set(appConfig?.pages || [])
-    const declaredPages = collectDeclaredPagePaths(appConfig)
 
     this.subPackageIndieConfigsCache = subPackageIndie.map(({ mainPackageRoot, subPackageRoots = [] }: SubPackageIndieConfig) => {
       if (mainPackageRoot == null) {
-        const asyncRules = normalizeAsyncSubPackageRules(
-          subPackageRoots as any,
-          declaredPages,
-          { reservedRoots: [this.options.combination.sharedRuntimeAsyncRoot] }
-        )
-        return {
-          mainPackageRoot: null,
-          subPackageRoots: [],
-          disableRecursiveComponentRoots: new Set<string>(),
-          asyncSubPackageRootMap: new Map<string, string>(),
-          asyncOnly: true,
-          asyncRules,
-        }
+        throw new Error('[taro asyncSubPackage] 配置项缺少 mainPackageRoot，请为每个 subPackageIndie 项配置主入口 root；文件级异步归属请改用顶层 asyncSubPackages。')
       }
 
       const mainParsed = this.parseIndieRootConfig(mainPackageRoot)
@@ -438,8 +415,6 @@ export default class SubPackageIndiePlugin {
         subPackageRoots: Array.from(new Set(subParsedList.map(sub => sub.path))),
         disableRecursiveComponentRoots,
         asyncSubPackageRootMap,
-        asyncOnly: false,
-        asyncRules: [],
       }
     })
 
@@ -450,18 +425,13 @@ export default class SubPackageIndiePlugin {
     if (!this.allIndieRootsCache) {
       this.allIndieRootsCache = Array.from(new Set(
         this.getSubPackageIndieConfigs().flatMap(({ mainPackageRoot, subPackageRoots }) => [
-          ...(mainPackageRoot ? [mainPackageRoot] : []),
+          mainPackageRoot,
           ...subPackageRoots,
         ])
       ))
     }
 
     return this.allIndieRootsCache
-  }
-
-  /** async-only 模式下的异步归属规则。 */
-  getAsyncSubPackageRules (): NormalizedAsyncSubPackageRule[] {
-    return this.getSubPackageIndieConfigs().flatMap(config => config.asyncRules)
   }
 
   /**
@@ -495,17 +465,9 @@ export default class SubPackageIndiePlugin {
     }
 
     for (const config of this.getSubPackageIndieConfigs()) {
-      if (config.asyncOnly) {
-        for (const rule of config.asyncRules) {
-          for (const asyncRoot of rule.asyncRoots) {
-            push('', asyncRoot)
-          }
-        }
-        continue
-      }
       const asyncRoots = new Set(config.asyncSubPackageRootMap.values())
       for (const asyncRoot of asyncRoots) {
-        push(config.mainPackageRoot!, asyncRoot)
+        push(config.mainPackageRoot, asyncRoot)
       }
     }
 
@@ -1346,6 +1308,7 @@ registerRecursiveComponent(${args.join(', ')})
     if (!fc?.content) return
 
     delete fc.content.subPackageIndie
+    delete fc.content.asyncSubPackages
     compilation.assets[this.miniPlugin.getConfigPath(appCfgName)] = new RawSource(JSON.stringify(fc.content, null, 2))
   }
 
