@@ -73,6 +73,10 @@ describe('shared bundler compatibility', () => {
       fs.copyFileSync(path.join(runnerUtilsRoot, 'package.json'), path.join(pkgDir, 'package.json'))
       fs.cpSync(path.join(runnerUtilsRoot, 'dist'), path.join(pkgDir, 'dist'), { recursive: true })
 
+      for (const tpl of ['comp.js', 'comp-new-blended.js', 'custom-wrapper.js']) {
+        expect(fs.existsSync(path.join(pkgDir, 'dist', 'template', tpl))).toBe(true)
+      }
+
       const env = { ...process.env }
       delete env.NODE_PATH
       const nodeRes = spawnSync(process.execPath, ['-e', [
