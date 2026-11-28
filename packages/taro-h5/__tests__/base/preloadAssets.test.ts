@@ -2,7 +2,27 @@ import { preloadAssets } from '@tarojs/taro-h5'
 
 describe('preloadAssets', () => {
   const links = () => Array.from(document.querySelectorAll<HTMLLinkElement>('link[rel="preload"]'))
-  afterEach(() => links().forEach(link => link.remove()))
+  beforeEach(() => jest.spyOn(DOMTokenList.prototype, 'supports').mockReturnValue(true))
+  afterEach(() => {
+    links().forEach(link => link.remove())
+    jest.restoreAllMocks()
+  })
+
+  it('fails unsupported preloads without inserting or retaining a request', async () => {
+    jest.spyOn(DOMTokenList.prototype, 'supports').mockReturnValue(false)
+    const fail = jest.fn()
+    const complete = jest.fn()
+    const options = { data: [{ type: 'image' as const, src: '/unsupported.png' }], fail, complete }
+    await preloadAssets(options)
+    expect(fail).toHaveBeenCalledTimes(1)
+    expect(complete).toHaveBeenCalledTimes(1)
+    expect(links()).toHaveLength(0)
+    jest.spyOn(DOMTokenList.prototype, 'supports').mockReturnValue(true)
+    const retry = preloadAssets(options)
+    expect(links()).toHaveLength(1)
+    links()[0].dispatchEvent(new Event('load'))
+    await retry
+  })
 
   it('preloads images and anonymous fonts and shares concurrent requests', async () => {
     const first = preloadAssets({ data: [{ type: 'image', src: '/hero.png' }, { type: 'font', src: '/font.woff2' }] })

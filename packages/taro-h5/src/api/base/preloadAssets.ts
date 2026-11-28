@@ -14,6 +14,9 @@ function preload ({ type, src }: Asset) {
   if (existing) return existing
 
   const link = document.createElement('link')
+  if (!link.relList?.supports?.('preload')) {
+    return Promise.reject(new Error('preload is not supported by this browser'))
+  }
   link.rel = 'preload'
   link.as = type
   link.href = url
