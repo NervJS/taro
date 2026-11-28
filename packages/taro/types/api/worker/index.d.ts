@@ -11,6 +11,11 @@ declare module '../../index' {
     }
   }
   interface Worker {
+    /** 监听浏览器 Worker 的脚本加载或执行错误。收到错误后可 terminate 再重建。
+     * @supported h5
+     */
+    onError?(callback: (result: TaroGeneral.CallbackResult) => void): void
+
     /** 监听主线程/Worker 线程向当前线程发送的消息的事件。
      * @supported weapp, h5
      * @see https://developers.weixin.qq.com/miniprogram/dev/api/worker/Worker.onMessage.html

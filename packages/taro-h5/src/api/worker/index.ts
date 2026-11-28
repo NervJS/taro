@@ -1,8 +1,12 @@
 import Taro from '@tarojs/api'
 
+export interface H5Worker extends Taro.Worker {
+  onError(callback: (result: TaroGeneral.CallbackResult) => void): void
+}
+
 let activeWorker: Worker | undefined
 
-export const createWorker: typeof Taro.createWorker = scriptPath => {
+export const createWorker = (scriptPath: string): H5Worker => {
   if (typeof Worker !== 'function') throw new Error('createWorker: Web Worker is unavailable')
   if (typeof scriptPath !== 'string' || !scriptPath.trim()) {
     throw new TypeError('createWorker: scriptPath must be a non-empty string')
@@ -14,6 +18,11 @@ export const createWorker: typeof Taro.createWorker = scriptPath => {
   return {
     onMessage (callback) {
       worker.addEventListener('message', event => callback({ message: event.data }))
+    },
+    onError (callback) {
+      worker.addEventListener('error', event => callback({
+        errMsg: `createWorker:fail ${event.message || 'worker script failed'}`,
+      }))
     },
     onProcessKilled () {
       // Browsers do not expose system reclamation events for dedicated workers.
