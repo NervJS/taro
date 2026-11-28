@@ -13,6 +13,8 @@ export function scrollIntoViewWithOffset (
   const { offset, scrollX, scrollY, alignment, behavior } = options
   const outer = container.getBoundingClientRect()
   const inner = target.getBoundingClientRect()
+  const scaleX = container.offsetWidth ? outer.width / container.offsetWidth : 1
+  const scaleY = container.offsetHeight ? outer.height / container.offsetHeight : 1
 
   function delta (start: number, size: number, extent: number, align: ScrollLogicalPosition) {
     if (align === 'center') return start - (extent - size) / 2
@@ -28,13 +30,16 @@ export function scrollIntoViewWithOffset (
   const position: ScrollToOptions = { behavior }
   if (scrollY) {
     position.top = container.scrollTop + delta(
-      inner.top - outer.top - container.clientTop, inner.height, container.clientHeight, alignment || 'center'
-    ) + offset
+      (inner.top - outer.top) / (scaleY || 1) - container.clientTop + offset, inner.height / (scaleY || 1), container.clientHeight, alignment || 'center'
+    )
   }
   if (scrollX) {
     position.left = container.scrollLeft + delta(
-      inner.left - outer.left - container.clientLeft, inner.width, container.clientWidth, alignment || 'start'
-    ) + offset
+      (inner.left - outer.left) / (scaleX || 1) - container.clientLeft + offset, inner.width / (scaleX || 1), container.clientWidth, alignment || 'start'
+    )
   }
-  container.scrollTo(position)
+  // SelectorQuery can replace the instance method with the mini-program adapter.
+  const nativeScrollTo = container.ownerDocument.defaultView?.HTMLElement.prototype.scrollTo
+  if (nativeScrollTo) nativeScrollTo.call(container, position)
+  else container.scrollTo(position)
 }

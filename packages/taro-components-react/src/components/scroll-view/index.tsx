@@ -123,8 +123,7 @@ function ScrollView (props: IProps) {
   const scrollEndTimerRef = useRef<NodeJS.Timeout | null>(null)
   const isScrollingRef = useRef<boolean>(false)
   const isInitializedRef = useRef<boolean>(false)
-  /** 与 props.scrollIntoView 比对，同 id 时只走受控 scrollTop，避免与上次锚点反复互顶 */
-  const lastAppliedScrollIntoViewIdRef = useRef<string | null>(null)
+  const lastAppliedAnchorRef = useRef<string | null>(null)
   const [containerHeight, setContainerHeight] = useState(0)
   const onTouchMove = (e) => {
     if (props.stopTouchMovePropagation !== false) {
@@ -145,81 +144,44 @@ function ScrollView (props: IProps) {
     }
   }
 
-  const handleScroll = (props: IProps, isInit = false) => {
-    if (
-      props.scrollIntoView &&
-      typeof props.scrollIntoView === 'string' &&
-      document &&
-      document.querySelector &&
-      (props.scrollIntoViewOffset !== undefined || document.querySelector(`#${props.scrollIntoView}`))
-    ) {
-      if (isInit) {
-        setTimeout(
-          () =>
-            scrollIntoView(
-              props.scrollIntoView,
-              props.scrollWithAnimation,
-              !!props.scrollX,
-              !!props.scrollY,
-              props.scrollIntoViewAlignment,
-              container.current,
-              props.scrollIntoViewOffset
-            ),
-          500
-        )
-      } else {
-        scrollIntoView(
-          props.scrollIntoView,
-          props.scrollWithAnimation,
-          !!props.scrollX,
-          !!props.scrollY,
-          props.scrollIntoViewAlignment,
-          container.current,
-          props.scrollIntoViewOffset
-        )
-      }
-    } else {
-      applyControlledScrollTopLeft(props)
-    }
-  }
-
   useEffect(() => {
-    handleScroll(props, true)
+    const root = container.current as HTMLElement | null
+    if (!root) return
+    const initial = !isInitializedRef.current
     isInitializedRef.current = true
-  }, [])
-
-  // scrollTop / scrollLeft / scrollIntoView 受控同步（跳过 mount 时的 init effect）
-  useEffect(() => {
-    if (!isInitializedRef.current || !container.current) return
-
-    const sitv = props.scrollIntoView
-    const sitvOk = Boolean(
-      sitv &&
-      typeof sitv === 'string' &&
-      document &&
-      document.querySelector &&
-      (props.scrollIntoViewOffset !== undefined || document.querySelector(`#${sitv}`))
-    )
-
-    if (sitvOk) {
-      if (sitv !== lastAppliedScrollIntoViewIdRef.current || props.scrollIntoViewOffset !== undefined) {
-        scrollIntoView(
-          sitv,
-          props.scrollWithAnimation,
-          !!props.scrollX,
-          !!props.scrollY,
-          props.scrollIntoViewAlignment,
-          container.current,
-          props.scrollIntoViewOffset
-        )
-        lastAppliedScrollIntoViewIdRef.current = typeof sitv === 'string' ? sitv : null
-      } else {
-        applyControlledScrollTopLeft(props)
-      }
-    } else {
-      lastAppliedScrollIntoViewIdRef.current = null
+    const id = props.scrollIntoView
+    const target = typeof id === 'string' && id
+      ? (props.scrollIntoViewOffset !== undefined
+        ? Array.from(root.querySelectorAll<HTMLElement>('[id]')).find(node => node.id === id)
+        : document.querySelector(`#${id}`))
+      : null
+    if (!target) {
+      lastAppliedAnchorRef.current = null
       applyControlledScrollTopLeft(props)
+      return
     }
+
+    const key = JSON.stringify([
+      id, props.scrollIntoViewOffset, props.scrollIntoViewAlignment,
+      props.scrollWithAnimation, props.scrollX, props.scrollY,
+    ])
+    if (lastAppliedAnchorRef.current === key) {
+      applyControlledScrollTopLeft(props)
+      return
+    }
+
+    const applyAnchor = () => {
+      scrollIntoView(
+        id, props.scrollWithAnimation, !!props.scrollX, !!props.scrollY,
+        props.scrollIntoViewAlignment, root, props.scrollIntoViewOffset
+      )
+      lastAppliedAnchorRef.current = key
+    }
+    if (initial) {
+      const timer = setTimeout(applyAnchor, 500)
+      return () => clearTimeout(timer)
+    }
+    applyAnchor()
   }, [
     props.scrollTop,
     props.scrollLeft,
