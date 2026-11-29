@@ -225,7 +225,6 @@ impl Creator {
     let current_style_ext = STYLE_EXT_MAP
       .get(&options.css.unwrap_or(CSSType::None))
       .unwrap_or(&"css");
-    let case_sensitive_fs = filesystem_is_case_sensitive(&self.destination_root)?;
     options.css_ext = Some(current_style_ext.to_string());
     let mut files_to_process = Vec::new();
     for file in files {
@@ -242,6 +241,24 @@ impl Creator {
       files_to_process.push((file_relative_path, source_path));
     }
 
+    let is_typescript = options.typescript.unwrap_or(false);
+    let case_probe_dir = files_to_process
+      .iter()
+      .find(|(file_relative_path, _)| !js_handlers.contains_key(file_relative_path))
+      .or_else(|| files_to_process.first())
+      .map(|(file_relative_path, _)| {
+        PathBuf::from(get_template_destination_path(
+          self,
+          file_relative_path,
+          is_typescript,
+          true,
+          current_style_ext,
+        ))
+      })
+      .and_then(|destination| destination.parent().map(PathBuf::from))
+      .unwrap_or_else(|| PathBuf::from(&self.destination_root));
+    let case_sensitive_fs = filesystem_is_case_sensitive(&case_probe_dir.to_string_lossy())?;
+
     preflight_static_destinations(
       self,
       &files_to_process,
@@ -252,7 +269,6 @@ impl Creator {
     )?;
 
     let handler_options = options.clone();
-    let is_typescript = options.typescript.unwrap_or(false);
     let has_sub_pkg = options.sub_pkg.is_some();
     let mut created_destinations: Vec<String> = Vec::new();
     process_template_files(
@@ -352,7 +368,7 @@ fn dotfile_template_name(base_name: &str) -> Option<&str> {
       | "eslintrc.js"
       | "gitignore"
   );
-  if is_known_dotfile || !stripped.contains('.') {
+  if is_known_dotfile {
     Some(stripped)
   } else {
     None
@@ -506,6 +522,8 @@ mod tests {
   use super::*;
   use std::time::{SystemTime, UNIX_EPOCH};
 
+  static TEST_DIRECTORY_ID: AtomicU64 = AtomicU64::new(0);
+
   struct TestDirectory(PathBuf);
 
   impl TestDirectory {
@@ -514,10 +532,19 @@ mod tests {
         .duration_since(UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-      let path =
-        std::env::temp_dir().join(format!("taro-init-test-{}-{}", std::process::id(), nonce));
-      std::fs::create_dir_all(&path).unwrap();
-      Self(path)
+      for _ in 0..8 {
+        let id = TEST_DIRECTORY_ID.fetch_add(1, Ordering::Relaxed);
+        let path = std::env::temp_dir().join(format!(
+          "taro-init-test-{}-{nonce}-{id}",
+          std::process::id()
+        ));
+        match std::fs::create_dir(&path) {
+          Ok(()) => return Self(path),
+          Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => continue,
+          Err(error) => panic!("failed to create test directory {path:?}: {error}"),
+        }
+      }
+      panic!("could not allocate a unique Taro init test directory");
     }
   }
 
@@ -547,6 +574,17 @@ mod tests {
     assert!(
       dest.ends_with("helper.js") && !dest.ends_with(".helper.js"),
       "expected an ordinary underscore module to become helper.js, got {}",
+      dest
+    );
+  }
+
+  #[test]
+  fn underscore_license_keeps_its_legacy_destination() {
+    let creator = Creator::new("/tpl".to_string(), "/dest".to_string());
+    let dest = creator.get_destination_path(&["_LICENSE"]);
+    assert!(
+      dest.ends_with("LICENSE") && !dest.ends_with(".LICENSE"),
+      "expected an ordinary extensionless file to keep its legacy name, got {}",
       dest
     );
   }
@@ -632,6 +670,66 @@ mod tests {
     }
   }
 
+  #[cfg(unix)]
+  #[tokio::test]
+  async fn create_files_probes_writable_output_directory_when_project_root_is_read_only() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TestDirectory::new();
+    let template_root = temp.0.join("templates").join("default");
+    let project_root = temp.0.join("project");
+    let output_dir = project_root.join("src/pages");
+    std::fs::create_dir_all(&template_root).unwrap();
+    std::fs::create_dir_all(&output_dir).unwrap();
+    let template_file = template_root.join("src/pages/page.js");
+    std::fs::create_dir_all(template_file.parent().unwrap()).unwrap();
+    std::fs::write(&template_file, "export default 1;\n").unwrap();
+
+    let creator = Creator::new(
+      temp.0.to_string_lossy().to_string(),
+      project_root.to_string_lossy().to_string(),
+    );
+    let mut options = CreateOptions {
+      css: None,
+      css_ext: None,
+      framework: None,
+      description: None,
+      project_name: "test-project".to_string(),
+      version: None,
+      date: None,
+      typescript: Some(false),
+      build_es5: None,
+      template: "default".to_string(),
+      page_name: None,
+      compiler: None,
+      set_page_name: None,
+      sub_pkg: None,
+      page_dir: None,
+      set_sub_pkg_page_name: None,
+      change_ext: None,
+      is_custom_template: None,
+      plugin_type: None,
+      platforms: None,
+    };
+    let js_handlers = HashMap::new();
+    let template_file = template_file.to_string_lossy().to_string();
+    let template_root = template_root.to_string_lossy().to_string();
+
+    std::fs::set_permissions(&project_root, std::fs::Permissions::from_mode(0o555)).unwrap();
+    let result = creator
+      .create_files(
+        &[&template_file],
+        &template_root,
+        &mut options,
+        &js_handlers,
+      )
+      .await;
+    std::fs::set_permissions(&project_root, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    result.expect("case-sensitivity probe should use the writable output directory");
+    assert!(output_dir.join("page.js").is_file());
+  }
+
   #[test]
   fn typescript_template_generation_keeps_underscore_eslint_config_as_js() {
     let creator = Creator::new("/tpl".to_string(), "/dest".to_string());
@@ -714,7 +812,10 @@ mod tests {
       let temp = TestDirectory::new();
       let case_sensitive_fs = filesystem_is_case_sensitive(&temp.0.to_string_lossy())
         .expect("test filesystem should be writable");
-      let should_conflict = order[0].contains("config") || !case_sensitive_fs;
+      let is_eslint_pair = order
+        .iter()
+        .any(|name| name.to_ascii_lowercase().contains("eslintrc"));
+      let should_conflict = is_eslint_pair && !case_sensitive_fs;
       let template_root = temp.0.join("templates").join("default");
       let destination_path = temp.0.join("project");
       std::fs::create_dir_all(&template_root).unwrap();
@@ -768,8 +869,13 @@ mod tests {
         );
       } else {
         result.expect("case-distinct paths can coexist on a case-sensitive filesystem");
-        assert!(destination_path.join(".eslintrc.js").is_file());
-        assert!(destination_path.join(".ESLINTRC.js").is_file());
+        if is_eslint_pair {
+          assert!(destination_path.join(".eslintrc.js").is_file());
+          assert!(destination_path.join(".ESLINTRC.js").is_file());
+        } else {
+          assert!(destination_path.join("config").is_file());
+          assert!(destination_path.join(".config/settings.json").is_file());
+        }
       }
     }
   }
