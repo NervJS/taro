@@ -12,6 +12,7 @@ import { reportBuildStats } from '@tarojs/runner-utils/bundler/logHelper'
 import { pick } from 'lodash'
 import { RspackChain as Chain } from 'rspack-chain'
 
+import { rspackAdapter } from '../adapter'
 import { componentConfig } from '../utils/context'
 
 import type { CommonBuildConfig, IH5BuildConfig, IMiniBuildConfig } from '../utils/rspack'
@@ -95,12 +96,7 @@ class TaroStatsReporterPlugin {
 
 type Config = Partial<IMiniBuildConfig | IH5BuildConfig>
 
-const BaseRspackPlugin = createBundlerPlugin({
-  bundler: rspack,
-  loadModule: id => require(id),
-  copyPluginClass: rspack.CopyRspackPlugin,
-  cssExtractPluginClass: rspack.CssExtractRspackPlugin
-})
+const BaseRspackPlugin = createBundlerPlugin(rspackAdapter)
 
 export class RspackPlugin extends BaseRspackPlugin {
   static getSwcJsMinimizerPlugin = (terserOptions: Record<string, any> = {}): PluginDefinition => {
@@ -142,11 +138,7 @@ export class RspackPlugin extends BaseRspackPlugin {
   }
 }
 
-const BaseRspackModule = createBundlerModule({
-  resolveLoader: id => require.resolve(id),
-  loadModule: id => require(id),
-  extractCssLoader: rspack.CssExtractRspackPlugin.loader
-})
+const BaseRspackModule = createBundlerModule(rspackAdapter)
 
 export class RspackModule extends BaseRspackModule {
   static getScriptRule (onParseCreateElement?: any) {

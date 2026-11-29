@@ -10,14 +10,14 @@ export const DEFAULT_RESOLVE_EXTENSIONS = ['.js', '.jsx', '.ts', '.tsx', '.mjs',
 
 export class BaseBundlerConfig<TChain = any, TConfig extends Record<string, any> = Record<string, any>> {
   private _chain: TChain
-  protected pluginHelper: typeof BundlerPlugin
+  protected pluginHelper: BundlerPlugin
 
   constructor (
     appPath: string,
     config: TConfig,
     chain: TChain,
     options: {
-      pluginHelper: typeof BundlerPlugin
+      pluginHelper: BundlerPlugin
       extensions?: string[]
       resolvePlugins?: Record<string, any> | false
       plugins?: Record<string, any>

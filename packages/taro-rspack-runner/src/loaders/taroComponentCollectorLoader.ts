@@ -1,6 +1,6 @@
-import { collectModuleComponentMetaFromAst, createModuleComponentMeta } from '@tarojs/runner-utils/bundler/componentCollector'
 import * as acorn from 'acorn'
 
+import { collectModuleComponentMetaFromAst, createModuleComponentMeta } from '../utils/componentCollector'
 import { componentConfig, componentNameSet, elementNameSet } from '../utils/context'
 
 import type { LoaderContext } from '@rspack/core'

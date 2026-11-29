@@ -1,8 +1,6 @@
-import {
-  chunkHasJs,
-  errorHandling,
-  getChunkIdOrName
-} from '@tarojs/runner-utils/bundler/loadChunks'
+import { errorHandling } from '@tarojs/runner-utils/bundler/loadChunks'
+
+import { chunkHasJs, getChunkIdOrName } from './chunks'
 
 import type { EntryObject } from '@rspack/core'
 import type {

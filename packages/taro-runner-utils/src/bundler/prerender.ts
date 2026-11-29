@@ -143,6 +143,7 @@ export class Prerender {
     this.outputPath = bundlerConfig.output!.path!
     this.globalObject = bundlerConfig.output!.globalObject!
     this.prerenderConfig = buildConfig.prerender!
+    // [rspack-compat] Rspack 的 stats.toJson() 默认不含 entrypoints，需显式开启；webpack5 默认即包含
     this.stat = stat.toJson({ entrypoints: true })
     this.template = template
     this.adapter = template.Adapter

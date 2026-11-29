@@ -40,7 +40,7 @@ export abstract class BaseH5Module<TCombination extends Record<string, any> = an
     this.combination = combination
   }
 
-  protected abstract getModuleClass (): typeof BundlerModule
+  protected abstract getModuleClass (): BundlerModule
 
   protected getBaseScriptRule (): IRule {
     return this.getModuleClass().getScriptRule()

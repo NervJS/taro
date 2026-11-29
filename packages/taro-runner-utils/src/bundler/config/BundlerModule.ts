@@ -10,6 +10,7 @@ import { FONT_LIMIT, IMAGE_LIMIT, MEDIA_LIMIT } from '../../constant'
 import { getAssetRule, getBaseSassOptions, getCssModuleOptions } from '../utils'
 
 import type { PostcssOption } from '@tarojs/taro/types/compile'
+import type { IBundlerModuleAdapter } from '../adapter'
 
 export interface IRule {
   test?: any
@@ -35,17 +36,10 @@ export interface IRule {
 
 export type CssModuleOptionConfig = Exclude<PostcssOption.cssModules['config'], undefined>
 
-export interface IBundlerModuleOptions {
-  resolveLoader?: (loaderName: string) => string
-  loadModule?: (id: string) => any
-  extractCssLoader?: string
-}
-
-export function createBundlerModule ({
-  resolveLoader = loaderName => require.resolve(loaderName),
-  loadModule = id => require(id),
-  extractCssLoader
-}: IBundlerModuleOptions = {}) {
+/** loader 规则工厂。bundler 差异全部来自 adapter，见 `../adapter.ts` */
+export function createBundlerModule (adapter: IBundlerModuleAdapter) {
+  const resolveLoader = (loaderName: string) => adapter.resolveLoader(loaderName)
+  const loadModule = (id: string) => adapter.loadModule(id)
   const getLoader = (loaderName: string, options: Record<string, any> = {}) => ({
     loader: resolveLoader(loaderName),
     options
@@ -70,15 +64,9 @@ export function createBundlerModule ({
       return getLoader('css-loader', options)
     }
 
-    static getExtractCSSLoader = (): any => {
-      if (extractCssLoader) {
-        return { loader: extractCssLoader }
-      }
-      const MiniCssExtractPlugin = loadModule('mini-css-extract-plugin')
-      return {
-        loader: MiniCssExtractPlugin.loader
-      }
-    }
+    static getExtractCSSLoader = (): any => ({
+      loader: adapter.cssExtract.loader
+    })
 
     static getStyleLoader = (options?) => getLoader('style-loader', options)
 
@@ -123,4 +111,4 @@ export function createBundlerModule ({
   }
 }
 
-export class BundlerModule extends createBundlerModule() {}
+export type BundlerModule = ReturnType<typeof createBundlerModule>

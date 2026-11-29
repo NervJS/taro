@@ -10,12 +10,14 @@ import { bindDevLogger, bindProdLogger, printBuildError } from './logHelper'
 import { Prerender } from './prerender'
 import { formatOpenHost } from './utils'
 
+import type { IBundlerAdapter } from './adapter'
+
 export interface IRunH5BuildOptions<TConfig = any, TDevServerConfig = any> {
   appPath: string
   config: Record<string, any>
   bundlerConfig: TConfig
   isBuildNativeComp: boolean
-  normalizeLegacyHttps?: boolean
+  adapter: IBundlerAdapter
   createCompiler: (bundlerConfig: TConfig) => any
   createDevServer: (devServerOptions: TDevServerConfig, compiler: any) => any
   onCompilerCreated?: (compiler: any) => void
@@ -24,7 +26,7 @@ export interface IRunH5BuildOptions<TConfig = any, TDevServerConfig = any> {
 export async function runH5Build<TStats = any, TConfig extends Record<string, any> = any, TDevServerConfig extends Record<string, any> = any> (
   opts: IRunH5BuildOptions<TConfig, TDevServerConfig>
 ): Promise<TStats | void> {
-  const { appPath, config, bundlerConfig, isBuildNativeComp, normalizeLegacyHttps = false, createCompiler, createDevServer, onCompilerCreated } = opts
+  const { appPath, config, bundlerConfig, isBuildNativeComp, adapter, createCompiler, createDevServer, onCompilerCreated } = opts
   const { entry = {} } = config
   const errorLevel = (typeof config.compiler !== 'string' && config.compiler?.errorLevel) || 0
 
@@ -70,7 +72,7 @@ export async function runH5Build<TStats = any, TConfig extends Record<string, an
       const routerMode = routerConfig.mode || 'hash'
       const routerBasename = routerConfig.basename || '/'
       const { getH5DevServerOptions } = require('./devServer') as typeof import('./devServer')
-      const devServerOptions = await getH5DevServerOptions<TDevServerConfig>(appPath, config as any, normalizeLegacyHttps)
+      const devServerOptions = await getH5DevServerOptions<TDevServerConfig>(appPath, config as any, adapter.devServerHttpsOption)
       ;(bundlerConfig as Record<string, any>).devServer = devServerOptions
 
       const firstEntry = Object.keys(entry as Record<string, any>)[0]

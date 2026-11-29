@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import ReactLikePlugin from '../../taro-framework-react/dist/index.js'
 import Vue3Plugin from '../../taro-framework-vue3/dist/index.js'
 import buildH5 from '../dist/index.h5'
+import { rspackAdapter } from '../src/adapter'
 
 const { componentConfig } = require('../dist/utils/context')
 
@@ -418,11 +419,11 @@ describe('@tarojs/rspack-runner H5 features', () => {
     expect(fs.existsSync(injectedPath)).toBe(true)
     expect(fs.readFileSync(injectedPath, 'utf-8')).toBe('H5_INJECTED_ASSET_OK')
 
-    // getH5DevServerOptions with normalizeLegacyHttps=true converts boolean & object https -> server
+    // getH5DevServerOptions with httpsOption='server' (rspack) converts boolean & object https -> server
     const boolOpts: any = await getH5DevServerOptions(
       appDir,
       { devServer: { https: true, host: '127.0.0.1', port: 19231 } },
-      true
+      'server'
     )
     expect(boolOpts.https).toBeUndefined()
     expect(boolOpts.server).toBe('https')
@@ -430,7 +431,7 @@ describe('@tarojs/rspack-runner H5 features', () => {
     const objOpts: any = await getH5DevServerOptions(
       appDir,
       { devServer: { https: { key: 'mock-key', cert: 'mock-cert' }, host: '127.0.0.1', port: 19232 } },
-      true
+      'server'
     )
     expect(objOpts.https).toBeUndefined()
     expect(objOpts.server).toEqual({
@@ -438,16 +439,16 @@ describe('@tarojs/rspack-runner H5 features', () => {
       options: { key: 'mock-key', cert: 'mock-cert' }
     })
 
-    // Default normalizeLegacyHttps=false preserves legacy https for webpack5 compatibility
+    // httpsOption='https' (webpack-dev-server v4) preserves legacy https
     const legacyOpts: any = await getH5DevServerOptions(
       appDir,
       { devServer: { https: true, host: '127.0.0.1', port: 19233 } },
-      false
+      'https'
     )
     expect(legacyOpts.https).toBe(true)
     expect(legacyOpts.server).toBeUndefined()
 
-    // runH5Build watch mode with normalizeLegacyHttps=true wires https:// devUrl & server='https'
+    // runH5Build watch mode with rspackAdapter wires https:// devUrl & server='https'
     const captured: { devServerOpts?: any } = {}
     const fakeCompiler = {
       hooks: {
@@ -469,7 +470,7 @@ describe('@tarojs/rspack-runner H5 features', () => {
       },
       bundlerConfig: { output: {} },
       isBuildNativeComp: false,
-      normalizeLegacyHttps: true,
+      adapter: rspackAdapter,
       createCompiler: () => fakeCompiler,
       createDevServer: (devServerOpts: any) => {
         captured.devServerOpts = devServerOpts

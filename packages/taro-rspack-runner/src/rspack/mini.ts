@@ -1,13 +1,21 @@
+import path from 'node:path'
+
 import { normalizePath } from '@tarojs/helper'
 import { getDefaultMiniTerserOptions } from '@tarojs/runner-utils'
 import { BaseBuildNativePluginConfig } from '@tarojs/runner-utils/bundler/config/BuildNativePlugin'
 import { type IRule } from '@tarojs/runner-utils/bundler/config/BundlerModule'
 import { getMiniBaseConfigMerge } from '@tarojs/runner-utils/bundler/config/MiniBaseConfig'
-import { applyMiniCombinationProcess } from '@tarojs/runner-utils/bundler/config/MiniCombination'
+import {
+  applyMiniCombinationProcess,
+  getMiniAliasConfig,
+  getMiniOptimizationConfig,
+  getMiniOutputConfig
+} from '@tarojs/runner-utils/bundler/config/MiniCombination'
 import { BaseMiniModule } from '@tarojs/runner-utils/bundler/config/MiniModule'
 import { BaseMiniPluginConfig } from '@tarojs/runner-utils/bundler/config/MiniPluginConfig'
 import { StaticMiniSplitChunksPlugin } from '@tarojs/runner-utils/bundler/splitChunks'
 
+import { fillMissingRuntimeAlias } from '../compat/runtimeAlias'
 import MiniPlugin, { BuildNativePlugin } from '../plugins/MiniPlugin'
 import { componentConfig } from '../utils/context'
 import { BaseConfig, Combination, mergeRspackChain, RspackModule, RspackPlugin } from './base'
@@ -20,7 +28,9 @@ export class MiniBaseConfig extends BaseConfig {
 
   constructor (appPath: string, config: Partial<IMiniBuildConfig>) {
     super(appPath, config)
-    this.chain.merge(getMiniBaseConfigMerge(appPath, require.resolve('regenerator-runtime'), id => require.resolve(id)))
+    const baseConfigMerge = getMiniBaseConfigMerge(appPath, require.resolve('regenerator-runtime'))
+    fillMissingRuntimeAlias(baseConfigMerge.resolve)
+    this.chain.merge(baseConfigMerge)
     this.setMinimizer(config, this.defaultTerserOptions)
   }
 }
@@ -102,6 +112,33 @@ export class MiniCombination extends Combination<IMiniBuildConfig> {
       createMiniModule: () => new MiniRspackModule(this),
       componentConfig,
       mergeChain: mergeRspackChain
+    })
+  }
+
+  getEntry (entry: IMiniBuildConfig['entry']) {
+    return this.isBuildPlugin ? this.buildNativePlugin.entry : entry
+  }
+
+  getOutput ({ publicPath, globalObject, isBuildPlugin, output }) {
+    return getMiniOutputConfig({
+      outputDir: this.outputDir,
+      publicPath,
+      globalObject,
+      isBuildPlugin,
+      output
+    })
+  }
+
+  getAlias () {
+    return getMiniAliasConfig(this.config)
+  }
+
+  getOptimization (miniPlugin: MiniRspackPlugin) {
+    return getMiniOptimizationConfig({
+      // Rspack 下 optimizeMainPackage 通过 splitChunks.cacheGroups 实现，而非 webpack5 的独立插件
+      extraCacheGroups: miniPlugin.splitChunksInstance?.getCacheGroups() || {},
+      // 模板文件随 rspack-runner 发布在 node_modules 内，不能被归入 vendors / taro 公共包
+      excludeDirs: [path.resolve(__dirname, '..', 'template')]
     })
   }
 }

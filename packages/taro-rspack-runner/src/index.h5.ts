@@ -2,6 +2,7 @@ import { rspack } from '@rspack/core'
 import { RspackDevServer } from '@rspack/dev-server'
 import { runH5Build } from '@tarojs/runner-utils/bundler/runner'
 
+import { rspackAdapter } from './adapter'
 import { H5Combination } from './rspack/h5'
 import { type IH5BuildConfig, wrapAssetsForModifyHook } from './utils/rspack'
 
@@ -25,7 +26,7 @@ export default async function build (appPath: string, rawConfig: IH5BuildConfig)
     config: runConfig,
     bundlerConfig: combination.chain.toConfig() as Configuration,
     isBuildNativeComp: combination.isBuildNativeComp,
-    normalizeLegacyHttps: true,
+    adapter: rspackAdapter,
     createCompiler: cfg => rspack(cfg),
     createDevServer: (devServerOpts, compiler) => new RspackDevServer(devServerOpts, compiler)
   })

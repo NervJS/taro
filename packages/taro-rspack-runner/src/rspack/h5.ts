@@ -3,12 +3,13 @@ import { REG_SCRIPTS } from '@tarojs/helper'
 import { getDefaultH5TerserOptions } from '@tarojs/runner-utils'
 import { type IRule } from '@tarojs/runner-utils/bundler/config/BundlerModule'
 import { getH5ResolveConfig } from '@tarojs/runner-utils/bundler/config/H5BaseConfig'
-import { applyH5CombinationProcess } from '@tarojs/runner-utils/bundler/config/H5Combination'
+import { applyH5CombinationProcess, getH5OptimizationConfig, getH5OutputConfig } from '@tarojs/runner-utils/bundler/config/H5Combination'
 import { BaseH5Module } from '@tarojs/runner-utils/bundler/config/H5Module'
 import { BaseH5PluginConfig } from '@tarojs/runner-utils/bundler/config/H5PluginConfig'
 import { BaseH5Plugin, resolveH5EntryLoaderConfig } from '@tarojs/runner-utils/bundler/h5Plugin'
 import HtmlWebpackPlugin from 'html-webpack-plugin'
 
+import { fillMissingRuntimeAlias } from '../compat/runtimeAlias'
 import { componentConfig } from '../utils/context'
 import { BaseConfig, Combination, mergeRspackChain, RspackModule, RspackPlugin } from './base'
 
@@ -45,7 +46,7 @@ export class H5BaseConfig extends BaseConfig {
   constructor (appPath: string, config: Partial<IH5BuildConfig>) {
     super(appPath, config)
     this.chain.merge({
-      resolve: getH5ResolveConfig(appPath, config.mode, id => require.resolve(id))
+      resolve: fillMissingRuntimeAlias(getH5ResolveConfig(appPath, config.mode))
     })
     this.setMinimizer(config, this.defaultTerserOptions)
   }
@@ -100,6 +101,31 @@ export class H5Combination extends Combination<IH5BuildConfig> {
       getVirtualModulePlugin: () => rspack.experiments.VirtualModulesPlugin,
       getPlugin: RspackPlugin.getPlugin,
       mergeChain: mergeRspackChain
+    })
+  }
+
+  getOutput ({
+    publicPath = '/', chunkDirectory, customOutput = {}, entryFileName = 'app'
+  }: {
+    publicPath: string
+    chunkDirectory: IH5BuildConfig['chunkDirectory']
+    customOutput?: Record<string, any>
+    entryFileName?: string
+  }) {
+    const filename = (chunk: any) => chunk.runtime === entryFileName ? 'js/[name].js' : '[name].js'
+    return getH5OutputConfig({
+      outputDir: this.outputDir,
+      publicPath,
+      chunkDirectory,
+      customOutput,
+      filename
+    })
+  }
+
+  getOptimization (nodeEnv: string) {
+    return getH5OptimizationConfig({
+      nodeEnv,
+      isBuildNativeComp: this.isBuildNativeComp
     })
   }
 }

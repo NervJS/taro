@@ -104,6 +104,7 @@ export default class SubPackageIndiePlugin {
       const root = this.isInSubPackageIndieRoot(componentName)
       if (!root) return
 
+      // [rspack-compat] Rspack 的 resolveData 上可能没有 dependencies
       resolveData.dependencies?.forEach((dependency: any) => {
         if (dependency.ids?.length > 0) {
           dependency.ids.forEach((id: string) => {

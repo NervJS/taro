@@ -1,9 +1,7 @@
+import path from 'node:path'
+
 import { META_TYPE, SCRIPT_EXT } from '@tarojs/helper'
-import {
-  addRequireToSourceWith,
-  collectChunkGroupDeps,
-  getChunkIdOrName
-} from '@tarojs/runner-utils/bundler/loadChunks'
+import { addRequireToSourceWith } from '@tarojs/runner-utils/bundler/loadChunks'
 import {
   type IBaseMiniPluginOptions,
   type IBaseMiniPluginResolvedOptions,
@@ -11,6 +9,7 @@ import {
   createBuildNativePluginClass
 } from '@tarojs/runner-utils/bundler/miniPlugin'
 
+import { collectChunkGroupDeps, getChunkIdOrName } from '../utils/chunks'
 import {
   buildEntryRequestWithQuery,
   componentConfig,
@@ -62,6 +61,10 @@ export default class TaroMiniPlugin extends BaseMiniPlugin<MiniCombination, IOpt
         config.modifyBuildAssets = origModifyBuildAssets
       }
     }
+  }
+
+  protected getTemplateDir () {
+    return path.resolve(__dirname, '..', 'template')
   }
 
   public getComponentConfig () {

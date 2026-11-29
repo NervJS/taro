@@ -33,7 +33,7 @@ export abstract class BaseMiniModule<TCombination extends Record<string, any> = 
     this.combination = combination
   }
 
-  protected abstract getModuleClass (): typeof BundlerModule
+  protected abstract getModuleClass (): BundlerModule
 
   protected getTemplateLoaderPath (): string {
     return '@tarojs/runner-utils/bundler/loaders/miniTemplateLoader'
@@ -45,6 +45,10 @@ export abstract class BaseMiniModule<TCombination extends Record<string, any> = 
 
   protected getXScriptDefaultExt (): string {
     return '.wxs'
+  }
+
+  protected getEffectivePostcssOption (postcssOption: Record<string, any>) {
+    return postcssOption
   }
 
   protected getBaseScriptRule (): IRule {
@@ -72,7 +76,7 @@ export abstract class BaseMiniModule<TCombination extends Record<string, any> = 
     this.__postcssOption = getDefaultPostcssConfig({
       designWidth,
       deviceRatio,
-      postcssOption: postcssOption as any,
+      postcssOption: this.getEffectivePostcssOption(postcssOption) as any,
       alias: config.alias,
       platform: process.env.TARO_ENV || buildAdapter
     })

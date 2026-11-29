@@ -228,9 +228,8 @@ export abstract class BaseMiniPlugin<
 
   public abstract getComponentConfig (): IComponentConfig
 
-  protected getTemplateDir (): string {
-    return path.resolve(__dirname, '../template')
-  }
+  /** runner 自带的 comp / custom-wrapper 模板所在目录（构建产物中的绝对路径） */
+  protected abstract getTemplateDir (): string
 
   protected getDefinePluginClass (compiler: any): any {
     return compiler.webpack.DefinePlugin
@@ -1478,7 +1477,7 @@ export abstract class BaseMiniPlugin<
 
       if (compiler.options.optimization) {
         const nodeModulesDirRegx = new RegExp(REG_NODE_MODULES_DIR)
-        const sharedTemplateRegx = /[\\/](?:@tarojs[\\/]|taro-)(?:runner-utils|webpack5-runner)[\\/]dist[\\/]template(?:[\\/]|$)/
+        const templateDir = this.getTemplateDir()
         new adapters.SplitChunksPlugin({
           chunks: 'all',
           maxInitialRequests: Infinity,
@@ -1498,7 +1497,7 @@ export abstract class BaseMiniPlugin<
                   resource &&
                   nodeModulesDirRegx.test(resource) &&
                   resource.indexOf(compPath) < 0 &&
-                  !sharedTemplateRegx.test(resource)
+                  !resource.startsWith(templateDir)
                 )
               },
               priority: 10

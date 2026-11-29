@@ -9,6 +9,7 @@
     "prod": "pnpm run build",
     "prebuild": "pnpm run clean",
     "build": "tsc",
+    "postbuild": "node ./mv-comp.js",
     "dev": "tsc -w",
     "clean": "rimraf dist",
     "test:ci": "vitest run"

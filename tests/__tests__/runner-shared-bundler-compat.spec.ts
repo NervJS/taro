@@ -73,9 +73,8 @@ describe('shared bundler compatibility', () => {
       fs.copyFileSync(path.join(runnerUtilsRoot, 'package.json'), path.join(pkgDir, 'package.json'))
       fs.cpSync(path.join(runnerUtilsRoot, 'dist'), path.join(pkgDir, 'dist'), { recursive: true })
 
-      for (const tpl of ['comp.js', 'comp-new-blended.js', 'custom-wrapper.js']) {
-        expect(fs.existsSync(path.join(pkgDir, 'dist', 'template', tpl))).toBe(true)
-      }
+      // 模板由各 runner 自带（getTemplateDir 为抽象方法），共享层不发布模板
+      expect(fs.existsSync(path.join(pkgDir, 'dist', 'template'))).toBe(false)
 
       const env = { ...process.env }
       delete env.NODE_PATH

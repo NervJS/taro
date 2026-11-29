@@ -11,14 +11,11 @@ export function getH5OutputConfig (opts: {
   publicPath?: string
   chunkDirectory?: string
   customOutput?: Record<string, any>
-  entryFileName?: string
-  filename?: any
+  filename: any
 }) {
-  const entryFileName = opts.entryFileName ?? 'app'
-  const filename = opts.filename ?? ((chunk: any) => chunk.runtime === entryFileName ? 'js/[name].js' : '[name].js')
   return {
     path: opts.outputDir,
-    filename,
+    filename: opts.filename,
     chunkFilename: `${opts.chunkDirectory}/[name].js`,
     publicPath: parsePublicPath(opts.publicPath ?? '/'),
     ...opts.customOutput
@@ -38,6 +35,7 @@ export function getH5OptimizationConfig (opts: {
       name: isProd ? false : 'vendors',
       minChunks: 2,
       test: (module: any) => {
+        // [rspack-compat] Rspack 的部分模块（如 runtime / 虚拟模块）没有 resource / context
         if (!module?.resource) return false
         const nodeModulesDirRegx = new RegExp(REG_NODE_MODULES_DIR)
         return nodeModulesDirRegx.test(module.resource)
@@ -74,8 +72,14 @@ export function getH5OptimizationConfig (opts: {
   return optimization
 }
 
+/** 各 runner 的 H5Combination 必须实现的方法，共享层不提供默认实现 */
+export interface IH5CombinationMethods {
+  getOutput (opts: { publicPath: string, chunkDirectory: string, customOutput: Record<string, any>, entryFileName: string }): Record<string, any>
+  getOptimization (nodeEnv: string): Record<string, any>
+}
+
 export function applyH5CombinationProcess (opts: {
-  combination: any
+  combination: IH5CombinationMethods & Record<string, any>
   config: Record<string, any>
   baseConfig: { chain: any }
   bundlerPlugin: any
@@ -132,16 +136,8 @@ export function applyH5CombinationProcess (opts: {
   }
   combination.isVirtualEntry = isVirtualEntry
 
-  const getOutput = opts.getOutput || (
-    typeof combination.getOutput === 'function'
-      ? (o: any) => combination.getOutput(o)
-      : (o: any) => getH5OutputConfig({ outputDir: combination.outputDir, ...o })
-  )
-  const getOptimization = opts.getOptimization || (
-    typeof combination.getOptimization === 'function'
-      ? (env: string) => combination.getOptimization(env)
-      : (env: string) => getH5OptimizationConfig({ nodeEnv: env, isBuildNativeComp: combination.isBuildNativeComp })
-  )
+  const getOutput = opts.getOutput || (o => combination.getOutput(o))
+  const getOptimization = opts.getOptimization || (env => combination.getOptimization(env))
   const bundlerOutput = getOutput({ publicPath, chunkDirectory, customOutput: output as Record<string, any>, entryFileName })
   const module = bundlerModule.getModules()
   const [, pxtransformOption] = bundlerModule.__postcssOption.find(([name]) => name === 'postcss-pxtransform') || []

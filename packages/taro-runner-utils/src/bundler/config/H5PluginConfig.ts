@@ -16,7 +16,7 @@ export abstract class BaseH5PluginConfig<TCombination extends Record<string, any
     this.combination = combination
   }
 
-  protected abstract getPluginHelper (): typeof BundlerPlugin
+  protected abstract getPluginHelper (): BundlerPlugin
   protected abstract getHtmlWebpackPluginClass (): any
   protected abstract getMainPluginClass (): any
 

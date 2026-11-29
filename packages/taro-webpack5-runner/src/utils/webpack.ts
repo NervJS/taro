@@ -1,9 +1,7 @@
 import {
   addRequireToSourceWith,
-  chunkHasJs as sharedChunkHasJs,
   errorHandling,
-  getChunkEntryModuleFromCompilation,
-  getChunkIdOrName as sharedGetChunkIdOrName
+  getChunkEntryModuleFromCompilation
 } from '@tarojs/runner-utils/bundler/loadChunks'
 import { sources } from 'webpack'
 
@@ -25,9 +23,15 @@ export function getChunkEntryModule (compilation: Compilation, chunk: Chunk) {
 }
 
 export function getChunkIdOrName (chunk: Chunk) {
-  return sharedGetChunkIdOrName(chunk)
+  if (typeof chunk.id === 'string') {
+    return chunk.id
+  }
+  return chunk.name!
 }
 
 export function chunkHasJs (chunk: Chunk, chunkGraph: ChunkGraph) {
-  return sharedChunkHasJs(chunk, chunkGraph)
+  if (chunk.name === chunk.runtime) return true
+  if (chunkGraph.getNumberOfEntryModules(chunk) > 0) return true
+
+  return Boolean(chunkGraph.getChunkModulesIterableBySourceType(chunk, 'javascript'))
 }
