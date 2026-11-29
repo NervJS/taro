@@ -1,17 +1,11 @@
 import Taro from '@tarojs/api'
 
+import type { H5OffscreenCanvas } from '../../../types/canvas'
+
+export type { H5OffscreenCanvas } from '../../../types/canvas'
+
 type ContextType = '2d' | 'webgl'
 type Context2D = CanvasRenderingContext2D | OffscreenCanvasRenderingContext2D
-
-/** The browser-backed canvas returned by the named H5 API. */
-export interface H5OffscreenCanvas {
-  width: number
-  height: number
-  createImage(): HTMLImageElement
-  getContext(contextType: '2d'): Context2D | null
-  getContext(contextType: 'webgl'): WebGLRenderingContext | null
-  getContext(contextType: ContextType): Context2D | WebGLRenderingContext | null
-}
 
 export const createOffscreenCanvas = ({
   type = 'webgl',
@@ -22,11 +16,19 @@ export const createOffscreenCanvas = ({
     throw new TypeError('createOffscreenCanvas: expected type to be 2d or webgl')
   }
 
-  const canvas = typeof OffscreenCanvas === 'function'
+  const hasNativeCanvas = typeof OffscreenCanvas === 'function'
+  let canvas = hasNativeCanvas
     ? new OffscreenCanvas(width, height)
     : document.createElement('canvas')
   canvas.width = width
   canvas.height = height
+
+  if (hasNativeCanvas &&
+    !(type === '2d' ? canvas.getContext('2d') : canvas.getContext('webgl'))) {
+    canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+  }
 
   function getContext (contextType: '2d'): Context2D | null
   function getContext (contextType: 'webgl'): WebGLRenderingContext | null

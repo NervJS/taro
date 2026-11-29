@@ -2,8 +2,8 @@ import { resolve } from 'node:path'
 
 import * as ts from 'typescript'
 
-it('compiles platform-specific canvas signatures under strict null checking', () => {
-  const fixture = resolve(__dirname, 'offscreen.types.ts')
+it.each(['offscreen.types.ts', 'offscreen.h5.types.ts'])('compiles %s under strict null checking', filename => {
+  const fixture = resolve(__dirname, filename)
   const program = ts.createProgram([fixture], {
     noEmit: true,
     strictNullChecks: true,

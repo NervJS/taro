@@ -2014,14 +2014,14 @@ declare module '../../index' {
   interface TaroStatic {
     /** 创建离屏 canvas 实例
      * H5 在页面中调用，默认尺寸为 300×150，可用时使用浏览器 OffscreenCanvas。
-     * 从 `@tarojs/taro-h5` 导入同名函数可获得 H5 专用的绘图上下文和图片类型。
+     * H5 公共入口的专用类型可通过 `@tarojs/taro-h5/types/h5` 启用，也可从 `@tarojs/taro-h5` 导入同名函数。
      * @supported weapp, tt, h5
      * @example
      * ```tsx
-     * // H5
-     * import { createOffscreenCanvas } from '@tarojs/taro-h5'
+     * /// <reference types="@tarojs/taro-h5/types/h5" />
+     * import Taro from '@tarojs/taro'
      *
-     * const canvas = createOffscreenCanvas({type: '2d', width: 300, height: 150})
+     * const canvas = Taro.createOffscreenCanvas({type: '2d', width: 300, height: 150})
      * // 获取 context。注意这里必须要与创建时的 type 一致
      * const context = canvas.getContext('2d')
      * if (!context) throw new Error('2D context is unavailable')

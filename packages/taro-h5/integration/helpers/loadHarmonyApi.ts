@@ -1,3 +1,4 @@
+import { existsSync } from 'node:fs'
 import { isAbsolute, resolve } from 'node:path'
 import { runInNewContext } from 'node:vm'
 
@@ -8,6 +9,9 @@ import type Taro from '@tarojs/api'
 /** Import a named API from the generated public entry through a real Rollup consumer. */
 export async function loadHarmonyApi<K extends keyof typeof Taro> (name: K): Promise<(typeof Taro)[K]> {
   const publicApi = resolve(__dirname, '../../../taro-platform-harmony-hybrid/dist/api/index.js')
+  if (!existsSync(publicApi)) {
+    throw new Error('Build Harmony Hybrid first, or run pnpm --filter @tarojs/taro-h5 test:integration')
+  }
   const consumer = '\0harmony-api-consumer'
   const bundle = await rollup({
     input: consumer,
