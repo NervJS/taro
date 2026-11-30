@@ -382,7 +382,7 @@ export function emptyDirectory(dirPath: string, opts: { excludes: Array<string |
                 typeof item === 'string' ? curPath.indexOf(item) >= 0 : item.test(curPath)
               )
             if (canRemove) {
-              emptyDirectory(curPath)
+              emptyDirectory(curPath, opts)
               fs.rmdirSync(curPath)
             }
             removed = true
