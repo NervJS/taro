@@ -7,13 +7,16 @@ export const createAudioContext: typeof Taro.createAudioContext = (id, component
   if (typeof id !== 'string' || !id) {
     throw new TypeError('createAudioContext: id must be a non-empty string')
   }
-  const roots = component == null
+  const fixedRoots = component == null
     ? [findDOM() as HTMLElement]
     : component instanceof Element
       ? [component]
-      : hooks.call('getComponentDOMRoots', component) ?? []
+      : []
 
   function findAudio () {
+    const roots = component != null && !(component instanceof Element)
+      ? hooks.call('getComponentDOMRoots', component) ?? []
+      : fixedRoots
     for (const root of roots) {
       if (!root.isConnected) continue
       const host = root.localName === 'taro-audio-core' && root.id === id
@@ -26,7 +29,8 @@ export const createAudioContext: typeof Taro.createAudioContext = (id, component
   return {
     play () {
       const audio = findAudio()
-      audio?.play().catch(error => {
+      if (!audio) return
+      Promise.resolve(audio.play()).catch(error => {
         // The public method returns void, but the native promise can reject (e.g. autoplay policy).
         console.warn('AudioContext.play:', error)
       })

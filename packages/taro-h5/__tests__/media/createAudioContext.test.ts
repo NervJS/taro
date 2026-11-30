@@ -3,7 +3,7 @@ import { createAudioContext } from '@tarojs/taro-h5'
 import { Component, createElement, createRef, Fragment } from 'react'
 import { findDOMNode, flushSync, unstable_batchedUpdates } from 'react-dom'
 import { createRoot } from 'react-dom/client'
-import { createApp, h, ref as vueRef } from 'vue'
+import { createApp, h, nextTick, ref as vueRef } from 'vue'
 
 import { setReconciler as setReactReconciler } from '../../../taro-framework-react/src/runtime/connect'
 import { setReconciler as setVueReconciler } from '../../../taro-framework-vue3/src/runtime/connect'
@@ -172,6 +172,71 @@ describe('createAudioContext', () => {
     } finally {
       app.unmount()
     }
+  })
+
+  it.each(['react', 'vue'])('follows replaced %s component roots for an existing context', async framework => {
+    const outside = mount('/pages/outside', 'track')
+    const outsidePlay = jest.spyOn(outside.audio, 'play').mockResolvedValue(undefined)
+    const container = document.body.appendChild(document.createElement('div'))
+    let instance: any
+    let replace: () => Promise<void>
+    let unmount: () => void
+    if (framework === 'react') {
+      setReactReconciler({ findDOMNode, unstable_batchedUpdates })
+      class Player extends Component<{ version: number }> {
+        render () {
+          return createElement(Fragment, null, createElement('div'),
+            createElement('taro-audio-core', { id: 'track', key: this.props.version }, createElement('audio')))
+        }
+      }
+      const ref = createRef<Player>()
+      const root = createRoot(container)
+      flushSync(() => root.render(createElement(Player, { ref, version: 0 })))
+      instance = ref.current!
+      replace = async () => { flushSync(() => root.render(createElement(Player, { ref, version: 1 }))) }
+      unmount = () => root.unmount()
+    } else {
+      setVueReconciler()
+      const version = vueRef(0)
+      const app = createApp({
+        render: () => [h('div'), h('taro-audio-core', { id: 'track', key: version.value }, h('audio'))]
+      })
+      instance = app.mount(container)
+      replace = async () => { version.value++; await nextTick() }
+      unmount = () => app.unmount()
+    }
+    let mounted = true
+    try {
+      const context = createAudioContext('track', instance)
+      const oldAudio = container.querySelector('audio')!
+      await replace()
+      const audio = container.querySelector('audio')!
+      expect(audio).not.toBe(oldAudio)
+      const play = jest.spyOn(audio, 'play').mockResolvedValue(undefined)
+      const pause = jest.spyOn(audio, 'pause').mockImplementation(() => {})
+      context.play()
+      context.pause()
+      context.seek(3)
+      context.setSrc('/replacement.mp3')
+      expect(play).toHaveBeenCalledTimes(1)
+      expect(pause).toHaveBeenCalledTimes(1)
+      expect(audio.currentTime).toBe(3)
+      expect(audio.src).toBe('http://localhost/replacement.mp3')
+      expect(outsidePlay).not.toHaveBeenCalled()
+      unmount()
+      mounted = false
+      context.play()
+      expect(play).toHaveBeenCalledTimes(1)
+      expect(outsidePlay).not.toHaveBeenCalled()
+    } finally {
+      if (mounted) unmount()
+    }
+  })
+
+  it('accepts legacy browsers whose play method returns undefined', () => {
+    const { audio } = mount('/pages/audio', 'track')
+    jest.spyOn(audio, 'play').mockReturnValue(undefined as any)
+    expect(() => createAudioContext('track').play()).not.toThrow()
   })
 
   it('handles a browser playback rejection for the void API', async () => {
