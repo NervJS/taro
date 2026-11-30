@@ -372,9 +372,13 @@ export function emptyDirectory(
 ) {
   const excludes = Array.isArray(opts.excludes) ? opts.excludes : [opts.excludes]
   const isExcluded = (targetPath: string) =>
-    excludes.some((item) =>
-      typeof item === 'string' ? targetPath.indexOf(item) >= 0 : item.test(targetPath),
-    )
+    excludes.some((item) => {
+      if (typeof item === 'string') {
+        return targetPath.indexOf(item) >= 0
+      }
+      item.lastIndex = 0
+      return item.test(targetPath)
+    })
   const removeWithRetry = (remove: () => void) => {
     let lastError: unknown
     for (let i = 0; i < retries; i++) {
