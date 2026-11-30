@@ -1,4 +1,4 @@
-﻿import fs from 'fs'
+import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { emptyDirectory } from '../utils'
@@ -16,6 +16,8 @@ describe('emptyDirectory', () => {
     expect(fs.existsSync(path.join(root, 'a', 'keep.txt'))).toBe(true)
     expect(fs.existsSync(path.join(root, 'a', 'del.txt'))).toBe(false)
     expect(fs.existsSync(path.join(root, 'top.txt'))).toBe(false)
+    // Keep the ancestor directory because it still contains the excluded file.
+    expect(fs.existsSync(path.join(root, 'a'))).toBe(true)
 
     fs.rmSync(root, { recursive: true, force: true })
   })
