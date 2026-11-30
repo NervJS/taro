@@ -1,6 +1,6 @@
 import { Current, hooks } from '@tarojs/runtime'
 import { createAudioContext } from '@tarojs/taro-h5'
-import React from 'react'
+import { Component, createElement, createRef } from 'react'
 import { findDOMNode, flushSync, unstable_batchedUpdates } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { createApp, h, ref as vueRef } from 'vue'
@@ -83,15 +83,15 @@ describe('createAudioContext', () => {
     document.body.appendChild(container)
     const root = createRoot(container)
 
-    class Player extends React.Component {
+    class Player extends Component {
       render () {
-        return React.createElement('taro-audio-core', { id: 'track' }, React.createElement('audio'))
+        return createElement('taro-audio-core', { id: 'track' }, createElement('audio'))
       }
     }
 
-    const ref = React.createRef<Player>()
+    const ref = createRef<Player>()
     try {
-      flushSync(() => root.render(React.createElement(Player, { ref })))
+      flushSync(() => root.render(createElement(Player, { ref })))
       const inside = container.querySelector('audio')!
       const insidePlay = jest.spyOn(inside, 'play').mockResolvedValue(undefined)
       createAudioContext('track', ref.current!).play()
