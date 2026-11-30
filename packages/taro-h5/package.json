@@ -26,6 +26,7 @@
     "rollup": "rollup --config rollup.config.ts --configPlugin @rollup/plugin-typescript --bundleConfigAsCjs",
     "test": "jest",
     "test:ci": "jest --ci -i --coverage --silent",
+    "test:integration": "pnpm run build && pnpm --filter @tarojs/plugin-platform-harmony-hybrid run build && jest --ci -i --testMatch \"**/integration/**/*.test.ts\"",
     "test:dev": "jest --watch",
     "test:coverage": "jest --coverage"
   },
