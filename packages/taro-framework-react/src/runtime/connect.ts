@@ -18,7 +18,7 @@ let Fragment: typeof React.Fragment
 
 const pageKeyId = incrementId()
 
-export function setReconciler (ReactDOM?) {
+export function setReconciler (ReactDOM?: Pick<typeof TReactDOM, 'findDOMNode' | 'unstable_batchedUpdates'>) {
   hooks.tap('getLifecycle', function (instance, lifecycle: string) {
     lifecycle = lifecycle.replace(/^on(Show|Hide)$/, 'componentDid$1')
     return instance[lifecycle]
@@ -76,6 +76,26 @@ export function setReconciler (ReactDOM?) {
           })
         )
       })
+    })
+
+    hooks.tap('getComponentDOMRoots', instance => {
+      if (!instance || typeof instance !== 'object') return []
+
+      if ('$taroPath' in instance && typeof instance.$taroPath === 'string') {
+        const root = document.getElementById(instance.$taroPath)
+        return root instanceof Element ? [root] : []
+      }
+
+      const component = instance as React.Component
+      if (!('isReactComponent' in component)) return []
+      try {
+        // Taro's React 18 H5 renderer exposes this for class component instances.
+        const root = ReactDOM?.findDOMNode?.(component)
+        return root instanceof Element ? [root] : []
+      } catch {
+        // findDOMNode throws for unmounted class instances.
+        return []
+      }
     })
 
     hooks.tap('getDOMNode', (inst) => {

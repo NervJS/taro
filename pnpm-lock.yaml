@@ -1399,6 +1399,9 @@ importers:
       swiper:
         specifier: 11.1.15
         version: 11.1.15
+      vue:
+        specifier: ^3.4.25
+        version: 3.5.13(typescript@5.4.5)
 
   packages/taro-helper:
     dependencies:

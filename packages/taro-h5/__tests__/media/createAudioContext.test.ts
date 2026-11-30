@@ -1,5 +1,14 @@
-import { Current } from '@tarojs/runtime'
+import { Current, hooks } from '@tarojs/runtime'
 import { createAudioContext } from '@tarojs/taro-h5'
+import React from 'react'
+import { findDOMNode, flushSync, unstable_batchedUpdates } from 'react-dom'
+import { createRoot } from 'react-dom/client'
+import { createApp, h, ref as vueRef } from 'vue'
+
+import { setReconciler as setReactReconciler } from '../../../taro-framework-react/src/runtime/connect'
+import { setReconciler as setVueReconciler } from '../../../taro-framework-vue3/src/runtime/connect'
+
+import type { ComponentPublicInstance } from 'vue'
 
 describe('createAudioContext', () => {
   const originalPage = Current.page
@@ -18,6 +27,7 @@ describe('createAudioContext', () => {
   }
 
   afterEach(() => {
+    hooks.off('getComponentDOMRoots')
     Current.page = originalPage
     document.body.replaceChildren()
     jest.restoreAllMocks()
@@ -46,6 +56,81 @@ describe('createAudioContext', () => {
     context.play()
     expect(play).toHaveBeenCalledTimes(1)
     expect(otherPlay).not.toHaveBeenCalled()
+  })
+
+  it('does not fall back to the current page for an unmounted React page instance', () => {
+    setReactReconciler()
+    const first = mount('/pages/first', 'track')
+    const instance = { $taroPath: first.page.id }
+    const originalPlay = jest.spyOn(first.audio, 'play').mockResolvedValue(undefined)
+    createAudioContext('track', instance).play()
+    expect(originalPlay).toHaveBeenCalledTimes(1)
+
+    first.page.remove()
+    const second = mount('/pages/second', 'track')
+    const play = jest.spyOn(second.audio, 'play').mockResolvedValue(undefined)
+
+    createAudioContext('track', instance).play()
+
+    expect(play).not.toHaveBeenCalled()
+  })
+
+  it('uses the mounted React class instance rather than an Audio with the same ID outside it', () => {
+    setReactReconciler({ findDOMNode, unstable_batchedUpdates })
+    const outside = mount('/pages/audio', 'track')
+    const outsidePlay = jest.spyOn(outside.audio, 'play').mockResolvedValue(undefined)
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const root = createRoot(container)
+
+    class Player extends React.Component {
+      render () {
+        return React.createElement('taro-audio-core', { id: 'track' }, React.createElement('audio'))
+      }
+    }
+
+    const ref = React.createRef<Player>()
+    try {
+      flushSync(() => root.render(React.createElement(Player, { ref })))
+      const inside = container.querySelector('audio')!
+      const insidePlay = jest.spyOn(inside, 'play').mockResolvedValue(undefined)
+      createAudioContext('track', ref.current!).play()
+      expect(insidePlay).toHaveBeenCalledTimes(1)
+      expect(outsidePlay).not.toHaveBeenCalled()
+    } finally {
+      root.unmount()
+    }
+  })
+
+  it('limits Vue multi-root lookup to the mounted component fragment', () => {
+    setVueReconciler()
+    const container = document.createElement('div')
+    document.body.appendChild(container)
+    const player = {
+      render: () => [h('div'), h('taro-audio-core', { id: 'track' }, h('audio'))]
+    }
+    const component = vueRef<ComponentPublicInstance>()
+    const app = createApp({
+      render: () => [
+        h('taro-audio-core', { id: 'track' }, h('audio')),
+        h(player, { ref: component })
+      ]
+    })
+    app.mount(container)
+    try {
+      const instance = component.value!
+      expect(instance.$el.nodeType).toBe(Node.TEXT_NODE)
+      const [outside, inside] = Array.from(container.querySelectorAll('audio'))
+      const outsidePlay = jest.spyOn(outside, 'play').mockResolvedValue(undefined)
+      const insidePlay = jest.spyOn(inside, 'play').mockResolvedValue(undefined)
+
+      const context = createAudioContext('track', instance)
+      context.play()
+      expect(insidePlay).toHaveBeenCalledTimes(1)
+      expect(outsidePlay).not.toHaveBeenCalled()
+    } finally {
+      app.unmount()
+    }
   })
 
   it('handles a browser playback rejection for the void API', async () => {

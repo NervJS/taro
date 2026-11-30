@@ -1,4 +1,5 @@
 import Taro from '@tarojs/api'
+import { hooks } from '@tarojs/runtime'
 
 import { findDOM } from '../../../utils'
 
@@ -6,15 +7,20 @@ export const createAudioContext: typeof Taro.createAudioContext = (id, component
   if (typeof id !== 'string' || !id) {
     throw new TypeError('createAudioContext: id must be a non-empty string')
   }
-  const root = findDOM(component) as HTMLElement | undefined
+  const roots = component == null
+    ? [findDOM() as HTMLElement]
+    : component instanceof Element
+      ? [component]
+      : hooks.call('getComponentDOMRoots', component) ?? []
 
   function findAudio () {
-    if (!root?.isConnected) return
-    if (root.localName === 'taro-audio-core' && root.id === id) {
-      return root.querySelector('audio')
+    for (const root of roots) {
+      if (!root.isConnected) continue
+      const host = root.localName === 'taro-audio-core' && root.id === id
+        ? root
+        : Array.from(root.querySelectorAll('taro-audio-core[id]')).find(element => element.id === id)
+      if (host) return host.querySelector('audio')
     }
-    const host = Array.from(root.querySelectorAll('taro-audio-core[id]')).find(element => element.id === id)
-    return host?.querySelector('audio')
   }
 
   return {
