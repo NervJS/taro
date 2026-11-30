@@ -366,38 +366,48 @@ export function cssImports(content: string): string[] {
 
 /*eslint-disable*/
 const retries = process.platform === 'win32' ? 100 : 1
-export function emptyDirectory(dirPath: string, opts: { excludes: Array<string | RegExp> | string | RegExp } = { excludes: [] }) {
-  if (fs.existsSync(dirPath)) {
-    fs.readdirSync(dirPath).forEach((file) => {
-      const curPath = path.join(dirPath, file)
-      if (fs.lstatSync(curPath).isDirectory()) {
-        let removed = false
-        let i = 0 // retry counter
-        do {
-          try {
-            const excludes = Array.isArray(opts.excludes) ? opts.excludes : [opts.excludes]
-            const canRemove =
-              !excludes.length ||
-              !excludes.some((item) =>
-                typeof item === 'string' ? curPath.indexOf(item) >= 0 : item.test(curPath)
-              )
-            if (canRemove) {
-              emptyDirectory(curPath, opts)
-              fs.rmdirSync(curPath)
-            }
-            removed = true
-          } catch (e) {
-          } finally {
-            if (++i < retries) {
-              continue
-            }
-          }
-        } while (!removed)
-      } else {
-        fs.unlinkSync(curPath)
+export function emptyDirectory(
+  dirPath: string,
+  opts: { excludes: Array<string | RegExp> | string | RegExp } = { excludes: [] },
+) {
+  const excludes = Array.isArray(opts.excludes) ? opts.excludes : [opts.excludes]
+  const isExcluded = (targetPath: string) =>
+    excludes.some((item) =>
+      typeof item === 'string' ? targetPath.indexOf(item) >= 0 : item.test(targetPath),
+    )
+  const removeWithRetry = (remove: () => void) => {
+    let lastError: unknown
+    for (let i = 0; i < retries; i++) {
+      try {
+        remove()
+        return
+      } catch (e) {
+        lastError = e
       }
-    })
+    }
+    throw lastError
   }
+
+  if (!fs.existsSync(dirPath)) {
+    return
+  }
+
+  fs.readdirSync(dirPath).forEach((file) => {
+    const curPath = path.join(dirPath, file)
+    if (isExcluded(curPath)) {
+      return
+    }
+
+    if (fs.lstatSync(curPath).isDirectory()) {
+      emptyDirectory(curPath, opts)
+      // Keep ancestors of excluded descendants; otherwise remove the empty dir.
+      if (fs.readdirSync(curPath).length === 0) {
+        removeWithRetry(() => fs.rmdirSync(curPath))
+      }
+    } else {
+      removeWithRetry(() => fs.unlinkSync(curPath))
+    }
+  })
 }
 /* eslint-enable */
 
