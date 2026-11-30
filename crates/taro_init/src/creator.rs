@@ -2,7 +2,7 @@ use std::{
   collections::HashMap,
   fs::OpenOptions,
   future::Future,
-  path::PathBuf,
+  path::{Path, PathBuf},
   sync::atomic::{AtomicU64, Ordering},
 };
 
@@ -286,12 +286,10 @@ impl Creator {
         // Resolve the handler's destination before probing. Template handlers
         // can redirect output (for example through setSubPkgName), so probing
         // the original template path can fail when that directory is read-only.
-        let case_sensitive_fs = filesystem_is_case_sensitive(
-          &PathBuf::from(dest_path)
-            .parent()
-            .unwrap_or_else(|| PathBuf::new())
-            .to_string_lossy(),
-        )?;
+        let destination = PathBuf::from(dest_path);
+        let destination_parent = destination.parent().unwrap_or_else(|| Path::new(""));
+        let case_sensitive_fs =
+          filesystem_is_case_sensitive(&destination_parent.to_string_lossy())?;
         if let Some(previous_dest_path) = created_destinations
           .iter()
           .find(|previous| destination_paths_conflict(previous, dest_path, case_sensitive_fs))
@@ -425,12 +423,10 @@ fn preflight_static_destinations(
     let case_sensitive_fs = match detected_case_sensitivity {
       Some(case_sensitive_fs) => case_sensitive_fs,
       None => {
-        let case_sensitive_fs = filesystem_is_case_sensitive(
-          &PathBuf::from(&dest_path)
-            .parent()
-            .unwrap_or_else(|| PathBuf::new())
-            .to_string_lossy(),
-        )?;
+        let destination = PathBuf::from(&dest_path);
+        let destination_parent = destination.parent().unwrap_or_else(|| Path::new(""));
+        let case_sensitive_fs =
+          filesystem_is_case_sensitive(&destination_parent.to_string_lossy())?;
         detected_case_sensitivity = Some(case_sensitive_fs);
         case_sensitive_fs
       }
@@ -475,7 +471,7 @@ where
 {
   for (file_relative_path, from_path) in files {
     let handler_result = handler(file_relative_path.clone()).await?;
-    if let Some(dest_path) = destination(file_relative_path, handler_result)? {
+    if let Some(dest_path) = destination(file_relative_path.clone(), handler_result)? {
       validate_destination(&file_relative_path, &dest_path)?;
       write(from_path, dest_path).await?;
     }
