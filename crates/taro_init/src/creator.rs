@@ -242,35 +242,17 @@ impl Creator {
     }
 
     let is_typescript = options.typescript.unwrap_or(false);
-    let case_probe_dir = files_to_process
-      .iter()
-      .find(|(file_relative_path, _)| !js_handlers.contains_key(file_relative_path))
-      .or_else(|| files_to_process.first())
-      .map(|(file_relative_path, _)| {
-        PathBuf::from(get_template_destination_path(
-          self,
-          file_relative_path,
-          is_typescript,
-          true,
-          current_style_ext,
-        ))
-      })
-      .and_then(|destination| destination.parent().map(PathBuf::from))
-      .unwrap_or_else(|| PathBuf::from(&self.destination_root));
-    let case_sensitive_fs = filesystem_is_case_sensitive(&case_probe_dir.to_string_lossy())?;
-
-    preflight_static_destinations(
+    let static_destinations = preflight_static_destinations(
       self,
       &files_to_process,
       options,
       current_style_ext,
       js_handlers,
-      case_sensitive_fs,
     )?;
 
     let handler_options = options.clone();
     let has_sub_pkg = options.sub_pkg.is_some();
-    let mut created_destinations: Vec<String> = Vec::new();
+    let mut created_destinations = static_destinations;
     process_template_files(
       files_to_process,
       |file_relative_path| {
@@ -288,40 +270,31 @@ impl Creator {
         }
       },
       |file_relative_path, result| {
-        let mut need_create_file = true;
-        let mut page_name = file_relative_path.clone();
-        let mut change_ext = true;
-        if let Some(result) = result {
-          match result {
-            JSReturn::Boolean(boolean) => need_create_file = boolean,
-            JSReturn::Object(obj) => {
-              if has_sub_pkg {
-                if let Some(set_sub_pkg_page_name) = obj.set_sub_pkg_page_name {
-                  page_name = set_sub_pkg_page_name;
-                }
-              } else if let Some(set_page_name) = obj.set_page_name {
-                page_name = set_page_name;
-              }
-              if let Some(change_ext_re) = obj.change_ext {
-                change_ext = change_ext_re;
-              }
-            }
-          }
-        }
-        if !need_create_file {
-          return Ok(None);
-        }
-
-        let dest_path = get_template_destination_path(
+        Ok(resolve_handler_destination(
           self,
-          &page_name,
+          &file_relative_path,
+          result,
+          has_sub_pkg,
           is_typescript,
-          change_ext,
           current_style_ext,
-        );
+        ))
+      },
+      |file_relative_path, dest_path| {
+        if !js_handlers.contains_key(file_relative_path) {
+          return Ok(());
+        }
+        // Resolve the handler's destination before probing. Template handlers
+        // can redirect output (for example through setSubPkgName), so probing
+        // the original template path can fail when that directory is read-only.
+        let case_sensitive_fs = filesystem_is_case_sensitive(
+          &PathBuf::from(dest_path)
+            .parent()
+            .unwrap_or_else(|| PathBuf::new())
+            .to_string_lossy(),
+        )?;
         if let Some(previous_dest_path) = created_destinations
           .iter()
-          .find(|previous| destination_paths_conflict(previous, &dest_path, case_sensitive_fs))
+          .find(|previous| destination_paths_conflict(previous, dest_path, case_sensitive_fs))
         {
           anyhow::bail!(
             "多个模板文件映射到冲突的目标路径 {} 和 {}",
@@ -329,8 +302,8 @@ impl Creator {
             dest_path
           );
         }
-        created_destinations.push(dest_path.clone());
-        Ok(Some(dest_path))
+        created_destinations.push(dest_path.to_string());
+        Ok(())
       },
       {
         let creator = self.clone();
@@ -432,9 +405,9 @@ fn preflight_static_destinations(
   options: &CreateOptions,
   current_style_ext: &str,
   js_handlers: &HashMap<String, ThreadsafeFunction<CreateOptions>>,
-  case_sensitive_fs: bool,
-) -> anyhow::Result<()> {
+) -> anyhow::Result<Vec<String>> {
   let mut destinations: Vec<(&str, String)> = Vec::new();
+  let mut detected_case_sensitivity = None;
   for (file_relative_path, source_path) in files {
     // A custom handler can change or skip the destination. Those files are
     // checked at runtime after their handler runs; ordinary files can be
@@ -449,6 +422,19 @@ fn preflight_static_destinations(
       true,
       current_style_ext,
     );
+    let case_sensitive_fs = match detected_case_sensitivity {
+      Some(case_sensitive_fs) => case_sensitive_fs,
+      None => {
+        let case_sensitive_fs = filesystem_is_case_sensitive(
+          &PathBuf::from(&dest_path)
+            .parent()
+            .unwrap_or_else(|| PathBuf::new())
+            .to_string_lossy(),
+        )?;
+        detected_case_sensitivity = Some(case_sensitive_fs);
+        case_sensitive_fs
+      }
+    };
     if let Some((previous_source, previous_dest)) =
       destinations.iter().find(|(_, previous_dest)| {
         destination_paths_conflict(previous_dest, &dest_path, case_sensitive_fs)
@@ -464,25 +450,33 @@ fn preflight_static_destinations(
     }
     destinations.push((source_path, dest_path));
   }
-  Ok(())
+  Ok(
+    destinations
+      .into_iter()
+      .map(|(_, destination)| destination)
+      .collect(),
+  )
 }
 
-async fn process_template_files<H, HFut, D, W, WFut>(
+async fn process_template_files<H, HFut, D, V, W, WFut>(
   files: Vec<(String, String)>,
   mut handler: H,
   mut destination: D,
+  mut validate_destination: V,
   mut write: W,
 ) -> anyhow::Result<()>
 where
   H: FnMut(String) -> HFut,
   HFut: Future<Output = anyhow::Result<Option<JSReturn>>>,
   D: FnMut(String, Option<JSReturn>) -> anyhow::Result<Option<String>>,
+  V: FnMut(&str, &str) -> anyhow::Result<()>,
   W: FnMut(String, String) -> WFut,
   WFut: Future<Output = anyhow::Result<()>>,
 {
   for (file_relative_path, from_path) in files {
     let handler_result = handler(file_relative_path.clone()).await?;
     if let Some(dest_path) = destination(file_relative_path, handler_result)? {
+      validate_destination(&file_relative_path, &dest_path)?;
       write(from_path, dest_path).await?;
     }
   }
@@ -515,6 +509,46 @@ fn get_template_destination_path(
     dest_re_path = dest_re_path.replace(".css", format!(".{}", current_style_ext).as_str());
   }
   creator.get_destination_path(&[&dest_re_path])
+}
+
+fn resolve_handler_destination(
+  creator: &Creator,
+  file_relative_path: &str,
+  result: Option<JSReturn>,
+  has_sub_pkg: bool,
+  is_typescript: bool,
+  current_style_ext: &str,
+) -> Option<String> {
+  let mut page_name = file_relative_path.to_string();
+  let mut change_ext = true;
+  if let Some(result) = result {
+    match result {
+      JSReturn::Boolean(should_create) => {
+        if !should_create {
+          return None;
+        }
+      }
+      JSReturn::Object(obj) => {
+        if has_sub_pkg {
+          if let Some(set_sub_pkg_page_name) = obj.set_sub_pkg_page_name {
+            page_name = set_sub_pkg_page_name;
+          }
+        } else if let Some(set_page_name) = obj.set_page_name {
+          page_name = set_page_name;
+        }
+        if let Some(change_ext_result) = obj.change_ext {
+          change_ext = change_ext_result;
+        }
+      }
+    }
+  }
+  Some(get_template_destination_path(
+    creator,
+    &page_name,
+    is_typescript,
+    change_ext,
+    current_style_ext,
+  ))
 }
 
 #[cfg(test)]
@@ -730,6 +764,84 @@ mod tests {
     assert!(output_dir.join("page.js").is_file());
   }
 
+  #[cfg(unix)]
+  #[tokio::test]
+  async fn handler_set_sub_pkg_name_probes_resolved_writable_output_directory() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let temp = TestDirectory::new();
+    let template_root = temp.0.join("templates").join("default");
+    let project_root = temp.0.join("project");
+    let source_dir = project_root.join("src/pages");
+    let resolved_output_dir = project_root.join("src/shop/pages/details");
+    std::fs::create_dir_all(&template_root).unwrap();
+    std::fs::create_dir_all(&source_dir).unwrap();
+    std::fs::create_dir_all(&resolved_output_dir).unwrap();
+    let template_file = template_root.join("src/pages/index.js");
+    std::fs::create_dir_all(template_file.parent().unwrap()).unwrap();
+    std::fs::write(&template_file, "export default 1;\n").unwrap();
+
+    let creator = Creator::new(
+      temp.0.to_string_lossy().to_string(),
+      project_root.to_string_lossy().to_string(),
+    );
+    let file_relative_path = "src/pages/index.js".to_string();
+    let set_sub_pkg_page_name = "src/shop/pages/details/index.js".to_string();
+    let source_path = template_file.to_string_lossy().to_string();
+    let files = vec![(file_relative_path.clone(), source_path.clone())];
+    std::fs::set_permissions(&project_root, std::fs::Permissions::from_mode(0o555)).unwrap();
+    std::fs::set_permissions(
+      &project_root.join("src"),
+      std::fs::Permissions::from_mode(0o555),
+    )
+    .unwrap();
+    let result = process_template_files(
+      files,
+      |_| {
+        let set_sub_pkg_page_name = set_sub_pkg_page_name.clone();
+        async move {
+          Ok(Some(JSReturn::Object(JSReturnObject {
+            set_page_name: None,
+            change_ext: None,
+            set_sub_pkg_page_name: Some(set_sub_pkg_page_name),
+          })))
+        }
+      },
+      move |relative_path, handler_result| {
+        Ok(resolve_handler_destination(
+          &creator,
+          &relative_path,
+          handler_result,
+          true,
+          false,
+          "css",
+        ))
+      },
+      |_, destination| {
+        let destination_parent = PathBuf::from(destination).parent().unwrap().to_path_buf();
+        let probe_result = filesystem_is_case_sensitive(&destination_parent.to_string_lossy());
+        assert!(destination.ends_with("src/shop/pages/details/index.js"));
+        probe_result.map(|_| ())
+      },
+      |from_path, dest_path| async move {
+        let dest_path = PathBuf::from(dest_path);
+        std::fs::create_dir_all(dest_path.parent().unwrap())?;
+        std::fs::copy(PathBuf::from(from_path), dest_path)?;
+        Ok(())
+      },
+    )
+    .await;
+    std::fs::set_permissions(
+      &project_root.join("src"),
+      std::fs::Permissions::from_mode(0o755),
+    )
+    .unwrap();
+    std::fs::set_permissions(&project_root, std::fs::Permissions::from_mode(0o755)).unwrap();
+
+    result.expect("the case probe should use the handler-resolved output directory");
+    assert!(resolved_output_dir.join("index.js").is_file());
+  }
+
   #[test]
   fn typescript_template_generation_keeps_underscore_eslint_config_as_js() {
     let creator = Creator::new("/tpl".to_string(), "/dest".to_string());
@@ -926,6 +1038,7 @@ mod tests {
             .to_string(),
         ))
       },
+      |_, _| Ok(()),
       |from_path, dest_path| async move {
         let dest_path = PathBuf::from(dest_path);
         std::fs::create_dir_all(dest_path.parent().unwrap())?;
