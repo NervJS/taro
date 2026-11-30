@@ -8,4 +8,4 @@ export const openDocument = /* @__PURE__ */ temporarilyNotSupport('openDocument'
 export const getSavedFileList = /* @__PURE__ */ temporarilyNotSupport('getSavedFileList')
 export const getSavedFileInfo = /* @__PURE__ */ temporarilyNotSupport('getSavedFileInfo')
 export { getFileSystemManager } from './FileSystemManager'
-export const getFileInfo = /* @__PURE__ */ temporarilyNotSupport('getFileInfo')
+export { getFileInfo } from './getFileInfo'

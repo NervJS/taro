@@ -62,3 +62,7 @@ ZIP paths are checked before decompression. Absolute paths, Windows paths and
 `..` entries fail; decompressed ZIP/Brotli output is bounded at 4 MiB. ZIP
 extraction commits all files together, so failure does not expose a partial tree.
 No file content is sent to a document conversion service.
+
+## getFileInfo
+
+The top-level `Taro.getFileInfo` returns byte size and a locally computed MD5 (default) or SHA-1 digest. It accepts virtual paths, saved URLs, ordinary data URLs, Blob URLs and same-origin HTTP(S) sources.
