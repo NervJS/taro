@@ -21,4 +21,19 @@ describe('emptyDirectory', () => {
 
     fs.rmSync(root, { recursive: true, force: true })
   })
+
+  it('resets lastIndex for global regexp excludes', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-empty-'))
+    fs.writeFileSync(path.join(root, 'keep1.txt'), '1')
+    fs.writeFileSync(path.join(root, 'keep2.txt'), '2')
+    fs.writeFileSync(path.join(root, 'del.txt'), '3')
+
+    emptyDirectory(root, { excludes: [/keep/g] })
+
+    expect(fs.existsSync(path.join(root, 'keep1.txt'))).toBe(true)
+    expect(fs.existsSync(path.join(root, 'keep2.txt'))).toBe(true)
+    expect(fs.existsSync(path.join(root, 'del.txt'))).toBe(false)
+
+    fs.rmSync(root, { recursive: true, force: true })
+  })
 })
