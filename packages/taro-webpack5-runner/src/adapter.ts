@@ -2,7 +2,7 @@ import webpack from 'webpack'
 
 import { TaroWebpackBarPlugin } from './plugins/WebpackBarPlugin'
 
-import type { IBundlerAdapter } from '@tarojs/runner-utils/bundler/adapter'
+import type { BundlerPluginClass, IBundlerAdapter } from '@tarojs/runner-utils/bundler/adapter'
 
 /**
  * webpack5 对 runner-utils 共享层的 bundler 能力实现，接口说明见 `IBundlerAdapter`。
@@ -20,7 +20,8 @@ export const webpackAdapter: IBundlerAdapter = {
   get CopyPlugin () {
     return require('copy-webpack-plugin')
   },
-  ProgressBarPlugin: TaroWebpackBarPlugin,
+  // TaroWebpackBarPlugin 继承自 require('webpackbar')（无类型），apply 来自 webpackbar，TS 推断不出
+  ProgressBarPlugin: TaroWebpackBarPlugin as unknown as BundlerPluginClass,
   // webpack-dev-server v4 仍支持 devServer.https
   devServerHttpsOption: 'https'
 }

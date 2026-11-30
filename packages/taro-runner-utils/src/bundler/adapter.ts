@@ -11,18 +11,30 @@
  * - `@tarojs/webpack5-runner/src/adapter.ts`
  * - `@tarojs/rspack-runner/src/adapter.ts`
  */
+/**
+ * 插件类的结构类型：能被 `new`，实例带 `apply(compiler)`。
+ * 共享层不能引用 webpack / rspack 的 Compiler 类型，因此 compiler 和构造参数保持 any。
+ */
+export type BundlerPluginClass = new (...args: any[]) => { apply (compiler: any): void }
+
 export interface IBundlerAdapter {
   /** 仅用于日志和报错信息，共享层不允许据此写分支 */
   readonly name: string
 
-  /** bundler 命名空间（`webpack` / `rspack`），提供 DefinePlugin、ProvidePlugin 等同名 API */
-  readonly bundler: any
+  /**
+   * bundler 命名空间（`webpack` / `rspack`）中共享层用到的同名 API。
+   * 共享层需要新的 bundler API 时，先在这里声明，不要把类型放宽成 any。
+   */
+  readonly bundler: {
+    readonly DefinePlugin: BundlerPluginClass
+    readonly ProvidePlugin: BundlerPluginClass
+  }
 
   /** 从 runner 自身的依赖里解析 loader 路径（loader 安装在各 runner 的 node_modules 中） */
   resolveLoader (id: string): string
 
   /** 从 runner 自身的依赖里加载模块（terser、css-minimizer、sass 等） */
-  loadModule (id: string): any
+  loadModule<T = any> (id: string): T
 
   /**
    * CSS 抽取插件和配套 loader，必须成对提供。
@@ -30,7 +42,7 @@ export interface IBundlerAdapter {
    * - rspack: `rspack.CssExtractRspackPlugin`
    */
   readonly cssExtract: {
-    Plugin: any
+    Plugin: BundlerPluginClass
     loader: string
   }
 
@@ -39,7 +51,7 @@ export interface IBundlerAdapter {
    * - webpack5: `copy-webpack-plugin`
    * - rspack: `rspack.CopyRspackPlugin`
    */
-  readonly CopyPlugin: any
+  readonly CopyPlugin: BundlerPluginClass
 
   /**
    * 构建进度条插件，构造参数需兼容 webpackbar 的 options。
@@ -47,7 +59,7 @@ export interface IBundlerAdapter {
    * - webpack5: `TaroWebpackBarPlugin`
    * - rspack: `null`（改用 `rspack.ProgressPlugin`）
    */
-  readonly ProgressBarPlugin: any | null
+  readonly ProgressBarPlugin: BundlerPluginClass | null
 
   /**
    * dev server 开启 HTTPS 的配置方式。
