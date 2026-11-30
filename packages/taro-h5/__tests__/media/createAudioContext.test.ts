@@ -1,6 +1,6 @@
 import { Current, hooks } from '@tarojs/runtime'
 import { createAudioContext } from '@tarojs/taro-h5'
-import { Component, createElement, createRef } from 'react'
+import { Component, createElement, createRef, Fragment } from 'react'
 import { findDOMNode, flushSync, unstable_batchedUpdates } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 import { createApp, h, ref as vueRef } from 'vue'
@@ -97,6 +97,47 @@ describe('createAudioContext', () => {
       createAudioContext('track', ref.current!).play()
       expect(insidePlay).toHaveBeenCalledTimes(1)
       expect(outsidePlay).not.toHaveBeenCalled()
+    } finally {
+      root.unmount()
+    }
+  })
+
+  it.each([true, false])('keeps React Fragment sibling lookup inside the class (owns second root: %s)', ownsAudio => {
+    setReactReconciler({ findDOMNode, unstable_batchedUpdates })
+    const container = document.body.appendChild(document.createElement('div'))
+    const root = createRoot(container)
+    const audio = (key: string) => createElement('taro-audio-core', { id: 'track', key }, createElement('audio'))
+
+    class Player extends Component<{ ownsAudio: boolean }> {
+      render () {
+        const first = createElement('div')
+        return this.props.ownsAudio ? createElement(Fragment, null, first, audio('inside')) : first
+      }
+    }
+
+    const ref = createRef<Player>()
+    const render = (ownsAudio: boolean) => createElement(Fragment, null,
+      audio('before'),
+      createElement(Player, { ref, ownsAudio }),
+      ownsAudio ? null : audio('after')
+    )
+
+    try {
+      // Commit an update too: the instance can still point at the other Fiber after it.
+      flushSync(() => root.render(render(!ownsAudio)))
+      flushSync(() => root.render(render(ownsAudio)))
+      expect(Array.from(container.children, el => el.localName)).toEqual(['taro-audio-core', 'div', 'taro-audio-core'])
+      const [before, second] = Array.from(container.querySelectorAll('audio'), node =>
+        jest.spyOn(node, 'play').mockResolvedValue(undefined)
+      )
+      const instance = ref.current!
+      createAudioContext('track', instance).play()
+      expect(before).not.toHaveBeenCalled()
+      expect(second).toHaveBeenCalledTimes(ownsAudio ? 1 : 0)
+
+      flushSync(() => root.render(audio('before')))
+      createAudioContext('track', instance).play()
+      expect(before).not.toHaveBeenCalled()
     } finally {
       root.unmount()
     }

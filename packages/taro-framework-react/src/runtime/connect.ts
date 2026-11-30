@@ -1,6 +1,7 @@
 import { CONTAINER, Current, document, getPageInstance, incrementId, injectPageInstance, PAGE_INIT, perf } from '@tarojs/runtime'
 import { EMPTY_OBJ, ensure, hooks } from '@tarojs/shared'
 
+import { getReactComponentDOMRoots } from './component-dom-roots'
 import { reactMeta } from './react-meta'
 import { ensureIsArray, HOOKS_APP_ID, isClassComponent, setDefaultDescriptor, setRouterParams } from './utils'
 
@@ -88,8 +89,10 @@ export function setReconciler (ReactDOM?: Pick<typeof TReactDOM, 'findDOMNode' |
 
       const component = instance as React.Component
       if (!('isReactComponent' in component)) return []
+      const roots = getReactComponentDOMRoots(component)
+      if (roots) return roots
       try {
-        // Taro's React 18 H5 renderer exposes this for class component instances.
+        // Preserve the single-root fallback for compatible renderers without a React DOM Fiber.
         const root = ReactDOM?.findDOMNode?.(component)
         return root instanceof Element ? [root] : []
       } catch {
