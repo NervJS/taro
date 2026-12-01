@@ -8,6 +8,21 @@ jest.mock('ics', () => ({
 
 const createEvent = jest.mocked(ics.createEvent)
 const createURLDescriptor = Object.getOwnPropertyDescriptor(URL, 'createObjectURL')
+const startTime = 1800003600
+const endTime = startTime + 60 * 60
+
+function parseUnixTime2Array (time: number, allDay = false) {
+  const t = new Date(time * 1000)
+  const timeArr = [
+    t.getFullYear(),
+    t.getMonth() + 1,
+    t.getDate(),
+  ]
+  if (!allDay) {
+    timeArr.push(t.getHours(), t.getMinutes())
+  }
+  return timeArr
+}
 
 describe('calendar', () => {
   const createObjectURL = jest.fn(() => 'blob:calendar')
@@ -31,15 +46,15 @@ describe('calendar', () => {
   test('addPhoneCalendar treats startTime and endTime as unix timestamps in seconds', async () => {
     const result = await addPhoneCalendar({
       title: 'seconds',
-      startTime: 1800003600,
-      endTime: 1800007200,
+      startTime,
+      endTime,
       alarm: false
     })
 
     expect(result.errMsg).toBe('addPhoneCalendar:ok')
     expect(createEvent).toHaveBeenCalledWith(expect.objectContaining({
-      start: [2027, 1, 15, 9, 0],
-      end: [2027, 1, 15, 10, 0]
+      start: parseUnixTime2Array(startTime),
+      end: parseUnixTime2Array(endTime)
     }))
     expect(createObjectURL).toHaveBeenCalledTimes(1)
   })
@@ -47,43 +62,43 @@ describe('calendar', () => {
   test('addPhoneCalendar uses startTime as the default endTime', async () => {
     await addPhoneCalendar({
       title: 'seconds',
-      startTime: 1800003600,
+      startTime,
       alarm: false
     })
 
     expect(createEvent).toHaveBeenCalledWith(expect.objectContaining({
-      start: [2027, 1, 15, 9, 0],
-      end: [2027, 1, 15, 9, 0]
+      start: parseUnixTime2Array(startTime),
+      end: parseUnixTime2Array(startTime)
     }))
   })
 
   test('addPhoneCalendar keeps allDay events date-only and extends the default end date', async () => {
     await addPhoneCalendar({
       title: 'seconds',
-      startTime: 1800003600,
+      startTime,
       allDay: true,
       alarm: false
     })
 
     expect(createEvent).toHaveBeenCalledWith(expect.objectContaining({
-      start: [2027, 1, 15],
-      end: [2027, 1, 16]
+      start: parseUnixTime2Array(startTime, true),
+      end: parseUnixTime2Array(startTime + 24 * 60 * 60, true)
     }))
   })
 
   test('addPhoneRepeatCalendar converts timestamps before calculating the repeat count', async () => {
     const result = await addPhoneRepeatCalendar({
       title: 'repeat',
-      startTime: 1800003600,
-      repeatEndTime: 1800003600 + 31 * 24 * 60 * 60,
+      startTime,
+      repeatEndTime: startTime + 31 * 24 * 60 * 60,
       repeatInterval: 'month',
       alarmOffset: 0
     })
 
     expect(result.errMsg).toBe('addPhoneRepeatCalendar:ok')
     expect(createEvent).toHaveBeenCalledWith(expect.objectContaining({
-      start: [2027, 1, 15, 9, 0],
-      end: [2027, 1, 15, 9, 0],
+      start: parseUnixTime2Array(startTime),
+      end: parseUnixTime2Array(startTime),
       alarms: [expect.objectContaining({ repeat: 2 })]
     }))
   })
@@ -91,8 +106,8 @@ describe('calendar', () => {
   test('addPhoneRepeatCalendar rejects repeatEndTime before startTime', async () => {
     await expect(addPhoneRepeatCalendar({
       title: 'repeat',
-      startTime: 1800003600,
-      repeatEndTime: 1800003600 - 1,
+      startTime,
+      repeatEndTime: startTime - 1,
       alarm: false
     })).rejects.toEqual({
       errMsg: 'addPhoneRepeatCalendar:fail repeatEndTime must be greater than startTime'
