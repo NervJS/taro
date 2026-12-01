@@ -40,6 +40,8 @@ $ (cd taro-project && npm run build)
 $ (cd native-comp-project && npm run build)
 ```
 
+> 同一宿主内的多个业务包必须配置不同的 `mini.output.chunkLoadingGlobal`。本例 pages 使用 `webpackJsonpSharedPages`，native-components 使用 `webpackJsonpSharedNativeComp`，避免 webpack chunk 与 App 注册互相覆盖。
+
 - `taro-project/plugin-mv` 把 `taro-project/dist` 搬进宿主：业务产物 → `miniapp/pages/shared-runtime/`；异步核 → 与之平级的 `miniapp/pages/shared-async-v1/`。
 - `native-comp-project/plugin-mv` 把 `native-comp-project/dist` 搬进宿主：native-comp 产物 → `miniapp/pages/shared-native-comp/`；异步核幂等覆盖到同一个 `miniapp/pages/shared-async-v1/`（两包运行时版本必须一致，否则 `__rtVersion` 校验 fail-fast）。
 

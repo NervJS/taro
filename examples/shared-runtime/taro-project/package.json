@@ -10,7 +10,8 @@
   },
   "scripts": {
     "build": "taro build --type weapp --new-blended --shared-runtime --shared-runtime-mode split",
-    "dev": "taro build --type weapp --new-blended --shared-runtime --shared-runtime-mode split --watch"
+    "dev": "taro build --type weapp --new-blended --shared-runtime --shared-runtime-mode split --watch",
+    "test": "node --test config.test.cjs"
   },
   "browserslist": [
     "last 3 versions",
