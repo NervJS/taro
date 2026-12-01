@@ -52,3 +52,13 @@ export const SYNC_CORE_REGISTERED_RUNTIMES: readonly string[] = [
   '@tarojs/shared',
   '@tarojs/plugin-platform-weapp/dist/runtime',
 ]
+
+/**
+ * 共享运行时全局对象的唯一解析入口：最终 output.globalObject 优先于顶层 mini.globalObject。
+ */
+export function getSharedRuntimeGlobalObject (config: {
+  globalObject?: string
+  output?: { globalObject?: string }
+} = {}): string {
+  return config.output?.globalObject || config.globalObject || 'wx'
+}

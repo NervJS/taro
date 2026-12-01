@@ -91,13 +91,11 @@ export default (ctx: IPluginContext) => {
         // app.js entry,同步核无注入点会崩)。现已扩展 TaroInjectSyncCorePlugin 支持 PAGE 注入,
         // 并在 connect-native.ts/native-component loader 引入 isNativeShared 第三分支——
         // native-components 现在可与 --shared-runtime 共存,守卫移除。
-        // 平台白名单：共享运行时仅适用于小程序端。h5/rn/harmony 走独立编译栈，
-        // 不经过 MiniCombination/externals，共享运行时 flag 传入会静默失效——编译期直接拒。
-        const MINI_PLATFORMS = new Set(['weapp', 'alipay', 'swan', 'tt', 'qq', 'jd', 'ascf'])
-        if (!MINI_PLATFORMS.has(platform)) {
+        // 共享运行时模板目前仍依赖微信平台运行时与 require.async，其他平台必须 fail-fast。
+        if (platform !== 'weapp') {
           console.log(chalk.red(
-            `--shared-runtime 当前仅支持小程序端 (${Array.from(MINI_PLATFORMS).join('/')})，收到 "${platform}"。` +
-            'h5/rn/harmony 请去掉 --shared-runtime。'
+            `--shared-runtime 仅支持小程序端，且当前仅支持微信小程序 weapp，收到 "${platform}"。` +
+            '其他平台请去掉 --shared-runtime。'
           ))
           process.exit(1)
         }

@@ -6,7 +6,7 @@
 
 ### 1. 小程序 pages 模式(可加 `--new-blended`)
 
-**平台**:CLI 白名单放行 weapp / alipay / swan / tt / qq / jd / ascf,但 **⚠️ 目前仅 weapp 经过真机验证**。
+**平台**：仅支持微信小程序（`weapp`）。其他平台传入 `--shared-runtime` 会在配置阶段 fail-fast，不再进入共享运行时构建。
 
 ```bash
 taro build --type weapp --new-blended --shared-runtime
@@ -15,13 +15,7 @@ taro build --type weapp --new-blended --shared-runtime --shared-runtime-mode spl
 
 **收益**:业务包不再自带 ~200KB Taro+React 运行时,由共享 `shared-async-v{N}` 子包统一提供。多个独立编译的业务包接入同一宿主时,共享一份异步核。
 
-> **⚠️ 非 weapp 平台(alipay/swan/tt/qq/jd/ascf)已知不可用**:虽在 CLI 白名单内,但运行时有两处 weapp 硬编码泄漏,当前会静默产出错误产物,尚未修复:
-> - `entry.sync.js` 与 `build-shared-runtime.ts::reverseExternals` 字面量 `require`/external `@tarojs/plugin-platform-weapp/dist/runtime`,未按 `buildAdapter` 参数化——非 weapp 平台会解析失败或错误注册 weapp 平台 API。
-> - `connect-native.ts` 的共享全局查找兜底硬编码 `g.wx?.[globalKey]`,非 weapp 平台(`my`/`swan`/`tt`…)查不到 `__nativeComponentApps` 表。
->
-> 修复方向:上述引用改由 `globalObject`/`buildAdapter` 动态确定(工作量 + 需非 weapp 真机环境验证)。在此之前,非 weapp 平台请勿用于生产。
-
-### 2. native-components 模式()
+### 2. native-components 模式
 
 ```bash
 taro build native-components --type weapp --shared-runtime --shared-runtime-mode split
@@ -87,7 +81,7 @@ shared-runtime 与 subPackageIndie 组合时,有三处需要适配:
 - `subPackageRoots`(非 mainPackageRoot 的子分包)**不含 runtime chunks / 同步核**(会被 mainPackageRoot 组件异步加载),无 app.js/app.wxss 路径需重算;但其 `comp.js` 仍走递归组件 registrar(修复 3 覆盖)。
 - 多 mainPackageRoot:同步核每 root 各拷一份(~104KB/份),与 subPackageIndie 现有 app.js/runtime.js/vendors.js 每 root 一份的设计取向一致。拷贝源就是根级刚产出的同一份,版本天然一致。
 - **shared-async 子包**始终只在 outputDir 根一份,不随 subPackageIndie 搬运;`require.async('shared-async-v1/index')` 是同步核自身构建时烧定的路径,与 app.js/同步核位置无关,不受影响。
-- **未探索**:subPackageIndie 与 `native-components`同时启用的交叉(两者都改 chunk 落点,且 native-comp 消费根级同步核——若与 subPackageIndie 并存,根级删除逻辑需重新评估)——本次只覆盖 pages 模式下 mainPackageRoot;真用到该组合再排查。
+- **未探索**:subPackageIndie 与 `native-components` 同时启用的交叉(两者都改 chunk 落点,且 native-comp 消费根级同步核——若与 subPackageIndie 并存,根级删除逻辑需重新评估)——本次只覆盖 pages 模式下 mainPackageRoot;真用到该组合再排查。
 - **Example 验证变体**:`TARO_APP_ID=indie`(`build:split:indie`),源码 `src-indie/`(`pages/index/index.jsx` 主入口页 + `pages/sub1/index.jsx` 子组件,与 main 分支 `pages/index`+`pages/sub1` 平级模式同构),产物搬入宿主 `pages/shared-indie/`,宿主 entry 页第三个按钮进入(URL `/pages/shared-indie/pages/index/index`)。宿主 businessRoot(`pages/shared-indie/`)下只有 `app.json`/`base.wxml`/`project.config.json` + `pages/` 文件夹(**无根级同步核**);runtime chunks + 同步核在 `pages/shared-indie/pages/index/`(与 main 分支 `pages/order/pages/index/` 层级一致)。
 
 ## ❌ 不适用场景(CLI 编译期直接拒)

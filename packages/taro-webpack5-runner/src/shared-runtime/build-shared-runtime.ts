@@ -4,7 +4,7 @@ import { fs, REG_SCRIPTS } from '@tarojs/helper'
 import webpack from 'webpack'
 import Chain from 'webpack-chain'
 
-import { RUNTIME_GLOBAL_VERSION, SHARED_ASYNC_PROVIDER_NAME, SHARED_ASYNC_ROOT, SHARED_GLOBAL_ASYNC, SHARED_SYNC_CORE_NAME } from './constants'
+import { getSharedRuntimeGlobalObject, RUNTIME_GLOBAL_VERSION, SHARED_ASYNC_PROVIDER_NAME, SHARED_ASYNC_ROOT, SHARED_GLOBAL_ASYNC, SHARED_SYNC_CORE_NAME } from './constants'
 import { computeMissingRuntimes, SYNC_REACT_MEMBERS } from './externals'
 
 import type { MiniCombination } from '../webpack/MiniCombination'
@@ -27,7 +27,7 @@ import type { MiniCombination } from '../webpack/MiniCombination'
 export async function buildSharedRuntime (combination: MiniCombination): Promise<void> {
   const { appPath, outputDir } = combination
   const config = combination.config
-  const globalObject = config.output?.globalObject || 'wx'
+  const globalObject = getSharedRuntimeGlobalObject(config)
   const shimDir = path.resolve(__dirname) // dist/shared-runtime（运行时模板所在）
   const userNodeModules = path.resolve(appPath, 'node_modules')
 

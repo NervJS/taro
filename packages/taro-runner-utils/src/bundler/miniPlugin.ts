@@ -146,6 +146,7 @@ export abstract class BaseMiniPlugin<
   subPackageIndiePlugin: SubPackageIndiePlugin | null = null
   asyncSubPackagePlugin: AsyncSubPackagePlugin | null = null
   private warnedIgnoredAsyncSubPackages = false
+  private warnedDeprecatedMainPackageRoot = false
   protected currentCompiler: any
 
   constructor (options: IBaseMiniPluginOptions<TCombination>) {
@@ -240,6 +241,19 @@ export abstract class BaseMiniPlugin<
 
     if (asyncRootMap.size > 0 && asyncRules.length > 0) {
       throw new Error('[taro asyncSubPackage] 不允许同时使用旧的 subPackageIndie 异步配置与顶层 asyncSubPackages，请统一使用顶层 asyncSubPackages。')
+    }
+
+    const deprecatedMainRoots = this.subPackageIndiePlugin?.getAllMainPackageRoots() || []
+    if (deprecatedMainRoots.length > 0 && asyncRules.length > 0) {
+      throw new Error('[taro asyncSubPackage] mainPackageRoot 已废弃且不与顶层 asyncSubPackages 兼容，请移除 mainPackageRoot 并统一使用顶层 asyncSubPackages。')
+    }
+    if (deprecatedMainRoots.length > 0 && !this.warnedDeprecatedMainPackageRoot) {
+      this.warnedDeprecatedMainPackageRoot = true
+      printLog(
+        processTypeEnum.WARNING,
+        'subPackageIndie',
+        'mainPackageRoot 已废弃，不鼓励继续使用；新的异步分包需求请使用顶层 asyncSubPackages，并移除 mainPackageRoot。'
+      )
     }
 
     if (asyncRootMap.size === 0 && asyncRules.length === 0 && !this.asyncSubPackagePlugin) { return }
