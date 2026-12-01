@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import './index.scss'
 
-// 多包容器场景 的 dom.getRoot() 业务代码（硬编码 #app）
+// 多包容器场景的 dom.getRoot() 业务代码（硬编码 #app）
 function getRoot() {
   // Taro 小程序下 document 是 @tarojs/runtime 注入的（TaroDocument）
   var doc = typeof document !== 'undefined' ? document : null
@@ -14,7 +14,7 @@ function getRoot() {
   return elements[elements.length - 1]
 }
 
-// 多包容器场景 的 modal 挂载逻辑
+// 多包容器场景的 modal 挂载逻辑
 function ModalContent() {
   return (
     <View style={{ position: 'fixed', top: 100, left: 50, background: '#fff', padding: 20, border: '1px solid #ccc', zIndex: 999 }}>
@@ -53,9 +53,9 @@ export default function Index() {
         <Button onClick={() => setCount(count + 1)}>+1</Button>
       </View>
 
-      {/* 新增：多包容器场景 的 modal 弹窗测试（硬编码 #app getRoot） */}
+      {/* 多包容器场景的 modal 弹窗测试（硬编码 #app getRoot） */}
       <View style={{ marginTop: 20, padding: 10, background: '#f0f0f0' }}>
-        <Text style={{ fontSize: 14, fontWeight: 'bold' }}>modal/root 测试（多包容器场景 dom.getRoot）:</Text>
+        <Text style={{ fontSize: 14, fontWeight: 'bold' }}>modal/root 测试（多包容器 dom.getRoot）:</Text>
         <Text style={{ fontSize: 12, display: 'block', marginTop: 5 }}>{rootResult || '点下方按钮测试'}</Text>
         <Button onClick={handleOpenModal} style={{ marginTop: 10 }}>唤起弹窗</Button>
         {showModal && createPortal(<ModalContent />, getRoot())}

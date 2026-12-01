@@ -5,7 +5,7 @@ import {
   getMiniOutputConfig
 } from '@tarojs/runner-utils/bundler/config/MiniCombination'
 
-import { SHARED_GLOBAL_ASYNC } from '../shared-runtime/constants'
+import { getSharedRuntimeGlobalObject, SHARED_GLOBAL_ASYNC } from '../shared-runtime/constants'
 import { REG_SHARED_REACT, shouldShareExternal } from '../shared-runtime/externals'
 import { componentConfig } from '../utils/component'
 import { BuildNativePlugin } from './BuildNativePlugin'
@@ -42,9 +42,9 @@ export class MiniCombination extends Combination<IMiniBuildConfig> {
         const {
           sharedRuntime = false,
           sharedRuntimeExtraPackages = [],
-          sharedRuntimeSyncExtraPackages = [],
-          globalObject = 'wx'
+          sharedRuntimeSyncExtraPackages = []
         } = config
+        const globalObject = getSharedRuntimeGlobalObject(config)
         // 两类 extraPackages 都属于共享 external 清单，执行时机差异只体现在同步核/异步核 entry 归属。
         const allExtraPackages = [...sharedRuntimeExtraPackages, ...sharedRuntimeSyncExtraPackages]
         // 共享运行时（split 模式）：把 Taro/React 运行时 external 到全局，产物里不再含这些包，

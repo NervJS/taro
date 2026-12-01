@@ -18,4 +18,21 @@ describe('MiniPlugin.applyAsyncSubPackagePlugin mixed-config guard', () => {
     expect(() => (MiniPlugin.prototype as any).applyAsyncSubPackagePlugin.call(fake, {}))
       .toThrow(/不允许同时使用旧的 subPackageIndie 异步配置与顶层 asyncSubPackages/)
   })
+
+  test('rejects deprecated mainPackageRoot combined with top-level asyncSubPackages', () => {
+    const fake = {
+      subPackageIndiePlugin: {
+        getAsyncSubPackageRootMap: () => new Map(),
+        getAsyncSubPackageRuntimeRoots: () => [],
+        getAllMainPackageRoots: () => ['pages/order'],
+      },
+      appConfig: {
+        asyncSubPackages: [{ test: 'components/heavy/index', root: 'pages/heavy-async' }],
+      },
+      asyncSubPackagePlugin: null,
+    } as any
+
+    expect(() => (MiniPlugin.prototype as any).applyAsyncSubPackagePlugin.call(fake, {}))
+      .toThrow(/mainPackageRoot 已废弃.*asyncSubPackages/)
+  })
 })

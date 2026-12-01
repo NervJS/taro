@@ -183,6 +183,34 @@ describe('构建配置测试', () => {
       logSpy.mockRestore()
     })
 
+    it('其他小程序端 (alipay) --shared-runtime ==> fail-fast 退出', async () => {
+      const exitSpy = jest.spyOn(process, 'exit') as jest.SpyInstance<void, any>
+      const logSpy = jest.spyOn(console, 'log')
+      logSpy.mockImplementation(() => {})
+      exitSpy.mockImplementation(() => {
+        throw new Error('exit')
+      })
+
+      let exited = false
+      try {
+        await runBuild(APP_PATH, {
+          options: {
+            type: 'alipay',
+            platform: 'alipay',
+            sharedRuntime: true
+          }
+        })
+      } catch (error) {
+        exited = true
+      }
+      expect(exited).toBe(true)
+      expect(exitSpy).toBeCalledWith(1)
+      expect(logSpy.mock.calls.some(call => /仅支持微信小程序 weapp/.test(String(call[0])))).toBe(true)
+
+      exitSpy.mockRestore()
+      logSpy.mockRestore()
+    })
+
     it('native-components 模式 --shared-runtime 不再被 fail-fast(允许放行)', async () => {
       // 早期曾拒此组合;native-components 共享运行时支持(引入 isNativeShared 分支)后允许放行。
       // 此测试断言:即使 build 因 fixture 配置不完整而失败,也不应看到 "native-components 模式不适用共享运行时" 错误消息。

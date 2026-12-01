@@ -71,6 +71,8 @@
 - **编译参数**：需启用新版混合开发构建模式（添加 `--new-blended` 参数）。
 - **跨平台兼容行为**：
   若在其他平台（如 H5、支付宝小程序、京东小程序等）或非 `--new-blended` 构建中，Taro 会在读取配置阶段安全忽略该字段，并在终端输出友好提示，不会影响其他平台的正常打包。
+- **与 `mainPackageRoot` 的关系**：
+  `mainPackageRoot` 已废弃、不鼓励继续使用；它与顶层 `asyncSubPackages` 不兼容，混用时构建会直接报错。请移除 `mainPackageRoot`，统一使用顶层 `asyncSubPackages`。
 
 ---
 

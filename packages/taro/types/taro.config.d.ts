@@ -395,7 +395,11 @@ declare module './index' {
 
   /** 子分包独立模板配置项 */
   interface SubPackageIndieConfig {
-    /** 主入口分包根路径（相对于 sourceDir），runtime chunks 将生成到此目录 */
+    /**
+     * 主入口分包根路径（相对于 sourceDir），runtime chunks 将生成到此目录。
+     * @deprecated 不鼓励继续使用。新的异步分包需求请使用顶层 asyncSubPackages；
+     * mainPackageRoot 与顶层 asyncSubPackages 不兼容，混用会在构建时报错。
+     */
     mainPackageRoot: SubPackageIndieRootConfig
     /** 子组件分包根路径列表，只生成独立的模板文件 */
     subPackageRoots?: SubPackageIndieRootConfig[]

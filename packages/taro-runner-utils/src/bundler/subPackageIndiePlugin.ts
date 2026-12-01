@@ -12,7 +12,7 @@ import {
   STYLE_ISOLATION_APPLY_SHARED,
   STYLE_ISOLATION_SHARED,
 } from './miniPlugin'
-import { SHARED_ASYNC_ROOT, SHARED_GLOBAL_ASYNC } from './sharedRuntimeConstants'
+import { getSharedRuntimeGlobalObject, SHARED_ASYNC_ROOT, SHARED_GLOBAL_ASYNC } from './sharedRuntimeConstants'
 
 import type { RecursiveTemplate, UnRecursiveTemplate } from '@tarojs/shared/dist/template'
 import type { AppConfig, Config } from '@tarojs/taro'
@@ -324,7 +324,7 @@ export default class SubPackageIndiePlugin {
     const sharedRuntime = !!this.options.combination.config.sharedRuntime
     let sharedLookup = ''
     if (sharedRuntime) {
-      const globalObject = this.options.combination.config.output?.globalObject || 'wx'
+      const globalObject = getSharedRuntimeGlobalObject(this.options.combination.config)
       const globalKey = SHARED_GLOBAL_ASYNC
       const g = `${globalObject}[${JSON.stringify(globalKey)}]`
       sharedLookup =

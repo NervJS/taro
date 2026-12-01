@@ -4,6 +4,8 @@
 
 与 [subpackage-indie](../subpackage-indie) 相比，本例不配置 `mainPackageRoot`，使用普通根级业务 runtime，让 `pages/sub1`、`pages/sub2` 作为已声明分包页面。
 
+> `mainPackageRoot` 已废弃、不鼓励继续使用，且不能与顶层 `asyncSubPackages` 混用；混用时构建会直接报错。
+
 构建使用 Webpack 5 和 `--type weapp --new-blended`。配置见 [app.config.js](taro-project/src/app.config.js)。规则解析见 [asyncSubPackageConfig.ts](../../packages/taro-webpack5-runner/src/utils/asyncSubPackageConfig.ts)。
 
 本示例只面向微信小程序；未接入共享运行时，也不演示 `experimental.compileMode`。共享运行时对该能力是可选项。
