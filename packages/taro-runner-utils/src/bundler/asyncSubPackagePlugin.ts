@@ -6,6 +6,7 @@ import postcss from 'postcss'
 import { createAsyncCommonChunkName, getAsyncRootAssetNames, getAsyncRootForModule, getSingleAsyncRootForModules, getSourceRootForResource, normalizePathForAsyncSubPackage } from './asyncSubPackage'
 import { allocateAsyncChunksShared, getSourceRelativePath, resolveAsyncSubPackageRule } from './asyncSubPackageConfig'
 import { createSharedRuntimeWaitSource } from './asyncSubPackageRuntime'
+import { SHARED_GLOBAL_ASYNC } from './sharedRuntimeConstants'
 
 import type { SubPackage } from '@tarojs/taro'
 import type { NormalizedAsyncSubPackageRule } from './asyncSubPackageConfig'
@@ -882,7 +883,7 @@ export default class AsyncSubPackagePlugin {
     const sharedRuntimeGate: SharedRuntimeGate | null = this.miniPlugin.options.combination?.config?.sharedRuntime
       ? {
         globalObject: this.miniPlugin.options.combination?.config?.output?.globalObject || 'wx',
-        globalKey: this.miniPlugin.options.combination?.sharedRuntimeGlobalKey,
+        globalKey: SHARED_GLOBAL_ASYNC,
       }
       : null
     const MiniAsyncSubPackageRuntimeModule = createMiniAsyncSubPackageRuntimeModuleClass(
