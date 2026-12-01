@@ -28,6 +28,8 @@ export type UsedComponentRefMeta =
     property: string
   }
 
+export const TARO_COMPONENT_META_KEY = 'taroComponentMeta'
+
 export interface IModuleComponentMeta {
   elementNameSet: Set<string>
   componentNameSet: Set<string>
@@ -36,6 +38,23 @@ export interface IModuleComponentMeta {
   exportBindings: Record<string, ExportBindingMeta>
   exportAllSources: string[]
   usedComponentRefs: UsedComponentRefMeta[]
+}
+
+export interface ISerializedModuleComponentMeta {
+  elementNameSet: string[]
+  componentNameSet: string[]
+  collectProps: Record<string, string>
+  importedBindings: Record<string, ImportBindingMeta>
+  exportBindings: Record<string, ExportBindingMeta>
+  exportAllSources: string[]
+  usedComponentRefs: UsedComponentRefMeta[]
+}
+
+export interface IHydrateComponentConfigOptions {
+  componentConfig: IComponentConfig
+  elementNameSet?: Set<string>
+  componentNameSet?: Set<string>
+  onParseCreateElement?: Func
 }
 
 export type ComponentTypeRef =
@@ -78,7 +97,9 @@ function getIdentifierLikeName (node: any): string | undefined {
 
 function getPropName (key: any): string | null {
   if (!key) return null
-  return key.type === 'Identifier' ? key.name : (key.type === 'Literal' ? key.value : null)
+  if (key.type === 'Identifier') return key.name
+  if (key.type === 'Literal' && key.value != null) return String(key.value)
+  return null
 }
 
 function createWalkBase (walk: any) {
@@ -389,6 +410,20 @@ export function collectCreateElementTagsFromAst (
   }, createWalkBase(walk))
 }
 
+export function serializeModuleComponentMeta (meta: IModuleComponentMeta): ISerializedModuleComponentMeta {
+  return {
+    ...meta,
+    elementNameSet: Array.from(meta.elementNameSet),
+    componentNameSet: Array.from(meta.componentNameSet)
+  }
+}
+
+export function getModuleComponentMeta (
+  module: any
+): ISerializedModuleComponentMeta | IModuleComponentMeta | undefined {
+  return module?.buildInfo?.[TARO_COMPONENT_META_KEY]
+}
+
 export function syncCachedComponentNames (
   elementNames: Iterable<string>,
   componentNames: Iterable<string>,
@@ -405,4 +440,52 @@ export function syncCachedComponentNames (
       return
     }
   }
+}
+
+export function hydrateComponentConfigFromModules (
+  modules: Iterable<any> | undefined,
+  options: IHydrateComponentConfigOptions
+): void {
+  if (!modules) return
+
+  const { componentConfig, elementNameSet, componentNameSet, onParseCreateElement } = options
+  const visited = new Set<any>()
+  const collectedElements = new Set<string>()
+  const collectedComponents = new Set<string>()
+
+  const visitModule = (module: any) => {
+    if (!module || visited.has(module)) return
+    visited.add(module)
+
+    const meta = getModuleComponentMeta(module)
+    if (meta) {
+      for (const name of meta.elementNameSet || []) {
+        collectedElements.add(name)
+        elementNameSet?.add(name)
+      }
+      for (const name of meta.componentNameSet || []) {
+        collectedComponents.add(name)
+        componentNameSet?.add(name)
+      }
+      for (const [name, props] of Object.entries(meta.collectProps || {})) {
+        const attrs = props && componentConfig.thirdPartyComponents.get(name)
+        if (!attrs) continue
+        for (const prop of props.split('|')) {
+          if (prop) attrs.add(prop)
+        }
+      }
+    }
+
+    for (const item of [module.rootModule, module.modules, module._modules]) {
+      if (!item) continue
+      if (typeof item[Symbol.iterator] === 'function') {
+        for (const nested of item) visitModule(nested)
+      } else {
+        visitModule(item)
+      }
+    }
+  }
+
+  for (const module of modules) visitModule(module)
+  syncCachedComponentNames(collectedElements, collectedComponents, componentConfig, onParseCreateElement)
 }

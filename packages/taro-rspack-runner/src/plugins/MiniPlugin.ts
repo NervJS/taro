@@ -10,9 +10,12 @@ import {
 } from '@tarojs/runner-utils/bundler/miniPlugin'
 
 import { collectChunkGroupDeps, getChunkIdOrName } from '../utils/chunks'
+import { hydrateComponentConfigFromModules } from '../utils/componentCollector'
 import {
   buildEntryRequestWithQuery,
   componentConfig,
+  componentNameSet,
+  elementNameSet,
   parseEntryNameFromQuery,
   TARO_ENTRY_QUERY_KEY
 } from '../utils/context'
@@ -85,6 +88,17 @@ export default class TaroMiniPlugin extends BaseMiniPlugin<MiniCombination, IOpt
     this.entryKeyMap.clear()
   }
 
+  protected onCompilation (compilation: Compilation) {
+    compilation.hooks.finishModules.tap(PLUGIN_NAME, (modules: Iterable<any>) => {
+      hydrateComponentConfigFromModules(modules, {
+        componentConfig,
+        elementNameSet,
+        componentNameSet,
+        onParseCreateElement: this.options.combination.config.onParseCreateElement
+      })
+    })
+  }
+
   protected removeAppEntry () {
     for (const [key, dep] of this.entryKeyMap.entries()) {
       if (dep.miniType === META_TYPE.ENTRY) {
@@ -119,9 +133,29 @@ export default class TaroMiniPlugin extends BaseMiniPlugin<MiniCombination, IOpt
   }
 
   protected applyEntryHooks (compiler: Compiler) {
-    // Rspack 2.3.4 panics in Rust if compilation.addEntry is called while compiler.options.entry is empty
-    // and no EntryPlugin/DynamicEntryPlugin has registered the native entry dependency factory.
-    new compiler.webpack.DynamicEntryPlugin(this.options.sourceDir, async () => ({})).apply(compiler)
+    // Register all non-independent Mini entries via Rspack's native DynamicEntryPlugin so
+    // persistent cache tracks the entry module graph (ad-hoc compilation.addEntry with an
+    // empty DynamicEntryPlugin skips persisting the module graph in Rspack 2.3.4).
+    new compiler.webpack.DynamicEntryPlugin(this.options.sourceDir, async () => {
+      const independentEntryPaths = new Set<string>()
+      this.independentPackages.forEach(({ pages, components }) => {
+        pages.forEach(p => independentEntryPaths.add(p))
+        components.forEach(c => independentEntryPaths.add(c))
+      })
+
+      const entries: Record<string, any> = {}
+      this.entryKeyMap.forEach(meta => {
+        if (independentEntryPaths.has(meta.entryPath)) return
+        const request = this.getEntryRequest(meta)
+        const validEntryOptions = { ...meta.options }
+        delete validEntryOptions.isNativePage
+        entries[meta.name] = {
+          ...validEntryOptions,
+          import: [request]
+        }
+      })
+      return entries
+    }).apply(compiler)
 
     // Inject Mini entry loader via function-valued rule.use(info) (Rspack 2.3.4 ignores mutations
     // to module.loaders in NormalModule.getCompilationHooks(compilation).loader).
@@ -214,21 +248,8 @@ export default class TaroMiniPlugin extends BaseMiniPlugin<MiniCombination, IOpt
     })
   }
 
-  protected onCollectMakeEntryPromises (compilation: Compilation, promises: Promise<null>[]) {
-    const { EntryPlugin } = compilation.compiler.webpack
-    this.entryKeyMap.forEach(meta => {
-      const request = this.getEntryRequest(meta)
-      const validEntryOptions = { ...meta.options }
-      delete validEntryOptions.isNativePage
-      const entryOptions = {
-        name: meta.name,
-        ...validEntryOptions
-      }
-      const dep = EntryPlugin.createDependency(request)
-      promises.push(new Promise<null>((resolve, reject) => {
-        compilation.addEntry(this.options.sourceDir, dep, entryOptions, err => err ? reject(err) : resolve(null))
-      }))
-    })
+  protected onCollectMakeEntryPromises (_compilation: Compilation, _promises: Promise<null>[]) {
+    // Non-independent entries are registered via DynamicEntryPlugin in applyEntryHooks.
   }
 
   protected tapEntryChunkRequires (

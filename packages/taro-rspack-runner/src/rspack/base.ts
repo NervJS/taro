@@ -140,15 +140,24 @@ export class RspackPlugin extends BaseRspackPlugin {
 
 const BaseRspackModule = createBundlerModule(rspackAdapter)
 
+// Conservative Rspack `codeFilter` applied to Babel output before invoking `taroComponentCollectorLoader`:
+// matches React/Preact/Vue 3/Solid render helpers plus import/require/re-export statements consumed by
+// `SubPackageIndiePlugin`, while skipping pure utility/constant modules (`export const/function/default`, CJS exports).
+export const TARO_COMPONENT_COLLECTOR_CODE_FILTER =
+  /\b_?jsx(?:s|DEV)?\b|\b_?createElement\b|createVNode|createElementVNode|createBlock|createElementBlock|resolveComponent|_\$createElement|\bimport\b|\brequire\b|\bexport\b(?:\s|\/\*[\s\S]*?\*\/|\/\/[^\n\r]*[\n\r])*[{*]/
+
 export class RspackModule extends BaseRspackModule {
   static getScriptRule (onParseCreateElement?: any) {
     return {
       test: REG_SCRIPTS,
       use: {
-        taroComponentCollectorLoader: RspackModule.getLoader(
-          path.resolve(__dirname, '../loaders/taroComponentCollectorLoader'),
-          { onParseCreateElement }
-        ),
+        taroComponentCollectorLoader: {
+          ...RspackModule.getLoader(
+            path.resolve(__dirname, '../loaders/taroComponentCollectorLoader'),
+            { onParseCreateElement }
+          ),
+          codeFilter: TARO_COMPONENT_COLLECTOR_CODE_FILTER
+        },
         babelLoader: RspackModule.getLoader('babel-loader', {
           compact: false
         })

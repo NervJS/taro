@@ -1,6 +1,11 @@
 import * as acorn from 'acorn'
 
-import { collectModuleComponentMetaFromAst, createModuleComponentMeta } from '../utils/componentCollector'
+import {
+  collectModuleComponentMetaFromAst,
+  createModuleComponentMeta,
+  serializeModuleComponentMeta,
+  TARO_COMPONENT_META_KEY
+} from '../utils/componentCollector'
 import { componentConfig, componentNameSet, elementNameSet } from '../utils/context'
 
 import type { LoaderContext } from '@rspack/core'
@@ -25,7 +30,8 @@ export default function taroComponentCollectorLoader (this: LoaderContext<any>, 
 
     const currentModule = (this as any)._module
     if (currentModule) {
-      Object.assign(currentModule, meta)
+      const buildInfo = currentModule.buildInfo || (currentModule.buildInfo = {})
+      buildInfo[TARO_COMPONENT_META_KEY] = serializeModuleComponentMeta(meta)
     }
 
     for (const name of meta.elementNameSet) {

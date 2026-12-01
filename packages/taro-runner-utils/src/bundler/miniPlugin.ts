@@ -350,6 +350,9 @@ export abstract class BaseMiniPlugin<
         normalModuleFactory.hooks.afterResolve.tap(PLUGIN_NAME, (resolveData: any) => {
           this.hooks.afterResolveModule.call(resolveData)
         })
+        compilation.hooks?.finishModules?.tap(PLUGIN_NAME, (modules: any) => {
+          this.subPackageIndiePlugin?.collectResolvedRequestsFromModules(compilation, modules)
+        })
       }
 
       this.onCompilation(compilation, normalModuleFactory, compiler)
