@@ -29,15 +29,13 @@ function createPlugin (appConfig: any) {
 }
 
 describe('MiniPlugin async-only 空主包页面', () => {
-  test('async-only 配置下允许 pages 为空数组', () => {
+  test('顶层 asyncSubPackages 配置下允许 pages 为空数组', () => {
     const plugin = createPlugin({
       pages: [],
       subPackages: [{ root: 'pages/sub1', pages: ['index'] }],
-      subPackageIndie: [{
-        subPackageRoots: [
-          { path: 'pages/sub1/index', asyncSubPackage: { asyncRoot: 'pages/sub1-async' } },
-        ],
-      }],
+      asyncSubPackages: [
+        { test: 'pages/sub1/OnlySub1', root: 'pages/sub1-async' },
+      ],
     })
     expect(() => plugin.getPages()).not.toThrow()
     expect(Array.from(plugin.pages).map((p: any) => p.name)).toEqual(['pages/sub1/index'])
