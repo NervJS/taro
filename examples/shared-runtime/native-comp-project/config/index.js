@@ -20,6 +20,10 @@ const config = {
     },
   },
   mini: {
+    // 与 pages 业务包使用不同的 chunkLoadingGlobal，避免共享宿主内 chunk/App 注册冲突。
+    output: {
+      chunkLoadingGlobal: 'webpackJsonpSharedNativeComp',
+    },
     enableSourceMap: false,
     // 异步核分包在宿主 pages/shared-async-v1/,与 native-comp 业务分包 pages/shared-native-comp/ 平级。
     // sharedRuntimeAsyncRequest 是烧进同步核 taro-shared-sync.js 里的 require.async 目标字符串,

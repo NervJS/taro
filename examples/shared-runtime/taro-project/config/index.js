@@ -20,6 +20,10 @@ const config = {
     },
   },
   mini: {
+    // 共享运行时按此值隔离业务包 App、native Entry 和 webpack chunk 注册，多个业务包必须唯一。
+    output: {
+      chunkLoadingGlobal: 'webpackJsonpSharedPages',
+    },
     enableSourceMap: false,
     // 异步核分包在宿主 pages/shared-async-v1/，与业务分包 pages/shared-runtime/ 平级；
     // 业务包同步核 taro-shared-sync.js 上溯 1 级到 pages/ 再进 shared-async-v1 → '../shared-async-v1/index'。
