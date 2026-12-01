@@ -20,11 +20,12 @@ import {
 import { urlToRequest } from 'loader-utils'
 import { SyncHook, SyncWaterfallHook } from 'tapable'
 
-import AsyncSubPackagePlugin from './asyncSubPackagePlugin'
 import { normalizeAsyncSubPackageRules } from './asyncSubPackageConfig'
+import AsyncSubPackagePlugin from './asyncSubPackagePlugin'
 import { validatePrerenderPages } from './prerender'
-import { assertDeclaredPages } from './subpackagePageHelpers'
+import { SHARED_ASYNC_ROOT } from './sharedRuntimeConstants'
 import SubPackageIndiePlugin, { subPackageIndieCustomWrapperRootsKey } from './subPackageIndiePlugin'
+import { assertDeclaredPages } from './subpackagePageHelpers'
 import {
   computeForceCustomWrapperForIndependentPackage,
   isWeappSubPackageIndieEnabled,
@@ -234,7 +235,7 @@ export abstract class BaseMiniPlugin<
 
     const rawRules: unknown = (this.appConfig as any)?.asyncSubPackages
     const asyncRules = Array.isArray(rawRules) && rawRules.length > 0
-      ? normalizeAsyncSubPackageRules(rawRules as any, { reservedRoots: [this.options.combination.sharedRuntimeAsyncRoot] })
+      ? normalizeAsyncSubPackageRules(rawRules as any, { reservedRoots: [SHARED_ASYNC_ROOT] })
       : []
 
     if (asyncRootMap.size > 0 && asyncRules.length > 0) {

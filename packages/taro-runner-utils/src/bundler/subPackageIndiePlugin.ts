@@ -12,6 +12,7 @@ import {
   STYLE_ISOLATION_APPLY_SHARED,
   STYLE_ISOLATION_SHARED,
 } from './miniPlugin'
+import { SHARED_ASYNC_ROOT, SHARED_GLOBAL_ASYNC } from './sharedRuntimeConstants'
 
 import type { RecursiveTemplate, UnRecursiveTemplate } from '@tarojs/shared/dist/template'
 import type { AppConfig, Config } from '@tarojs/taro'
@@ -324,7 +325,7 @@ export default class SubPackageIndiePlugin {
     let sharedLookup = ''
     if (sharedRuntime) {
       const globalObject = this.options.combination.config.output?.globalObject || 'wx'
-      const globalKey = this.options.combination.sharedRuntimeGlobalKey
+      const globalKey = SHARED_GLOBAL_ASYNC
       const g = `${globalObject}[${JSON.stringify(globalKey)}]`
       sharedLookup =
         `var g=typeof ${globalObject}!=="undefined"?${g}:undefined;` +
@@ -392,7 +393,7 @@ export default class SubPackageIndiePlugin {
         disableRecursiveComponentRoots.add(mainParsed.path)
       }
       if (mainParsed.asyncRoot) {
-        if (mainParsed.asyncRoot === this.options.combination.sharedRuntimeAsyncRoot) {
+        if (mainParsed.asyncRoot === SHARED_ASYNC_ROOT) {
           throw new Error(`[taro asyncSubPackage] asyncRoot "${mainParsed.asyncRoot}" 与框架保留目录冲突，请换一个目录名`)
         }
         asyncSubPackageRootMap.set(mainParsed.path, mainParsed.asyncRoot)
@@ -403,7 +404,7 @@ export default class SubPackageIndiePlugin {
           disableRecursiveComponentRoots.add(sub.path)
         }
         if (sub.asyncRoot) {
-          if (sub.asyncRoot === this.options.combination.sharedRuntimeAsyncRoot) {
+          if (sub.asyncRoot === SHARED_ASYNC_ROOT) {
             throw new Error(`[taro asyncSubPackage] asyncRoot "${sub.asyncRoot}" 与框架保留目录冲突，请换一个目录名`)
           }
           asyncSubPackageRootMap.set(sub.path, sub.asyncRoot)

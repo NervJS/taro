@@ -5,7 +5,7 @@ import {
   getMiniOutputConfig
 } from '@tarojs/runner-utils/bundler/config/MiniCombination'
 
-import { SHARED_ASYNC_ROOT, SHARED_GLOBAL_ASYNC } from '../shared-runtime/constants'
+import { SHARED_GLOBAL_ASYNC } from '../shared-runtime/constants'
 import { REG_SHARED_REACT, shouldShareExternal } from '../shared-runtime/externals'
 import { componentConfig } from '../utils/component'
 import { BuildNativePlugin } from './BuildNativePlugin'
@@ -24,8 +24,6 @@ export class MiniCombination extends Combination<IMiniBuildConfig> {
   // subPackageIndie(--new-blended)场景下,MiniPlugin.apply 把 SubPackageIndiePlugin 实例反向挂这里,
   // 供主构建结束后的 buildSharedRuntime 读取 mainPackageRoots(把同步核拷进每个 mainPackageRoot 实现自包含)。
   subPackageIndiePlugin?: SubPackageIndiePlugin
-  readonly sharedRuntimeGlobalKey = SHARED_GLOBAL_ASYNC
-  readonly sharedRuntimeAsyncRoot = SHARED_ASYNC_ROOT
   optimizeMainPackage: { enable?: boolean | undefined, exclude?: any[] | undefined } = {
     enable: true
   }
@@ -86,7 +84,7 @@ export class MiniCombination extends Combination<IMiniBuildConfig> {
     const optimization = getMiniOptimizationConfig()
     if (!sharedRuntime) return optimization
 
-    const { cacheGroups } = optimization.splitChunks
+    const cacheGroups: Record<string, any> = optimization.splitChunks.cacheGroups
     const vendorsTest = cacheGroups.vendors.test
     cacheGroups.vendors.test = module => {
       // sharedRuntime 下 react 全家桶已 external，从 vendors 剔出，避免产出空 chunk
