@@ -21,6 +21,15 @@ describe('createVideoContext ID lookup', () => {
     document.body.append(otherPage, page)
     Current.page = { path: page.id }
     expect(createVideoContext(id)).toBe(video)
-    expect(createVideoContext('missing')).toBeUndefined()
+  })
+
+  it('returns null when the current page has no matching video', () => {
+    const page = document.createElement('div')
+    page.id = '/video-test'
+    const video = document.createElement('taro-video-core')
+    video.id = 'missing'
+    document.body.append(video, page)
+    Current.page = { path: page.id }
+    expect(createVideoContext('missing')).toBeNull()
   })
 })
