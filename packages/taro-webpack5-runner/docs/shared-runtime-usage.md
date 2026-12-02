@@ -126,7 +126,7 @@ export default {
 3. 宿主 `app.json` 的 `subPackages` 里注册这两个分包；`preloadRule` 里对业务页预下载 `shared-async-v1`，缩小首屏异步窗口。
 4. 按业务分包与异步核在宿主里的实际层级，配好 `sharedRuntimeAsyncRequest`（见上表）。
 
-多个业务包接入同一宿主时，`shared-async-v1` 只需搬一份、共用。**要求所有业务包与该异步核用同一 Taro 版本编译**（版本记录在 `runtime-manifest.json`，运行时也有版本校验，不一致会报错）。
+多个业务包接入同一宿主时，`shared-async-v1` 只需搬一份、共用。**要求所有业务包与该异步核用同一 Taro 版本编译**。运行时只校验协议版本；manifest 中包版本的来源与人工核对方式见[版本一致性](./shared-runtime-scope.md#版本一致性)。
 
 完整可运行示例见 `examples/shared-runtime`。
 
@@ -154,8 +154,7 @@ export default {
 
 ```
 [taro-shared][shared-runtime] 检测到【模块顶层】同步调用 Taro 命令式 API，
-运行时核加载完成前调用会告警/静默失效。请挪到组件函数体内 / useReady / useEffect / 事件回调，
-或改用异步版 API：
+运行时核加载完成前调用会告警/静默失效。请挪到组件函数体内 / useReady / useEffect / 事件回调：
   src/xxx.ts:12  Taro.getSystemInfoSync  →  Taro.getSystemInfoSync()
 ```
 
@@ -163,7 +162,7 @@ export default {
 
 - 组件函数体内、`useReady` / `useEffect` / `useLoad` 等 hooks 里；
 - 事件回调、请求发起时等运行时调用点；
-- 或改用异步版 API（如 `Taro.getSystemInfo` 代替 `Taro.getSystemInfoSync`）。
+- 注意同步 API（如 `Taro.getSystemInfoSync`）和异步 API（如 `Taro.getSystemInfo`、`Taro.request`）都打包在异步核内，在运行时就绪前调用均不会生效（Promise 链式调用如 `.then()` 甚至会因占位值为空操作而报错），因此两者都必须等待运行时就绪后再调用。
 
 **典型错误示例**：
 
@@ -179,3 +178,19 @@ export function getIsSmallScreen() {
 ```
 
 > 告警只是「粗筛」提示，不阻断构建；但请认真对待——顶层同步调用在共享运行时下大概率行为不符预期。若某模块级常量依赖命令式 API，改成惰性求值（首次读取时才算）。
+
+## 七、仓库内回归测试
+
+本节面向修改 `@tarojs/webpack5-runner` 的仓库开发者，不是业务项目的接入步骤。
+
+测试前先按根目录 [CONTRIBUTING.md](../../../CONTRIBUTING.md#1-环境准备) 完成依赖安装与 workspace 包编译。仅安装依赖不够：测试虽然会加载部分 `src` 文件，但 `@tarojs/runner-utils` 的包导出仍指向 `dist`，`@tarojs/helper` 的入口也依赖其构建产物。相关 workspace 依赖必须已编译，修改依赖源码后还需更新对应产物。
+
+`test` 脚本只执行 `vitest run`，不会自动编译依赖，也没有将这些包统一 alias 到源码。缺少 `dist` 时，模块解析可能在断言执行前失败，不能把这种失败当作功能回归；已有 `dist` 时测试通过，也不能证明未构建 checkout 可以直接运行测试。
+
+从仓库根目录运行扫描器与 manifest 回归测试：
+
+```bash
+pnpm --filter @tarojs/webpack5-runner exec vitest run \
+  tests/scan-imperative-api.spec.ts tests/runtime-manifest.spec.ts \
+  --maxWorkers=1 --minWorkers=1
+```

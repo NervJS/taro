@@ -47,7 +47,7 @@ $ (cd native-comp-project && npm run build)
 
 #### 2. 预览
 
-> **首次跑之前必须两个业务包各 build 一次**：宿主 `miniapp/app.json` 里声明的 `pages/shared-runtime` 与 `pages/shared-native-comp` 都是 subPackage root，微信开发者工具在打开项目时会校验这两个目录**必须真实存在**（`app.json: ["subPackages"][x]["root"] field needs to be Directory`）。生产流程里业务包 build 会自动把产物落到这两个目录，先决条件是两包各跑过至少一次 `npm run build`。若你只想演示其中一种模式，把 `miniapp/app.json` 里未 build 的那一项从 `subPackages` 里删掉即可。
+> **首次跑之前必须两个业务包各 build 一次**：宿主 `miniapp/app.json` 里声明的 `pages/shared-runtime` 与 `pages/shared-native-comp` 都是 subPackage root，微信开发者工具在打开项目时会校验这两个目录**必须真实存在**（`app.json: ["subPackages"][x]["root"] field needs to be Directory`）。生产流程里业务包 build 会自动把产物落到这两个目录，先决条件是两包各跑过至少一次 `npm run build`。若你只构建 `taro-project`（pages 模式）单模式预览，除从 `miniapp/app.json` 的 `subPackages` 移除 `pages/shared-native-comp` 外，还需同步移除 `preloadRule` 中对 `pages/shared-native-comp` 的引用，并从 `miniapp/pages/comp-host/index.json`（`usingComponents`）与 `miniapp/pages/comp-host/index.wxml`（`<shared-counter />`）移除对未构建组件的引用；若只构建 `native-comp-project`，同理从 `miniapp/app.json` 的 `subPackages` 移除 `pages/shared-runtime` 即可。
 
 小程序开发者工具导入 `shared-runtime/miniapp`：宿主入口页有两个按钮。
 

@@ -1,3 +1,4 @@
+import * as os from 'node:os'
 import * as path from 'node:path'
 
 import { fs, REG_SCRIPTS } from '@tarojs/helper'
@@ -5,26 +6,37 @@ import webpack from 'webpack'
 import Chain from 'webpack-chain'
 
 import { getSharedRuntimeGlobalObject, RUNTIME_GLOBAL_VERSION, SHARED_ASYNC_PROVIDER_NAME, SHARED_ASYNC_ROOT, SHARED_GLOBAL_ASYNC, SHARED_SYNC_CORE_NAME } from './constants'
-import { computeMissingRuntimes, SYNC_REACT_MEMBERS } from './externals'
+import { planSyncCoreRuntimes, SYNC_REACT_MEMBERS } from './externals'
 
 import type { MiniCombination } from '../webpack/MiniCombination'
+
+const buildQueueByOutputDir = new Map<string, Promise<void>>()
 
 /**
  * 主构建成功后，额外跑独立 webpack 子构建产出共享运行时（split 模式）：
  *   - sync-core（taro-shared-sync.js）：随业务包，emit 到 outputDir 根，同步 require。
  *   - async-provider：放异步子包 shared-async-v1/，全局共享一份。
  *
- * 为何独立 webpack 而非 child compiler：主构建 externals 把 @tarojs/*+react 外置了，
- * 而这些 bundle 要把它们真正打进产物，依赖集正相反。独立 compiler 自带反向 external。
- * 依赖解析：react/@tarojs/* 从用户项目 node_modules 解析（resolve.modules 指向 appPath）。
- *
- * 产物语法（ES5）：本子构建内置 babel-loader 转译规则（见 buildSharedRuntime 内注释），
- * 保证打进两核的 @tarojs/*（tsc 产物为 ES2015/2017，含 class/let/模板串）、extraPackages
- * 与运行时模板全部降为 ES5——与主构建对业务代码的转译基线一致（宿主宿主侧开发者工具
- * 常配 "es6": false，ES6+ 产物在低版本基础库真机会语法报错）。同步核/异步核各有一个
- * webpack-chain，接入方可经 config.mini.sharedRuntimeWebpackChain 对各自定义微调。
+ * 按 outputDir 串行排队，避免 watch 模式下并发重编译时较早启动的子构建回写覆盖较新产物。
  */
-export async function buildSharedRuntime (combination: MiniCombination): Promise<void> {
+export function buildSharedRuntime (combination: MiniCombination): Promise<void> {
+  const key = path.resolve(combination.outputDir)
+  const previous = buildQueueByOutputDir.get(key) || Promise.resolve()
+  const current = previous
+    .catch(() => {})
+    .then(() => runBuildSharedRuntime(combination))
+
+  buildQueueByOutputDir.set(key, current)
+  current.finally(() => {
+    if (buildQueueByOutputDir.get(key) === current) {
+      buildQueueByOutputDir.delete(key)
+    }
+  }).catch(() => {})
+
+  return current
+}
+
+async function runBuildSharedRuntime (combination: MiniCombination): Promise<void> {
   const { appPath, outputDir } = combination
   const config = combination.config
   const globalObject = getSharedRuntimeGlobalObject(config)
@@ -66,153 +78,198 @@ export async function buildSharedRuntime (combination: MiniCombination): Promise
   // 会漏掉它们 → 业务包读到 undefined → 其 hooks.tap 从未执行（如 plugin-html 的 <i> 标签映射失效，
   // 报 `Template tmpl_0_i not found`）。这里从 runtimePath 挑出漏网项，一并作为同步核额外入口打包执行，
   // 使其副作用在同步核内（与模板消费方同一 @tarojs/shared 单例）就位。对业务透明，无需手动声明。
-  const missingRuntimes = computeMissingRuntimes(config.runtimePath, extraPackages, syncExtraPackages)
+  const { beforePlatform, afterPlatform, postRuntimes } = planSyncCoreRuntimes(config.runtimePath, extraPackages, syncExtraPackages)
+  const missingRuntimes = [...beforePlatform, ...afterPlatform, ...postRuntimes]
 
-  // entry 用数组多入口：extras 先执行副作用，最后核心 entry.
-  // webpack 会按 __webpack_exec__ 序列依次执行，extras 顶层副作用（mergeReconciler 等）必然先于
-  // 核心 entry 完成——mock-exec 已实测证实（Node vm 跑产物 + mock @tarojs/shared，验证 hostConfig
-  // 被 tap、initNativeApi hook 就位）。
-  const buildEntry = (coreEntryFile: string, extras: string[]) => {
-    const core = path.join(shimDir, coreEntryFile)
-    return extras.length ? [...extras, core] : core
-  }
-
-  /**
-   * 子构建的 babel-loader 转译选项——复用业务项目的 babel 配置（与主构建给业务代码用的
-   * 同一套 preset/targets，默认 ios 9 / android 5），保证两核与业务包语法基线一致：
-   *   - cwd/root 指向用户项目（appPath）：babel 从业务项目找 babel.config.js / babel-preset-taro
-   *     （node_modules 靠 resolve.modules 的 appPath 定位）。
-   *   - babelrc: false + 显式 configFile 查找：两核的输入含 node_modules 里的运行时包，
-   *     .babelrc 是 legacy 的**就近生效**文件——node_modules 深处或业务目录里残留的 .babelrc
-   *     会意外改变两核转译行为，显式关掉，只认项目根的 babel.config.js 系列。
-   *     （这是有意与主构建不同的偏离：主构建的 babel-loader 未关 babelrc，但业务源码都在
-   *     项目内、离残留 .babelrc 距离可控；两核输入面更广，收紧更稳。）
-   *   - 未找到 configFile 时 babel 落回 root=appPath 的默认查找（含 babel.config.json），
-   *     与无 babel 配置项目的主构建行为一致，不引入新分歧。
-   *   - 不开 cacheDirectory：与主构建 script rule 保持一致（主构建未开），且 babel-loader 8.2.1
-   *     的缓存哈希在 Node 17+（OpenSSL 3）下有 md4 报错风险，避免给两核引入环境相关的坑。
-   */
-  const getBabelLoaderOptions = () => {
-    const findConfigFile = (basename: string) => {
-      const file = path.join(appPath, basename)
-      return fs.existsSync(file) ? file : undefined
+  const hasSyncExtras = beforePlatform.length > 0 || afterPlatform.length > 0 || syncExtraPackages.length > 0 || postRuntimes.length > 0
+  let tempEntryDir: string | null = null
+  try {
+    const ensureTempEntryDir = () => {
+      if (!tempEntryDir) {
+        tempEntryDir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-shared-entry-'))
+      }
+      return tempEntryDir
     }
-    return {
-      cwd: appPath,
-      root: appPath,
-      // .babelrc 是 legacy 就近生效文件，业务目录下残留会意外改变两核的转译行为；显式关掉。
-      babelrc: false,
-      // babel.config.js / .babelrc.js / .cjs 均可（与 babel 默认查找一致），找到哪个用哪个。
-      configFile: findConfigFile('babel.config.js') || findConfigFile('babel.config.cjs') || findConfigFile('babel.config.mjs') || findConfigFile('.babelrc.js'),
-      compact: false,
-    }
-  }
 
-  /**
-   * 同步核/异步核共用的 webpack-chain 骨架。
-   *
-   * 为什么改用 webpack-chain 而非继续拼裸 config：接入方此前对这两个子构建**没有任何定制入口**
-   * （主构建的 webpackChain/modifyWebpackChain 只作用于主 chain），extraPackages 带来的私有
-   * runtime 需要 loader/resolve 级定制（如私有语法插件）时无从下手。现在两核各有 chain，
-   * 接入方经 config.mini.sharedRuntimeWebpackChain 拿到 (chain, webpack, data) 可自由微调，
-   * 与主构建 webpackChain 的签名约定一致（data 携带核心信息，见 ISharedRuntimeChainData）。
-   *
-   * 内置规则只有一条：script 全量过 babel-loader（无 include 限制——两核的输入全是被主构建
-   * external 掉的运行时包，主构建从不转译它们，这里必须兜底转全量），产出 ES5。
-   * regenerator-runtime alias 与主构建 MiniBaseConfig 同源：值都解析到 runner 自带的那份
-   * regenerator-runtime@0.11（require.resolve 不带 paths，从 runner 自身 node_modules 解析，
-   * 不依赖业务项目依赖布局）；不设 alias 时它反而可能经 resolve.modules（userNodeModules
-   * 在前）解析到业务项目的另一份，alias 把这个不确定性钉死。
-   */
-  const base = (name: string, entry: string, emitTo: string, extras: string[]) => {
-    const chain = new Chain()
-    chain.merge({
-      name,
-      mode: 'production',
-      target: ['web', 'es5'] as any,
-      entry: { [name]: buildEntry(entry, extras) },
-      output: {
-        path: path.join(outputDir, emitTo),
-        filename: `${name}.js`,
-        globalObject,
-        iife: true,
-      },
-      optimization: { minimize: true, splitChunks: false as const, runtimeChunk: false as const },
-      resolve: {
-        modules: [userNodeModules, 'node_modules'],
-        alias: {
-          // 与主构建 MiniBaseConfig 同源（require.resolve 不带 paths，从 runner 自身 node_modules
-          // 解析 regenerator-runtime@0.11，不依赖业务项目依赖布局）
-          'regenerator-runtime': require.resolve('regenerator-runtime'),
+    let syncCoreEntry = path.join(shimDir, 'entry.sync.js')
+    if (hasSyncExtras) {
+      const afterInstallList = [...afterPlatform, ...syncExtraPackages, ...postRuntimes]
+      const lines: string[] = [
+        'var GLOBAL_KEY = __TARO_SHARED_GLOBAL__',
+        'var shared = (__TARO_GLOBAL_OBJECT__[GLOBAL_KEY] = __TARO_GLOBAL_OBJECT__[GLOBAL_KEY] || {})',
+      ]
+      if (beforePlatform.length > 0) {
+        lines.push('shared.__syncCoreBeforePlatform = function (share) {')
+        beforePlatform.forEach((pkg) => {
+          lines.push(`  share(${JSON.stringify(pkg)}, require(${JSON.stringify(pkg)}))`)
+        })
+        lines.push('}')
+      }
+      if (afterInstallList.length > 0) {
+        lines.push('shared.__syncCoreAfterInstall = function (share) {')
+        afterInstallList.forEach((pkg) => {
+          lines.push(`  share(${JSON.stringify(pkg)}, require(${JSON.stringify(pkg)}))`)
+        })
+        lines.push('}')
+      }
+      lines.push(`require(${JSON.stringify(path.join(shimDir, 'entry.sync.js'))})`)
+      syncCoreEntry = path.join(ensureTempEntryDir(), 'sync-entry.js')
+      fs.writeFileSync(syncCoreEntry, lines.join('\n') + '\n')
+    }
+
+    let asyncProviderEntry = path.join(shimDir, 'async-provider.js')
+    if (extraPackages.length > 0) {
+      const asyncLines: string[] = [
+        `var provider = require(${JSON.stringify(path.join(shimDir, 'async-provider.js'))})`,
+        'provider.registerAsyncExtras(function (share) {',
+      ]
+      extraPackages.forEach((pkg) => {
+        asyncLines.push(`  share(${JSON.stringify(pkg)}, require(${JSON.stringify(pkg)}))`)
+      })
+      asyncLines.push('})')
+      asyncProviderEntry = path.join(ensureTempEntryDir(), 'async-entry.js')
+      fs.writeFileSync(asyncProviderEntry, asyncLines.join('\n') + '\n')
+    }
+
+    /**
+     * 子构建的 babel-loader 转译选项——复用业务项目的 babel 配置（与主构建给业务代码用的
+     * 同一套 preset/targets，默认 ios 9 / android 5），保证两核与业务包语法基线一致：
+     *   - cwd/root 指向用户项目（appPath）：babel 从业务项目找 babel.config.js / babel-preset-taro
+     *     （node_modules 靠 resolve.modules 的 appPath 定位）。
+     *   - babelrc: false + 显式 configFile 查找：两核的输入含 node_modules 里的运行时包，
+     *     .babelrc 是 legacy 的**就近生效**文件——node_modules 深处或业务目录里残留的 .babelrc
+     *     会意外改变两核转译行为，显式关掉，只认项目根的 babel.config.js 系列。
+     *     （这是有意与主构建不同的偏离：主构建的 babel-loader 未关 babelrc，但业务源码都在
+     *     项目内、离残留 .babelrc 距离可控；两核输入面更广，收紧更稳。）
+     *   - 未找到 configFile 时 babel 落回 root=appPath 的默认查找（含 babel.config.json），
+     *     与无 babel 配置项目的主构建行为一致，不引入新分歧。
+     *   - 不开 cacheDirectory：与主构建 script rule 保持一致（主构建未开），且 babel-loader 8.2.1
+     *     的缓存哈希在 Node 17+（OpenSSL 3）下有 md4 报错风险，避免给两核引入环境相关的坑。
+     */
+    const getBabelLoaderOptions = () => {
+      const findConfigFile = (basename: string) => {
+        const file = path.join(appPath, basename)
+        return fs.existsSync(file) ? file : undefined
+      }
+      return {
+        cwd: appPath,
+        root: appPath,
+        // .babelrc 是 legacy 就近生效文件，业务目录下残留会意外改变两核的转译行为；显式关掉。
+        babelrc: false,
+        // babel.config.js / .babelrc.js / .cjs 均可（与 babel 默认查找一致），找到哪个用哪个。
+        configFile: findConfigFile('babel.config.js') || findConfigFile('babel.config.cjs') || findConfigFile('babel.config.mjs') || findConfigFile('.babelrc.js'),
+        compact: false,
+      }
+    }
+
+    /**
+     * 同步核/异步核共用的 webpack-chain 骨架。
+     *
+     * 为什么改用 webpack-chain 而非继续拼裸 config：接入方此前对这两个子构建**没有任何定制入口**
+     * （主构建的 webpackChain/modifyWebpackChain 只作用于主 chain），extraPackages 带来的私有
+     * runtime 需要 loader/resolve 级定制（如私有语法插件）时无从下手。现在两核各有 chain，
+     * 接入方经 config.mini.sharedRuntimeWebpackChain 拿到 (chain, webpack, data) 可自由微调，
+     * 与主构建 webpackChain 的签名约定一致（data 携带核心信息，见 ISharedRuntimeChainData）。
+     *
+     * 内置规则只有一条：script 全量过 babel-loader（无 include 限制——两核的输入全是被主构建
+     * external 掉的运行时包，主构建从不转译它们，这里必须兜底转全量），产出 ES5。
+     * regenerator-runtime alias 与主构建 MiniBaseConfig 同源：值都解析到 runner 自带的那份
+     * regenerator-runtime@0.11（require.resolve 不带 paths，从 runner 自身 node_modules 解析，
+     * 不依赖业务项目依赖布局）；不设 alias 时它反而可能经 resolve.modules（userNodeModules
+     * 在前）解析到业务项目的另一份，alias 把这个不确定性钉死。
+     */
+    const base = (name: string, entryPath: string, emitTo: string) => {
+      const chain = new Chain()
+      chain.merge({
+        name,
+        mode: 'production',
+        target: ['web', 'es5'] as any,
+        entry: { [name]: entryPath },
+        output: {
+          path: path.join(outputDir, emitTo),
+          filename: `${name}.js`,
+          globalObject,
+          iife: true,
         },
-      },
-      module: {
-        rule: {
-          script: {
-            test: REG_SCRIPTS,
-            use: {
-              babelLoader: {
-                loader: require.resolve('babel-loader'),
-                options: getBabelLoaderOptions(),
+        optimization: { minimize: true, splitChunks: false as const, runtimeChunk: false as const },
+        resolve: {
+          modules: [userNodeModules, 'node_modules'],
+          alias: {
+            // 与主构建 MiniBaseConfig 同源（require.resolve 不带 paths，从 runner 自身 node_modules
+            // 解析 regenerator-runtime@0.11，不依赖业务项目依赖布局）
+            'regenerator-runtime': require.resolve('regenerator-runtime'),
+          },
+        },
+        module: {
+          rule: {
+            script: {
+              test: REG_SCRIPTS,
+              use: {
+                babelLoader: {
+                  loader: require.resolve('babel-loader'),
+                  options: getBabelLoaderOptions(),
+                },
               },
             },
           },
         },
-      },
-      plugin: {
-        define: { plugin: webpack.DefinePlugin, args: [defineConstants] },
-        limitChunkCount: { plugin: webpack.optimize.LimitChunkCountPlugin, args: [{ maxChunks: 1 }] },
-      },
-    })
-
-    // 内置 externals：先把骨架的 externals/externalsType 装配完，再调接入方钩子——
-    // 与主构建同构（主构建在 process() 写完 externals 后才在 post() 里跑 webpackChain，
-    // 钩子因此可以覆盖/追加 externals）。若钩子先跑，此处 externals() 会用 deepmerge
-    // 合并甚至盖掉钩子写入的条目，接入方定制被静默丢弃。
-    // webpack-chain v6 未内置 externalsType 快捷键（extend 列表里没有），直接 set 写 store。
-    if (name === SHARED_SYNC_CORE_NAME) {
-      // require.async(shared-async-v1/index) 由 externalsType='promise' 编译得到。
-      (chain as any).set('externalsType', 'promise')
-      chain.externals({ [asyncRequest]: `require.async(${JSON.stringify(asyncRequest)})` })
-    } else {
-      // async-provider：凡同步核已提供的包都读共享运行时全局，不打副本，避免双实例。
-      chain.externals(reverseExternals(globalObject))
-    }
-
-    // 接入方钩子：对两核的 chain 做最终定制（签名与主构建 webpackChain 同构）。
-    // 在内置装配之后调用——最后写的赢，接入方可覆盖/追加 externals、loader、plugin 等。
-    if (typeof config.sharedRuntimeWebpackChain === 'function') {
-      config.sharedRuntimeWebpackChain(chain, webpack, {
-        name,
-        emitTo,
-        asyncRequest,
-        extraPackages,
-        syncExtraPackages,
-        missingRuntimes,
-        appPath,
-        outputDir,
-        globalObject,
+        plugin: {
+          define: { plugin: webpack.DefinePlugin, args: [defineConstants] },
+          limitChunkCount: { plugin: webpack.optimize.LimitChunkCountPlugin, args: [{ maxChunks: 1 }] },
+        },
       })
+
+      // 内置 externals：先把骨架的 externals/externalsType 装配完，再调接入方钩子——
+      // 与主构建同构（主构建在 process() 写完 externals 后才在 post() 里跑 webpackChain，
+      // 钩子因此可以覆盖/追加 externals）。若钩子先跑，此处 externals() 会用 deepmerge
+      // 合并甚至盖掉钩子写入的条目，接入方定制被静默丢弃。
+      // webpack-chain v6 未内置 externalsType 快捷键（extend 列表里没有），直接 set 写 store。
+      if (name === SHARED_SYNC_CORE_NAME) {
+        // 导出工厂函数：每次调用都重新发起 require.async(...)，避免 webpack 缓存已拒绝的 Promise。
+        chain.externals({ [asyncRequest]: `var (function () { return require.async(${JSON.stringify(asyncRequest)}) })` })
+      } else {
+        // async-provider：凡同步核已提供的包都读共享运行时全局，不打副本，避免双实例。
+        chain.externals(reverseExternals(globalObject))
+      }
+
+      // 接入方钩子：对两核的 chain 做最终定制（签名与主构建 webpackChain 同构）。
+      // 在内置装配之后调用——最后写的赢，接入方可覆盖/追加 externals、loader、plugin 等。
+      if (typeof config.sharedRuntimeWebpackChain === 'function') {
+        config.sharedRuntimeWebpackChain(chain, webpack, {
+          name,
+          emitTo,
+          asyncRequest,
+          extraPackages,
+          syncExtraPackages,
+          missingRuntimes,
+          appPath,
+          outputDir,
+          globalObject,
+        })
+      }
+
+      return chain
     }
 
-    return chain
+    // sync-core：放 outputDir 根。SyncExtraPackages 与 missingRuntimes 通过包装入口按序执行并注册导出。
+    const syncCoreChain = base(SHARED_SYNC_CORE_NAME, syncCoreEntry, '')
+
+    // async-provider：放 shared-async-v1/。extraPackages 通过 registerAsyncExtras 延迟到 activate() 执行。
+    const asyncChain = base(SHARED_ASYNC_PROVIDER_NAME, asyncProviderEntry, SHARED_ASYNC_ROOT)
+
+    await runWebpack([syncCoreChain.toConfig(), asyncChain.toConfig()])
+  } finally {
+    if (tempEntryDir) fs.removeSync(tempEntryDir)
   }
 
-  // sync-core：放 outputDir 根。SyncExtraPackages 走同步核入口（时机敏感副作用）。
-  // missingRuntimes 前置：它们是平台级 side-effect runtime，tap 幂等无顺序依赖，前置更符合语义。
-  const syncCoreChain = base(SHARED_SYNC_CORE_NAME, 'entry.sync.js', '', [...missingRuntimes, ...syncExtraPackages])
-
-  // async-provider：放 shared-async-v1/。extraPackages（异步）以数组多入口在核心 entry 前先执行副作用。
-  const asyncChain = base(SHARED_ASYNC_PROVIDER_NAME, 'async-provider.js', SHARED_ASYNC_ROOT, extraPackages)
-
-  await runWebpack([syncCoreChain.toConfig(), asyncChain.toConfig()])
-
   // subPackageIndie 自包含：把刚产出的同步核 taro-shared-sync.js 拷进每个 mainPackageRoot。
-  // subPackageIndie 会把 app.js 等 runtime chunks 搬进 mainPackageRoot，app.js 头部的
-  // require("./taro-shared-sync") 是"同级"引用——同步核也必须在同目录。根级那份保留
-  // (ENTRY / native-components 仍从根级 require)。mainPackageRoots 由 MiniPlugin.apply
-  // 反向挂在 combination 上；非 subPackageIndie 场景该列表为空，此步跳过。
-  copySyncCoreIntoMainPackageRoots(outputDir, combination.subPackageIndiePlugin?.getAllMainPackageRoots?.() || [])
+  const mainPackageRoots = combination.subPackageIndiePlugin?.getAllMainPackageRoots?.() || []
+  const hasRootNativeComponents = Array.from((combination as any).miniPlugin?.nativeComponents?.keys?.() || [])
+    .some((name: any) => {
+      const indieRoot = combination.subPackageIndiePlugin?.isInSubPackageIndieRoot?.(name)
+      return !indieRoot || !mainPackageRoots.includes(indieRoot)
+    })
+  copySyncCoreIntoMainPackageRoots(outputDir, mainPackageRoots, hasRootNativeComponents)
 
   // 生成 shared-async 占位入口：index.js 同步 require 真实 chunk（async-provider.js），
   // 微信 require.async 只能加载 app.json 注册过的分包页面入口。
@@ -222,7 +279,7 @@ export async function buildSharedRuntime (combination: MiniCombination): Promise
   fs.writeFileSync(path.join(asyncDir, `index${fileType.config || '.json'}`), '{"usingComponents":{}}\n')
   fs.writeFileSync(path.join(asyncDir, `index${fileType.templ || '.wxml'}`), '<view/>\n')
 
-  // 产物元数据 manifest：记录本次共享运行时用到的 react 全家桶精确版本 + 运行时协议版本。
+  // 产物元数据 manifest：记录项目根安装的包版本及其来源，以及运行时协议版本。
   // 供宿主/接入方排查版本一致性（多业务包 + 宿主 provider 的 react 单例必须版本一致）。
   writeRuntimeManifest(asyncDir, userNodeModules, extraPackages, syncExtraPackages)
 
@@ -240,7 +297,7 @@ export async function buildSharedRuntime (combination: MiniCombination): Promise
  * 是互斥的另一种构建，不会有 mainPackageRoot)。此时删根级那份，与 taro-blended-project@main 的
  * 产物结构对齐（businessRoot 根不含同步核）。保守判断：仅当根级确无 app.js 时才删，避免误伤。
  */
-function copySyncCoreIntoMainPackageRoots (outputDir: string, mainPackageRoots: string[]) {
+function copySyncCoreIntoMainPackageRoots (outputDir: string, mainPackageRoots: string[], hasRootNativeComponents = false) {
   if (!mainPackageRoots.length) return
   const syncCoreFile = `${SHARED_SYNC_CORE_NAME}.js`
   const src = path.join(outputDir, syncCoreFile)
@@ -254,8 +311,8 @@ function copySyncCoreIntoMainPackageRoots (outputDir: string, mainPackageRoots: 
     fs.copySync(src, path.join(destDir, syncCoreFile), { overwrite: true })
     if (hasLicense) fs.copySync(licenseSrc, path.join(destDir, licenseFile), { overwrite: true })
   }
-  // 根级冗余清理：根级 app.js 已被 subPackageIndie 删除 → 根级同步核无消费者，删之对齐 main。
-  if (!fs.existsSync(path.join(outputDir, 'app.js'))) {
+  // 根级冗余清理：根级 app.js 已被 subPackageIndie 删除且没有落在根级同步核的 nativeComponents 时，删之对齐 main。
+  if (!hasRootNativeComponents && !fs.existsSync(path.join(outputDir, 'app.js'))) {
     fs.removeSync(src)
     if (hasLicense) fs.removeSync(licenseSrc)
   }
@@ -263,13 +320,12 @@ function copySyncCoreIntoMainPackageRoots (outputDir: string, mainPackageRoots: 
 
 /**
  * 写产物元数据 manifest（runtime-manifest.json）到异步子包目录。
- * 记录 react 全家桶（React 单例敏感、版本错配会真出错）精确版本 + 运行时协议版本号。
+ * 包版本来自项目根 node_modules/<package>/package.json，不代表子构建实际打包版本。
+ * resolve.alias、嵌套依赖等可能改变子构建解析结果；packageVersionSource 显式标注来源。
  * 定位：仅产物元数据，供宿主/人工排查；运行时跨包错配由同步核/异步核的 __rtVersion 校验兜底。
  *
- * extraPackages（config.mini.sharedRuntimeExtraPackages，如某私有插件的 runtime）的版本也一并记录：
- * 随异步核打包共享，多业务包若声明不同版本会静默漂移（不像 react 全家桶有 __rtVersion 硬 gate）。
- * 这里只做**记录**供人工排查，不做编译期 gate（这些包的版本差异未必出错，硬 gate 易误报，与
- * react 全家桶策略一致：只 react 全家桶做硬校验）。
+ * extraPackages 与 syncExtraPackages 的包根安装版本也一并记录，供人工比对。
+ * 读取不到的包不写入版本表；这里不校验包版本兼容性，运行时只校验协议版本号。
  */
 function writeRuntimeManifest (asyncDir: string, userNodeModules: string, extraPackages: string[] = [], syncExtraPackages: string[] = []) {
   const REACT_FAMILY = ['react', 'react-dom', 'react-reconciler', 'scheduler', '@tarojs/react']
@@ -295,6 +351,7 @@ function writeRuntimeManifest (asyncDir: string, userNodeModules: string, extraP
     runtimeProtocolVersion: RUNTIME_GLOBAL_VERSION,
     global: SHARED_GLOBAL_ASYNC,
     subPackage: SHARED_ASYNC_ROOT,
+    packageVersionSource: 'project-root-node-modules',
     reactFamilyVersions: versions,
     extraPackageVersions: extraVersions,
     syncExtraPackageVersions: syncExtraVersions,

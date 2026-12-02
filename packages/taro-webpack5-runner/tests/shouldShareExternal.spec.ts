@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 
-import { computeMissingRuntimes, shouldShareExternal } from '../src/shared-runtime/externals'
+import { computeMissingRuntimes, planSyncCoreRuntimes, resolveSharedExternalKey, shouldShareExternal } from '../src/shared-runtime/externals'
 
 describe('shouldShareExternal（共享运行时（split 模式） externals 判定）', () => {
   it('React 全家桶应被 external', () => {
@@ -39,11 +39,19 @@ describe('shouldShareExternal（共享运行时（split 模式） externals 判�
     expect(shouldShareExternal('dayjs')).toBe(false)
   })
 
-  it('extraPackages 声明的包应被 external（含子路径）', () => {
+  it('extraPackages 精确匹配声明项（未声明子路径不外置，避免读到 undefined）', () => {
     const extra = ['@scope/my-shared-plugin/runtime-mini']
     expect(shouldShareExternal('@scope/my-shared-plugin/runtime-mini', extra)).toBe(true)
-    expect(shouldShareExternal('@scope/my-shared-plugin/runtime-mini/sub', extra)).toBe(true)
+    expect(shouldShareExternal('@scope/my-shared-plugin/runtime-mini/sub', extra)).toBe(false)
     expect(shouldShareExternal('@scope/my-shared-plugin/runtime-mini', [])).toBe(false)
+  })
+
+  it('未显式注册的 @tarojs/* / react* 子路径不外置，等价请求映射到同一注册键', () => {
+    expect(resolveSharedExternalKey('@tarojs/react')).toBe('react-dom')
+    expect(resolveSharedExternalKey('@tarojs/plugin-platform-weapp/dist/runtime.js')).toBe('@tarojs/plugin-platform-weapp/dist/runtime')
+    expect(shouldShareExternal('@tarojs/api')).toBe(false)
+    expect(shouldShareExternal('react-reconciler/constants')).toBe(false)
+    expect(shouldShareExternal('@tarojs/plugin-html/dist/runtime', [], ['@tarojs/plugin-html/dist/runtime'])).toBe(true)
   })
 
   it('空 / undefined 请求应排除', () => {
@@ -100,5 +108,17 @@ describe('computeMissingRuntimes（runtimePath 漏网 runtime 差集）', () => 
       INJECT,
       '@tarojs/plugin-react-devtools/dist/runtime',
     ])
+  })
+
+  it('保留普通段与 post: 段相对执行序及平台 runtime 位置（post:A, B → 先 B 后 A）', () => {
+    const A = '@tarojs/plugin-a/dist/runtime'
+    const B = '@tarojs/plugin-b/dist/runtime'
+    const C = '@tarojs/plugin-c/dist/runtime'
+    expect(computeMissingRuntimes([`post:${A}`, B])).toEqual([B, A])
+    expect(planSyncCoreRuntimes([C, PLATFORM, `post:${A}`, B])).toEqual({
+      beforePlatform: [C],
+      afterPlatform: [B],
+      postRuntimes: [A],
+    })
   })
 })

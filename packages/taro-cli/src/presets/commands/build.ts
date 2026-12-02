@@ -110,12 +110,27 @@ export default (ctx: IPluginContext) => {
         // preact 与 react 同属 framework:'react' 的 Frameworks 值域(taro-framework-react)，但共享运行时
         // 子构建是独立 webpack config，不继承主构建的 react→preact/compat resolve.alias——preact 项目里
         // 子构建 require('react') 会解析到真实 react 或失败，故 preact 亦不支持。
-        const framework = ctx.initialConfig.framework
+        const framework = ctx.initialConfig.framework || 'react'
         if (framework !== 'react') {
           console.log(chalk.red(
-            `--shared-runtime 当前仅支持 framework: 'react'，收到 "${framework ?? '(未配置)'}"。` +
+            `--shared-runtime 当前仅支持 framework: 'react'，收到 "${framework}"。` +
             '共享运行时模板硬编码 framework-react；vue3/solid 会崩，preact 因子构建不继承 resolve.alias 同样不支持。' +
             '请去掉 --shared-runtime，或将 framework 改为 react。'
+          ))
+          process.exit(1)
+        }
+        // prerender 预渲染在 vm2 沙箱内同步执行 app.js，缺少微信小程序 require.async 与异步核激活能力，
+        // 无法驱动共享运行时下的页面渲染，明确 fail-fast。
+        const prerenderConfig = config?.prerender ?? (ctx.initialConfig as any)?.mini?.prerender
+        const hasPrerender = Boolean(
+          prerenderConfig &&
+          (typeof prerenderConfig !== 'object' || Object.keys(prerenderConfig).length > 0)
+        )
+        if (hasPrerender) {
+          console.log(chalk.red(
+            '--shared-runtime 不支持与 prerender（预渲染）同时使用：' +
+            '预渲染沙箱（vm2）不具备小程序 require.async 能力，无法加载并激活异步运行时核。' +
+            '请关闭 mini.prerender，或去掉 --shared-runtime。'
           ))
           process.exit(1)
         }
@@ -185,11 +200,17 @@ export default (ctx: IPluginContext) => {
             async modifyAppConfig (appConfig) {
               extractCompileEntry(appConfig, args, ctx)
 
+              await ctx.applyPlugins({
+                name: hooks.MODIFY_APP_CONFIG,
+                opts: {
+                  appConfig
+                }
+              })
+
               // 共享运行时不支持 independent(独立)分包:独立分包冷启动会跳过主包 app.js 下载/执行,
               // 同步核(taro-shared-sync,仅在业务 app.js 顶层同步 require)因此不会运行,该分包页面执行时
               // externals 指向的共享全局(react/@tarojs/* 真身与占位)为空 → 运行时崩。
-              // 校验时机:appConfig.subPackages 在此回调(app.json 解析后、getPages 编译分包前)才可读,
-              // 早于任何分包编译,process.exit 能在产出会崩产物前中断。sharedRuntime 是外层 fn 闭包变量。
+              // 校验时机:置于 MODIFY_APP_CONFIG 插件修改之后、分包编译之前，确保能看到插件修改后的最终 subPackages。
               if (sharedRuntime) {
                 const subPackages = (appConfig as any).subPackages || (appConfig as any).subpackages || []
                 const independentRoots = (Array.isArray(subPackages) ? subPackages : [])
@@ -204,13 +225,6 @@ export default (ctx: IPluginContext) => {
                   process.exit(1)
                 }
               }
-
-              await ctx.applyPlugins({
-                name: hooks.MODIFY_APP_CONFIG,
-                opts: {
-                  appConfig
-                }
-              })
             },
             async modifyWebpackChain (chain, webpack, data) {
               await ctx.applyPlugins({

@@ -235,9 +235,9 @@ export abstract class BaseMiniPlugin<
     }
 
     const rawRules: unknown = (this.appConfig as any)?.asyncSubPackages
-    const asyncRules = Array.isArray(rawRules) && rawRules.length > 0
-      ? normalizeAsyncSubPackageRules(rawRules as any, { reservedRoots: [SHARED_ASYNC_ROOT] })
-      : []
+    const asyncRules = rawRules === undefined
+      ? []
+      : normalizeAsyncSubPackageRules(rawRules as any, { reservedRoots: [SHARED_ASYNC_ROOT] })
 
     if (asyncRootMap.size > 0 && asyncRules.length > 0) {
       throw new Error('[taro asyncSubPackage] 不允许同时使用旧的 subPackageIndie 异步配置与顶层 asyncSubPackages，请统一使用顶层 asyncSubPackages。')

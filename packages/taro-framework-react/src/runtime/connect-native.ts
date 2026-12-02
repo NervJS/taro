@@ -134,17 +134,19 @@ function initNativeComponentEntry (params: InitNativeComponentEntryParams) {
           }
         })
       }
-      this.setState({
-        components: [...this.state.components, item]
-      }, () => cb && cb())
+      this.setState((prevState) => ({
+        components: [...prevState.components, item]
+      }), () => cb && cb())
     }
 
     unmount (compId, cb?) {
-      const components = this.state.components
-      const index = components.findIndex(item => item.compId === compId)
-      const next = [...components.slice(0, index), ...components.slice(index + 1)]
-      this.setState({
-        components: next
+      this.setState((prevState) => {
+        const components = prevState.components
+        const index = components.findIndex(item => item.compId === compId)
+        if (index === -1) return prevState
+        return {
+          components: [...components.slice(0, index), ...components.slice(index + 1)]
+        }
       }, () => {
         removePageInstance(compId)
         cb && cb()
@@ -516,6 +518,13 @@ export function createNativeComponentConfig (Component, react: typeof React, rea
             ctx.__taroPendingReady = false
             safeExecute(compId, 'onReady')
           }
+          if (ctx.__taroPendingShow) {
+            const pendingShow = ctx.__taroPendingShow
+            ctx.__taroPendingShow = null
+            updateCurrentRouter(compId)
+            safeExecute(compId, 'onShow', pendingShow.options)
+            requestAnimationFrame(() => eventCenter.trigger(Current.router?.onShow ?? ''))
+          }
         })
       }
       const app = resolveApp()
@@ -548,6 +557,8 @@ export function createNativeComponentConfig (Component, react: typeof React, rea
       requestAnimationFrame(() => eventCenter.trigger(Current.router?.onReady ?? ''))
     },
     detached () {
+      this.__taroPendingReady = false
+      this.__taroPendingShow = null
       resetCurrent()
       const app = resolveApp()
       if (app) {
@@ -568,10 +579,17 @@ export function createNativeComponentConfig (Component, react: typeof React, rea
     pageLifetimes: {
       show (options) {
         updateCurrentRouter(this.compId)
+        if (isNativeShared && pkgId && globalKey && !getPageInstance(this.compId)) {
+          this.__taroPendingShow = { options }
+          return
+        }
         safeExecute(this.compId, 'onShow', options)
         requestAnimationFrame(() => eventCenter.trigger(Current.router?.onShow ?? ''))
       },
       hide () {
+        if (this.__taroPendingShow) {
+          this.__taroPendingShow = null
+        }
         safeExecute(this.compId, 'onHide')
       }
     },

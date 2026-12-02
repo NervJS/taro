@@ -80,6 +80,25 @@
 
 ### 4.1 类型定义
 
+`asyncSubPackages` 规则类型如下：
+
+```typescript
+type AsyncResourceCondition =
+  | string
+  | RegExp
+  | ((resource: string) => boolean)
+  | Array<string | RegExp | ((resource: string) => boolean)>
+
+interface AsyncSubPackageRule {
+  test: AsyncResourceCondition
+  include?: AsyncResourceCondition
+  exclude?: AsyncResourceCondition
+  root: string | string[]
+  priority?: number
+  maxSize?: number
+}
+```
+
 在 `src/app.config.ts` 中配置顶层属性 `asyncSubPackages`：
 
 ```typescript
@@ -92,12 +111,12 @@ export default defineAppConfig({
   // 顶层异步分包路由规则列表
   asyncSubPackages: [
     {
-      test: string | RegExp | ((resource: string) => boolean) | Array<...>,
-      include?: string | RegExp | ((resource: string) => boolean) | Array<...>,
-      exclude?: string | RegExp | ((resource: string) => boolean) | Array<...>,
-      root: string | string[],
-      priority?: number,
-      maxSize?: number,
+      test: 'components/heavy-chart/index',
+      include: /^components\//,
+      exclude: /__tests__/,
+      root: ['pages/heavy-async-a', 'pages/heavy-async-b'],
+      priority: 10,
+      maxSize: 200 * 1024,
     }
   ],
   // 建议配合微信组件按需注入开启

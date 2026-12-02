@@ -18,6 +18,7 @@ describe('findTaroBindings（覆盖多种导入形态）', () => {
   it('具名别名导入 → 取本地别名', () => {
     const b = findTaroBindings("import { getSystemInfoSync as g } from '@tarojs/taro'")
     expect(b.named.has('g')).toBe(true)
+    expect(b.named.get('g')).toBe('getSystemInfoSync')
     expect(b.named.has('getSystemInfoSync')).toBe(false)
   })
 
@@ -35,10 +36,120 @@ describe('findTaroBindings（覆盖多种导入形态）', () => {
     const b = findTaroBindings("const { showToast, getSystemInfoSync: g } = require('@tarojs/taro')")
     expect(b.named.has('showToast')).toBe(true)
     expect(b.named.has('g')).toBe(true)
+    expect(b.named.get('g')).toBe('getSystemInfoSync')
+  })
+
+  it('注释和字符串里的导入不建立绑定', () => {
+    const code = [
+      "/* import Fake from '@tarojs/taro' */",
+      '"import Other from \'@tarojs/taro\'"',
+      "// const { showToast } = require('@tarojs/taro')",
+      "import Taro /* binding */ from '@tarojs/taro'",
+    ].join('\n')
+    const b = findTaroBindings(code)
+    expect([...b.namespaces]).toEqual(['Taro'])
+    expect(b.named.size).toBe(0)
   })
 })
 
 describe('scanCode（顶层命令式 API 调用检测）', () => {
+  it.each([
+    "import { showToast as useToast } from '@tarojs/taro'",
+    "const { showToast: useToast } = require('@tarojs/taro')",
+  ])('命令式 API 的 use 前缀别名仍应告警：%s', (binding) => {
+    const hits = scanCode(`${binding}\nuseToast()`)
+    expect(hits.map(hit => hit.api)).toEqual(['useToast'])
+  })
+
+  it.each([
+    "import { useLoad as loaded } from '@tarojs/taro'",
+    "const { useLoad: loaded } = require('@tarojs/taro')",
+  ])('hook 的非 use 前缀别名不告警：%s', (binding) => {
+    expect(scanCode(`${binding}\nloaded()`)).toEqual([])
+  })
+
+  it('同行闭合块注释不产生调用或影响花括号深度，并保留两侧真实代码', () => {
+    const code = [
+      "import Taro from '@tarojs/taro'",
+      '/* Taro.showToast() { */',
+      'Taro.showToast(); /* { Taro.showModal() } */ Taro.hideToast()',
+    ].join('\n')
+    expect(scanCode(code).map(hit => [hit.api, hit.line])).toEqual([
+      ['Taro.showToast', 3],
+      ['Taro.hideToast', 3],
+    ])
+  })
+
+  it('多行块注释不产生调用或影响深度，并保留起止行真实代码', () => {
+    const code = [
+      "import Taro from '@tarojs/taro'",
+      'Taro.showToast(); /* {',
+      'Taro.showModal()',
+      '} */ Taro.hideToast()',
+    ].join('\n')
+    expect(scanCode(code).map(hit => [hit.api, hit.line])).toEqual([
+      ['Taro.showToast', 2],
+      ['Taro.hideToast', 4],
+    ])
+  })
+
+  it('字符串中的注释标记、转义引号和花括号不影响后续真实调用', () => {
+    const code = [
+      "import Taro from '@tarojs/taro'",
+      "const block = '/*'",
+      'const url = "https://host/{"; Taro.showToast()',
+      String.raw`const escaped = "\" /* { Taro.showModal()"; Taro.hideToast()`,
+    ].join('\n')
+    expect(scanCode(code).map(hit => [hit.api, hit.line])).toEqual([
+      ['Taro.showToast', 3],
+      ['Taro.hideToast', 4],
+    ])
+  })
+
+  it('JSX 文本里的单引号不吞掉组件闭合花括号及后续顶层调用', () => {
+    const code = [
+      "import Taro from '@tarojs/taro'",
+      "function App() { return <Text>Don't wait</Text> }",
+      'Taro.showToast()',
+    ].join('\n')
+    expect(scanCode(code).map(hit => [hit.api, hit.line])).toEqual([
+      ['Taro.showToast', 3],
+    ])
+  })
+
+  it('除法表达式不屏蔽后续真实调用', () => {
+    const code = [
+      "import Taro from '@tarojs/taro'",
+      'const ratio = left / right / 2; Taro.showToast()',
+    ].join('\n')
+    expect(scanCode(code).map(hit => hit.api)).toEqual(['Taro.showToast'])
+  })
+
+  it('正则字面量中的引号和注释标记不被当作字符串或注释', () => {
+    const code = [
+      "import Taro from '@tarojs/taro'",
+      String.raw`const quotes = /["']/; Taro.showToast()`,
+      String.raw`const url = /https?:\/\/host/; Taro.hideToast()`,
+    ].join('\n')
+    expect(scanCode(code).map(hit => [hit.api, hit.line])).toEqual([
+      ['Taro.showToast', 2],
+      ['Taro.hideToast', 3],
+    ])
+  })
+
+  it('多行模板字符串中的文本不产生调用或影响后续深度', () => {
+    const code = [
+      "import Taro from '@tarojs/taro'",
+      'const text = `/* {',
+      'Taro.showToast()',
+      '`',
+      'Taro.hideToast()',
+    ].join('\n')
+    expect(scanCode(code).map(hit => [hit.api, hit.line])).toEqual([
+      ['Taro.hideToast', 5],
+    ])
+  })
+
   it('顶层 Taro.showToast() → 命中', () => {
     const hits = scanCode("import Taro from '@tarojs/taro'\nTaro.showToast({ title: 'x' })")
     expect(hits.length).toBe(1)

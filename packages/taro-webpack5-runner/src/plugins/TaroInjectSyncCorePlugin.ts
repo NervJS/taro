@@ -16,6 +16,10 @@ interface IOptions {
    * 非 native-comp 场景保持只在 ENTRY 注入(即 app.js),PAGE 不动。
    */
   injectOnPage?: boolean
+  /**
+   * 自定义页面同步核目标路径解析（返回 null 时跳过注入；用于 newBlended 区分常规页面与组件入口）。
+   */
+  resolvePageSyncCore?: (chunkId: string) => string | null
 }
 
 /**
@@ -29,10 +33,12 @@ interface IOptions {
 export default class TaroInjectSyncCorePlugin {
   syncCoreName: string
   injectOnPage: boolean
+  resolvePageSyncCore?: (chunkId: string) => string | null
 
   constructor (options: IOptions) {
     this.syncCoreName = options.syncCoreName
     this.injectOnPage = !!options.injectOnPage
+    this.resolvePageSyncCore = options.resolvePageSyncCore
   }
 
   apply (compiler: Compiler) {
@@ -43,11 +49,17 @@ export default class TaroInjectSyncCorePlugin {
           const chunkEntryModule = getChunkEntryModule(compilation, chunk) as any
           if (!chunkEntryModule) return modules
           const entryModule: TaroNormalModule = chunkEntryModule.rootModule ?? chunkEntryModule
-          const shouldInject = entryModule.miniType === META_TYPE.ENTRY ||
-            (this.injectOnPage && entryModule.miniType === META_TYPE.PAGE)
-          if (shouldInject) {
-            // app 入口 或 native-component PAGE:头部注入 require('<相对路径>/taro-shared-sync')
-            return addRequireToSource(getChunkIdOrName(chunk), modules, [{ name: this.syncCoreName }])
+          const chunkId = getChunkIdOrName(chunk)
+          if (entryModule.miniType === META_TYPE.ENTRY) {
+            return addRequireToSource(chunkId, modules, [{ name: this.syncCoreName }])
+          }
+          if (entryModule.miniType === META_TYPE.PAGE) {
+            const pageTarget = this.resolvePageSyncCore
+              ? this.resolvePageSyncCore(chunkId)
+              : (this.injectOnPage ? this.syncCoreName : null)
+            if (pageTarget) {
+              return addRequireToSource(chunkId, modules, [{ name: pageTarget }])
+            }
           }
           return modules
         }

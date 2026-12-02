@@ -157,17 +157,17 @@ export function runMiniBuild<TStats = any, TConfig = any> (
         return
       }
 
-      if (!isEmpty(config.prerender)) {
-        prerender = prerender ?? new Prerender(config as any, bundlerConfig as any, stats as any, config.template)
-        await prerender.render()
-      }
-
       try {
         await beforeFinish?.({ config, stats })
       } catch (error) {
         onFinish(error as Error, null)
         reject(error)
         return
+      }
+
+      if (!isEmpty(config.prerender)) {
+        prerender = prerender ?? new Prerender(config as any, bundlerConfig as any, stats as any, config.template)
+        await prerender.render()
       }
 
       onFinish(null, stats)

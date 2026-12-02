@@ -46,9 +46,21 @@ export class MiniWebpackPlugin extends BaseMiniPluginConfig<MiniCombination> {
     // new-blended(--new-blended)也是本地化组件独立编译,组件顶层同步调 createNativeComponentConfig,
     // 同样需要同步核先就位;此前只按 isBuildNativeComp 判断,漏掉 newBlended 增量,导致组件白屏。
     if (this.combination.config.sharedRuntime) {
+      const isNewBlendedOnly = !!this.combination.newBlended && !this.combination.isBuildNativeComp
       plugins.taroInjectSyncCorePlugin = WebpackPlugin.getPlugin(TaroInjectSyncCorePlugin, [{
         syncCoreName: SHARED_SYNC_CORE_NAME,
-        injectOnPage: !!this.combination.isBuildNativeComp || !!this.combination.newBlended,
+        injectOnPage: !!this.combination.isBuildNativeComp,
+        resolvePageSyncCore: isNewBlendedOnly
+          ? (chunkId: string) => {
+            if (!this.combination.miniPlugin?.nativeComponents?.has(chunkId)) return null
+            const indieRoot = this.combination.subPackageIndiePlugin?.isInSubPackageIndieRoot?.(chunkId)
+            const mainRoots = this.combination.subPackageIndiePlugin?.getAllMainPackageRoots?.() || []
+            if (indieRoot && mainRoots.includes(indieRoot)) {
+              return `${indieRoot}/${SHARED_SYNC_CORE_NAME}`
+            }
+            return SHARED_SYNC_CORE_NAME
+          }
+          : undefined,
       }])
     }
     return plugins
