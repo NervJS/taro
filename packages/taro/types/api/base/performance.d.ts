@@ -142,10 +142,10 @@ declare module '../../index' {
   namespace PerformanceObserver {
     namespace observe {
       interface Option {
-        /** 指标类型。不能和 entryTypes 同时使用 */
-        type?: keyof EntryType
-        /** 指标类型列表。不能和 type 同时使用。 */
-        entryTypes?: (keyof EntryType)[]
+        /** 指标类型。不能和 entryTypes 同时使用。H5 端可传入 `supportedEntryTypes` 返回的任意类型 */
+        type?: keyof EntryType | (string & Record<never, never>)
+        /** 指标类型列表。不能和 type 同时使用。H5 端可传入 `supportedEntryTypes` 返回的任意类型 */
+        entryTypes?: (keyof EntryType | (string & Record<never, never>))[]
         /** 是否同时接收监听开始前已缓冲的数据。仅 H5 支持，且仅对 `type` 生效
          * @supported h5
          */
