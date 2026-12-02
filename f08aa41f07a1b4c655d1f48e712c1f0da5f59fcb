@@ -1,0 +1,789 @@
+packages/taro-framework-react/src/runtime/connect-native.ts
+  s_526fb25287b779::t_e01acf1e4f8159 11,31-39,43,88-98,138-140,144-150,168-193,400,405-459,487,492-496,504-507,509-510,512-522,524-547,549,553-559,564-565,567-581,586-590,592,595-597
+packages/taro-runner-utils/src/bundler/types.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-91
+packages/taro-cli/src/cli.ts
+  s_526fb25287b779::t_e01acf1e4f8159 183-186
+packages/taro/types/api/ui/navigation-bar.d.ts
+  s_526fb25287b779::t_e01acf1e4f8159 125-126
+packages/taro-router/src/router/page.ts
+  s_526fb25287b779::t_e01acf1e4f8159 205-215,224,237,244
+packages/taro-service/src/platform-plugin-base/mini.ts
+  s_526fb25287b779::t_e01acf1e4f8159 109-113
+packages/taro-webpack5-runner/src/loaders/miniXScriptLoader.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1
+packages/taro-webpack5-runner/src/plugins/MiniSplitChunksPlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 3-15,39,335,396,405,445-450,452,462-480,501,522-523,527,539,587
+README.md
+  s_526fb25287b779::t_e01acf1e4f8159 41
+packages/taro-h5/src/api/wxml/IntersectionObserver.ts
+  s_526fb25287b779::t_e01acf1e4f8159 26-27,88,116,118
+packages/taro-webpack5-runner/src/loaders/miniTemplateLoader.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1
+packages/taro-h5/__tests__/base/debug.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-81
+examples/subpackage-indie-async/taro-project/src/pages/sub2/index.jsx
+  s_526fb25287b779::t_e01acf1e4f8159 1-108
+examples/shared-runtime/taro-project/src/pages/index/index.scss
+  s_526fb25287b779::t_e01acf1e4f8159 1-30
+packages/taro-components/src/components/movable-area/movable-area.tsx
+  s_526fb25287b779::t_e01acf1e4f8159 30-40,44-45,55-56,60-62,145,155
+packages/taro-webpack5-runner/src/prerender/prerender.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1
+packages/taro-webpack5-runner/tests/mini-plugin-async-only-pages.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-51
+packages/taro-h5/src/api/base/preloadAssets.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-57
+packages/taro-loader/src/native-component.ts
+  s_526fb25287b779::t_e01acf1e4f8159 15-25,46-48,60
+packages/taro-rspack-runner/src/utils/chunks.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-68
+packages/taro-rspack-runner/tests/mini-modes.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-832
+packages/taro-webpack5-runner/src/index.h5.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-2,7,10,43-52
+examples/shared-runtime/native-comp-project/src/app.config.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-9
+packages/taro-webpack5-runner/docs/async-subpackages.md
+  s_526fb25287b779::t_e01acf1e4f8159 1-268
+packages/taro-webpack5-runner/src/postcss/postcss.mini.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1
+packages/taro-webpack5-runner/tests/subpackage-page-helpers.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-61
+examples/shared-runtime/miniapp/project.config.json
+  s_526fb25287b779::t_e01acf1e4f8159 1-35
+examples/shared-runtime/native-comp-project/plugin-mv/index.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-50
+examples/shared-runtime/taro-project/src/pages/index/index.config.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-3
+packages/taro-webpack5-runner/src/utils/app.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1
+tests/__tests__/subpackages.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 46-91
+packages/taro-rspack-runner/src/template/comp.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-5
+packages/taro-cli/src/__tests__/fixtures/vue3-framework/.env.pre
+  s_526fb25287b779::t_e01acf1e4f8159 1-3
+packages/taro-runner-utils/src/bundler/config/BundlerModule.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-125
+examples/subpackage-indie-async/taro-project/babel.config.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-12
+packages/taro-rspack-runner/tests/mini-features.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-668
+examples/subpackage-indie-async/miniapp/pages/entry/index.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-17
+tests/__tests__/runner-shared-bundler-compat.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-352
+examples/shared-runtime/taro-project/src/app.config.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-3
+packages/taro-rspack-runner/src/template/custom-wrapper.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-4
+packages/taro-runner-utils/src/bundler/asyncSubPackagePlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-1331
+packages/taro-webpack5-runner/tests/mini-plugin-async-mixed.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-75
+packages/taro-rspack-runner/package.json
+  s_526fb25287b779::t_e01acf1e4f8159 1-108
+packages/taro-rspack-runner/mv-comp.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-14
+packages/taro-runner-utils/src/bundler/config/H5PluginConfig.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-122
+packages/taro-webpack5-runner/src/utils/forceCustomWrapper.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1
+examples/subpackage-indie-async/miniapp/project.config.json
+  s_526fb25287b779::t_e01acf1e4f8159 1-58
+packages/taro-framework-react/src/runtime/connect.ts
+  s_526fb25287b779::t_e01acf1e4f8159 4,6,22,82-103,234-236
+tests/__tests__/__snapshots__/tabbar.spec.ts.snap
+  s_526fb25287b779::t_ae8025872314a4 2727-2732
+packages/taro-h5/__tests__/canvas/offscreen.types.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-39
+examples/shared-runtime/miniapp/app.wxss
+  s_526fb25287b779::t_e01acf1e4f8159 1-8
+examples/shared-runtime/miniapp/sitemap.json
+  s_526fb25287b779::t_e01acf1e4f8159 1-9
+examples/subpackage-indie-async/taro-project/plugin-mv/index.test.cjs
+  s_526fb25287b779::t_e01acf1e4f8159 1-118
+packages/taro-h5/__tests__/media/video-context.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-35
+packages/taro-runner-utils/src/bundler/logHelper.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-210
+examples/shared-runtime/miniapp/pages/index/index.json
+  s_526fb25287b779::t_e01acf1e4f8159 1-3
+packages/taro-rspack-runner/index.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-7
+packages/taro-h5/__tests__/base/arraybuffer.types.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-8
+packages/taro-runtime/tests/class.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 75-96,115-137
+packages/taro-webpack5-runner/src/webpack/H5Combination.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-5,15-16,33,39-47,60-66,70,72-73
+packages/taro-webpack5-runner/src/webpack/MiniCombination.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1,4-9,11-12,20,27-30,36-76,85-91,94-96,100,103-112,114-116
+examples/shared-runtime/README.md
+  s_526fb25287b779::t_e01acf1e4f8159 1-72
+packages/taro-loader/__tests__/app-shared.spec.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-123
+packages/taro-h5/src/api/media/audio/index.ts
+  s_526fb25287b779::t_e01acf1e4f8159 26
+examples/shared-runtime/taro-project/.eslintrc
+  s_526fb25287b779::t_e01acf1e4f8159 1-3
+tests/__tests__/web-runner.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 66
+packages/taro-runner-utils/src/bundler/config/H5BaseConfig.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-33
+packages/taro-webpack5-runner/vitest.config.ts
+  s_526fb25287b779::t_48070f672451e3 3,6-10
+examples/subpackage-indie-async/taro-project/src/pages/sub1/index.jsx
+  s_526fb25287b779::t_e01acf1e4f8159 1-109
+packages/taro-h5/__tests__/helpers/loadHarmonyApi.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-30
+packages/taro-webpack5-runner/src/shared-runtime/externals.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-175
+packages/taro-webpack5-runner/tests/subpackage-indie-shared-runtime.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-85
+packages/taro-rspack-runner/src/loaders/taroComponentCollectorLoader.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-48
+packages/taro-h5/types/performance.d.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-46
+packages/taro-webpack5-runner/src/plugins/TaroLoadChunksPlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1,3-5,9,11,16,21,23-24,50-54,58,62-77,82-106,112
+examples/subpackage-indie-async/taro-project/src/components/SharedBySub1Sub2.jsx
+  s_526fb25287b779::t_e01acf1e4f8159 1-23
+packages/taro-framework-react/src/runtime/utils.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1,4,49-78
+packages/taro-h5/types/canvas.d.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-9
+packages/taro-rspack-runner/vitest.config.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-8
+packages/taro-runner-utils/src/bundler/subpackagePageHelpers.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-46
+README_EN.md
+  s_526fb25287b779::t_e01acf1e4f8159 41
+examples/subpackage-indie-async/.gitignore
+  s_526fb25287b779::t_e01acf1e4f8159 1-2
+packages/taro-h5/src/api/media/video/index.ts
+  s_526fb25287b779::t_e01acf1e4f8159 18-21
+packages/taro-h5/src/api/files/saveFileToDisk.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-28
+packages/taro-platform-h5/src/program.ts
+  s_526fb25287b779::t_e01acf1e4f8159 25,105
+packages/taro-runner-utils/src/bundler/runner.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-207
+packages/taro-webpack5-runner/src/shared-runtime/constants.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1
+packages/taro-webpack5-runner/src/plugins/H5Plugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1,6,10-11,14-20,22-23
+packages/taro-h5/integration/canvas/offscreen.harmony.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-25
+packages/taro-runner-utils/src/bundler/app.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-176
+examples/shared-runtime/taro-project/config.test.cjs
+  s_526fb25287b779::t_e01acf1e4f8159 1-21
+examples/subpackage-indie-async/taro-project/src/pages/sub1/OnlySub1.scss
+  s_526fb25287b779::t_e01acf1e4f8159 1-52
+packages/taro-webpack5-runner/src/plugins/MiniPlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 8-20,24,26,31,33,37-46,50-51,55-56,58-62,65,68-70,72-73,76-81,85-87,89-91,93-95,98-103,105-107,109-118,120-122,124-129,133,135-142,144-161,163-164,182-183,207,212,217,224-225,229,351,454
+packages/taro-runner-utils/src/bundler/devServer.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-177
+examples/subpackage-indie-async/taro-project/src/app.scss
+  s_526fb25287b779::t_e01acf1e4f8159 1-17
+examples/subpackage-indie-async/taro-project/src/pages/sub2/index.config.js
+  s_526fb25287b779::t_e01acf1e4f8159 1
+examples/shared-runtime/taro-project/src/app.scss
+  s_526fb25287b779::t_e01acf1e4f8159 1-2
+packages/taro-h5/src/api/files/index.ts
+  s_526fb25287b779::t_e01acf1e4f8159 4
+examples/shared-runtime/miniapp/pages/index/index.wxml
+  s_526fb25287b779::t_e01acf1e4f8159 1-5
+examples/subpackage-indie-async/taro-project/config/dev.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-9
+packages/taro/types/api/base/debug.d.ts
+  s_526fb25287b779::t_e01acf1e4f8159 117,122,130,138,146,161,167,175,183,191,199,207,215,229,234,242,252,262,270,302-303,316-317
+packages/taro-router/src/utils/navigate.ts
+  s_526fb25287b779::t_e01acf1e4f8159 33-36
+examples/subpackage-indie-async/taro-project/plugin-mv/index.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-32
+packages/taro-runner-utils/src/bundler/asyncSubPackageConfig.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-254
+packages/taro-webpack5-runner/src/shared-runtime/build-shared-runtime.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-764
+packages/taro-router/__tests__/navigation-bar-test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-3,5,7,10,31-36,56-60,62,91-352
+packages/taro-webpack5-runner/src/utils/logHelper.ts
+  s_526fb25287b779::t_e01acf1e4f8159 6-9
+examples/subpackage-indie-async/taro-project/config/index.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-68
+packages/taro/types/api/worker/index.d.ts
+  s_526fb25287b779::t_e01acf1e4f8159 14-18,20,36,61,69-70
+packages/taro-loader/src/page.ts
+  s_526fb25287b779::t_e01acf1e4f8159 61-99
+packages/taro-loader/__tests__/page-shared.spec.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-104
+packages/taro-runtime/tests/shared-app-children.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-206
+packages/taro-cli/src/__tests__/fixtures/vue3-framework/src/pages/index/index.config.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-3
+examples/shared-runtime/native-comp-project/config/prod.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-9
+packages/taro-components/__tests__/audio-progress.spec.tsx
+  s_526fb25287b779::t_e01acf1e4f8159 1-21
+packages/taro-service/src/platform-plugin-base/platform.ts
+  s_526fb25287b779::t_e01acf1e4f8159 11
+packages/taro-webpack5-runner/src/index.mini.ts
+  s_526fb25287b779::t_e01acf1e4f8159 2,6-7,10,39-48
+packages/taro-webpack5-runner/tests/review-regressions.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-507
+packages/taro-rspack-runner/src/index.mini.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-18
+packages/taro/types/compile/config/mini.d.ts
+  s_526fb25287b779::t_e01acf1e4f8159 18-42,128-163
+examples/shared-runtime/native-comp-project/src/components/counter/index.jsx
+  s_526fb25287b779::t_e01acf1e4f8159 1-61
+packages/taro-rspack-runner/src/template/comp-new-blended.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-5
+packages/taro-webpack5-runner/src/webpack/BuildNativePlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1,3,8
+packages/taro-h5/__tests__/base/performance.h5.types.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-27
+packages/taro-h5/src/api/base/index.ts
+  s_526fb25287b779::t_e01acf1e4f8159 13-17
+packages/taro-cli/src/__tests__/cli.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 54-55,94-110
+packages/taro-webpack5-runner/src/adapter.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-27
+packages/taro-webpack5-runner/src/plugins/TaroInjectSyncCorePlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-77
+examples/shared-runtime/native-comp-project/config/index.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-61
+packages/taro-cli/src/__tests__/shared-runtime-build.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-174
+packages/project-graph/src/facts.ts
+  s_526fb25287b779::t_e01acf1e4f8159 63
+packages/taro-components/__tests__/offscreen-canvas.e2e.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-76
+packages/taro-rspack-runner/src/compat/runtimeAlias.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-20
+packages/taro-runner-utils/src/bundler/miniPlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-1861
+packages/taro-components/src/components/movable-area/movable-view.tsx
+  s_526fb25287b779::t_e01acf1e4f8159 1-3,62-65,99-117,122-152,158,166,182-184,191-200,221,238,247,251-257,270,316-404,440-443,460-469,554,559,561,564-566,578-579,581,585,605-609,616-625,627-638,647
+packages/taro-runner-utils/src/bundler/prerender.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-331
+examples/shared-runtime/native-comp-project/babel.config.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-8
+examples/subpackage-indie-async/taro-project/src/pages/sub1/OnlySub1.jsx
+  s_526fb25287b779::t_e01acf1e4f8159 1-24
+packages/taro-cli/src/__tests__/fixtures/vue3-framework/src/app.config.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-11
+packages/taro-rspack-runner/src/plugins/TaroLoadChunksPlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-258
+packages/taro-cli/src/__tests__/fixtures/vue3-framework/config/dev.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-9
+packages/taro-runtime/src/dom/class-list.ts
+  s_526fb25287b779::t_e01acf1e4f8159 22-23,47-48,103-107
+packages/taro-webpack5-runner/src/webpack/H5BaseConfig.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-2,9,11,14
+packages/taro-rspack-runner/src/rspack/base.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-302
+examples/shared-runtime/taro-project/config/dev.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-9
+examples/subpackage-indie-async/miniapp/app.wxss
+  s_526fb25287b779::t_e01acf1e4f8159 1-10
+examples/subpackage-indie-async/taro-project/src/pages/sub1/index.scss
+  s_526fb25287b779::t_e01acf1e4f8159 1-89
+packages/taro-components/__tests__/movable-snap.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-23
+packages/taro/types/api/files/index.d.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1340-1342
+packages/taro-h5/__tests__/device/calendar.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-117
+packages/taro-webpack5-runner/src/shared-runtime/async-provider.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-191
+packages/taro-h5/__tests__/base/performance.types.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-65
+packages/taro-h5/__tests__/wxml/mediaQueryObserver.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 56-61
+packages/taro-components/src/components/movable-area/snap-target.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-12
+packages/taro-runner-utils/src/bundler/postcss/postcss.h5.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-79
+packages/taro-webpack5-runner/tests/react-members-consistency.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-70
+examples/subpackage-indie-async/miniapp/pages/entry/index.wxss
+  s_526fb25287b779::t_e01acf1e4f8159 1-20
+examples/shared-runtime/native-comp-project/config/dev.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-9
+packages/taro-runner-utils/src/bundler/loadChunks.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-155
+examples/subpackage-indie-async/miniapp/pages/entry/index.json
+  s_526fb25287b779::t_e01acf1e4f8159 1
+packages/taro-framework-react/src/runtime/component-dom-roots.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-56
+packages/taro-platform-harmony-hybrid/src/api/apis/files/index.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-2,10-16
+examples/shared-runtime/miniapp/pages/comp-host/index.json
+  s_526fb25287b779::t_e01acf1e4f8159 1-9
+packages/taro-h5/types/h5.d.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-12
+packages/taro-h5/src/api/media/audio/createAudioContext.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-50
+packages/taro-rspack-runner/src/utils/rspack.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-65
+packages/taro-rspack-runner/tsconfig.json
+  s_526fb25287b779::t_e01acf1e4f8159 1-15
+examples/shared-runtime/taro-project/plugin-mv/index.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-39
+packages/taro-runner-utils/src/bundler/config/BuildNativePlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-22
+examples/README.md
+  s_526fb25287b779::t_e01acf1e4f8159 16
+packages/taro-runner-utils/src/bundler/postcss/postcss.mini.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-70
+examples/shared-runtime/taro-project/src/pages/index/index.jsx
+  s_526fb25287b779::t_e01acf1e4f8159 1-97
+packages/taro-h5/integration/files/saveFileToDisk.harmony.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-51
+packages/taro-runner-utils/src/bundler/sharedRuntimeConstants.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-81
+packages/taro-h5/__tests__/base/arraybuffer.types.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-22
+packages/taro-webpack5-runner/src/postcss/postcss.h5.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1
+packages/taro-h5/__tests__/canvas/offscreen.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-52
+examples/subpackage-indie-async/miniapp/sitemap.json
+  s_526fb25287b779::t_e01acf1e4f8159 1-9
+packages/taro-webpack5-runner/src/webpack/H5WebpackModule.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1,7-9
+packages/taro-webpack5-runner/tests/shared-runtime-native-host.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-102
+examples/shared-runtime/native-comp-project/package.json
+  s_526fb25287b779::t_e01acf1e4f8159 1-51
+packages/taro-h5/__tests__/ui/navigation.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1,100-119
+packages/taro-webpack5-runner/tests/shared-runtime-native.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-57
+tests/__tests__/__snapshots__/mini-platform.spec.ts.snap
+  s_526fb25287b779::t_ae8025872314a4 788-793
+packages/taro-rspack-runner/src/plugins/MiniPlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-331
+examples/subpackage-indie-async/taro-project/src/app.config.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-27
+packages/taro-rn/src/lib/arrayBufferToBase64/index.ts
+  s_526fb25287b779::t_e01acf1e4f8159 3-6
+packages/taro-h5/integration/helpers/loadHarmonyApi.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-34
+packages/taro-runner-utils/src/bundler/postcss/postcss-plugins.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-42
+packages/taro-components/__tests__/movable-snap-view.spec.tsx
+  s_526fb25287b779::t_e01acf1e4f8159 1-584
+packages/taro-platform-harmony-hybrid/src/api/apis/base/index.ts
+  s_526fb25287b779::t_e01acf1e4f8159 25
+examples/subpackage-indie-async/taro-project/babel-config.test.cjs
+  s_526fb25287b779::t_e01acf1e4f8159 1-28
+packages/taro-h5/__tests__/base/performance.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-159
+packages/taro-webpack5-runner/src/webpack/WebpackPlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1,3,5,7
+packages/taro-webpack5-runner/tests/shared-runtime-extensions.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-595
+packages/project-graph/src/__tests__/collect-project-facts.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 187-279
+examples/shared-runtime/miniapp/app.json
+  s_526fb25287b779::t_e01acf1e4f8159 1-36
+examples/subpackage-indie-async/taro-project/package.json
+  s_526fb25287b779::t_e01acf1e4f8159 1-48
+examples/subpackage-indie-async/taro-project/src/components/SharedBySub1Sub2.scss
+  s_526fb25287b779::t_e01acf1e4f8159 1-52
+packages/taro-webpack5-runner/mv-comp.js
+  s_526fb25287b779::t_e01acf1e4f8159 16-21
+packages/taro-webpack5-runner/src/webpack/WebpackModule.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1,3,5,7
+examples/shared-runtime/taro-project/babel.config.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-10
+packages/taro-h5/src/api/canvas/index.ts
+  s_526fb25287b779::t_e01acf1e4f8159 4
+examples/subpackage-indie-async/miniapp/app.js
+  s_526fb25287b779::t_e01acf1e4f8159 1
+packages/taro-runner-utils/src/bundler/asyncSubPackage.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-112
+packages/taro-runner-utils/src/bundler/utils.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-487
+packages/taro-webpack5-runner/src/shared-runtime/app-shim.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-358
+packages/taro-webpack5-runner/tests/shared-runtime-watch.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-90
+packages/taro-h5/src/api/device/calendar.ts
+  s_526fb25287b779::t_e01acf1e4f8159 22,46-47,56,117,139-140,169-170
+packages/project-graph/src/collect-project-facts.ts
+  s_526fb25287b779::t_e01acf1e4f8159 9-10,99-105,111-112,137,195-196,204,212-266,483-501,509-510
+packages/taro-cli/src/__tests__/fixtures/vue3-framework/.env.production
+  s_526fb25287b779::t_e01acf1e4f8159 1
+packages/taro-webpack5-runner/docs/SUB_PACKAGE_INDIE_README.md
+  s_526fb25287b779::t_e01acf1e4f8159 4-5
+packages/taro-loader/__tests__/native-component-shared.spec.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-68
+examples/subpackage-indie-async/miniapp/pages/entry/index.wxml
+  s_526fb25287b779::t_e01acf1e4f8159 1-5
+examples/shared-runtime/taro-project/package.json
+  s_526fb25287b779::t_e01acf1e4f8159 1-52
+packages/taro/types/api/base/performance.d.ts
+  s_526fb25287b779::t_e01acf1e4f8159 5,10,15,20,27,32,37,42,47,52-55,62-65,100,104,107,112,242-244,253-255,264-276
+packages/taro-components/src/components/movable-area/readme.md
+  s_526fb25287b779::t_e01acf1e4f8159 10-26
+packages/taro-service/src/Kernel.ts
+  s_526fb25287b779::t_e01acf1e4f8159 288-289
+packages/taro-webpack5-runner/tests/shouldShareExternal.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-124
+packages/taro-runner-utils/src/bundler/config/H5Module.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-298
+packages/taro-runner-utils/tsconfig.json
+  s_526fb25287b779::t_e01acf1e4f8159 8-9
+examples/shared-runtime/native-comp-project/src/app.scss
+  s_526fb25287b779::t_e01acf1e4f8159 1-2
+examples/subpackage-indie-async/taro-project/project.config.json
+  s_526fb25287b779::t_e01acf1e4f8159 1-13
+packages/taro-rspack-runner/README.md
+  s_526fb25287b779::t_e01acf1e4f8159 1-27
+packages/taro-runner-utils/src/bundler/config/MiniPluginConfig.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-101
+packages/taro-runner-utils/src/bundler/postcss/postcss-alias.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-37
+packages/taro-webpack5-runner/tests/async-subpackage-config.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-188
+packages/taro-webpack5-runner/tests/fixtures/async-subpackage-styles/components/LazyDemo/Demo.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-3
+packages/taro-webpack5-runner/tests/runtime-manifest.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-318
+examples/shared-runtime/taro-project/src/app.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-15
+examples/shared-runtime/taro-project/project.config.json
+  s_526fb25287b779::t_e01acf1e4f8159 1-13
+packages/taro-h5/src/api/worker/index.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1,3-38
+packages/taro-webpack5-runner/tests/fixtures/async-only-pages/src/pages/sub1/index.jsx
+  s_526fb25287b779::t_e01acf1e4f8159 1-3
+examples/shared-runtime/native-comp-project/src/components/counter/index.config.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-5
+packages/taro-h5/src/api/canvas/createOffscreenCanvas.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-49
+packages/taro-runner-utils/src/bundler/h5Plugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-169
+examples/shared-runtime/miniapp/pages/comp-host/index.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-5
+packages/taro-loader/jest.config.js
+  s_526fb25287b779::t_e01acf1e4f8159 13-15,17-18
+packages/taro-webpack5-runner/src/utils/asyncSubPackageConfig.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1
+examples/subpackage-indie-async/taro-project/src/components/heavy-content/helper.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-7
+packages/taro-webpack5-runner/tests/async-subpackage-styles.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-670
+packages/taro-runner-utils/src/bundler/subPackageIndiePlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-1408
+packages/taro-runner-utils/package.json
+  s_526fb25287b779::t_e01acf1e4f8159 9-37,58-59,64-161
+packages/taro-webpack5-runner/docs/shared-runtime-scope.md
+  s_526fb25287b779::t_e01acf1e4f8159 1-213
+packages/taro-webpack5-runner/tests/shared-runtime-global-object.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-20
+packages/taro-webpack5-runner/tests/fixtures/async-subpackage-styles/pages/list/index.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-3
+packages/taro-rspack-runner/tests/h5.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-522
+packages/taro-runtime/vitest.config.ts
+  s_526fb25287b779::t_48070f672451e3 8
+pnpm-lock.yaml
+  s_526fb25287b779::t_ae8025872314a4 33,168,195,198,207,210,261,273,276,316-549,900,906,912,1067,1110,1113,1131,1134,1316,1328,1371,1389,1392,1409-1410,1541,1617,1620,1639-1641,1662,1665,1736,1833,1961,2377,2416,2763-2913,2919-2924,2935-2997,3081,3333,3339,3369,3372,3375,3378,3387,3393,3399,3414,3432,3450,3456,3459,3465,3474,3483,3502,3514,3626,3632,3642-3644,3647,3650,4627-4632,4650-4658,5241,5799-5805,5913,5920,5927,5934,5941,5948,6403,6409,6415,6421,6427,6433,6439,6445,6451,6457,6463,6480-6591,6752,6759,6766,6773,6805-6807,6897,6904,6911,6918,6925,6932,6939,6946,6996,7003,7010,7017,7130-7132,7422-7424,11311-11314,12352-12354,12453,12460,12467,12474,12481,12488,12495,12502,12873-12876,14250-14255,15067-15074,15752-15754,15810-15814,16630-16632,18377,18381,18430,18439,18444,18522-18525,18551-18566,19419,19425,19439,19462,19476,19497,19511,19554,19632,19642,19673,19834,19861,20141-20147,21031-21114,21160,21162-21163,21174,21176,21178,21180,21291,21306,21310-21312,21314,21525,21534,21574-21578,21607,21624,21656,21663,21694,21706,21750,21776,21844,21854,21861,21914-21915,21955,22226-22233,22527,22538-22541,22546,22955,22963,22965,22973,23548,23656,23672,24111,24119,24121,24129,24143,24147,24216,24222,24231,24237,24302-24316,24327,24331,24337,24339,24344-24355,24615-24620,24804,25050,25201,25206,25469,25475,25676-25677,25903,25919,25921-25922,26907,26915-26916,26918,26926,27106-27107,27602,27627,27673,27675,27682,27694,27696,27700,27703,27713,27715,27719,27722,27732,27759,27766,27792,27797,27823,27828,27854,27960,27969,27983,27992,28055,28073,28099,28103,28170,28172,28203,28205,28383,28403,28484,28489,28516,28555,28559,28570,28602,28608,28610,28612,28620,28622,28625,28632,28634,28637,28742,28776,28926-28927,28945-28952,28956,29418-29432,29679,29682-29683,30528,30534,30536,30542,30552-30564,30571,30831-30834,31762,31771,31823-31826,31872-31880,31885,31933,31940,31942,31949,32633,32635-32641,32699-32741,32786-32795,32801,32992,32999,33001,33004,33008,33010,33012,33017,33021,33023,33025,33212,33216,33229,33234,33249,33254,33274,33292,33294,33312,33314,33332,33617-33618,33666-33683,33734-33747,33788-33827,33832,33835,33840,33912,33918-33919,33921,33927-33928,33930,33960,33963,33970,34000,34003,34031,34053,34055,34072,34094,34096,34113,34119
+packages/taro-runner-utils/src/bundler/loaders/miniXScriptLoader.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-22
+packages/taro-webpack5-runner/src/webpack/BaseConfig.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1,10,12
+packages/taro-webpack5-runner/tests/app-shim.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-455
+packages/taro-runner-utils/src/bundler/config/Combination.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-88
+packages/babel-preset-taro/tests/async-subpackage.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 207
+packages/taro-cli/src/__tests__/fixtures/vue3-framework/src/index.html
+  s_526fb25287b779::t_e01acf1e4f8159 1-19
+.eslintrc.js
+  s_526fb25287b779::t_e01acf1e4f8159 95-108
+examples/shared-runtime/miniapp/pages/index/index.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-17
+packages/project-graph/src/compatibility.ts
+  s_526fb25287b779::t_e01acf1e4f8159 24
+packages/shared/src/runtime-hooks.ts
+  s_526fb25287b779::t_e01acf1e4f8159 227-228,331
+packages/taro-h5/package.json
+  s_526fb25287b779::t_e01acf1e4f8159 29,75-76
+packages/taro-webpack5-runner/src/utils/index.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-12,15
+packages/taro-webpack5-runner/src/plugins/BuildNativePlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1,3-5,7-8,33,50-53,67-70,88,123-128
+packages/taro-webpack5-runner/src/webpack/MiniWebpackPlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-3,9-11,15-17,20-29,31-33,35-36,43-82,85,89-93
+packages/taro-webpack5-runner/tests/shared-runtime-readiness.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-294
+packages/taro-webpack5-runner/tests/async-subpackage-file-rules-compile.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-417
+packages/taro-webpack5-runner/docs/shared-runtime-usage.md
+  s_526fb25287b779::t_e01acf1e4f8159 1-198
+packages/taro-loader/src/app.ts
+  s_526fb25287b779::t_e01acf1e4f8159 40-51,65-83,93
+examples/shared-runtime/.gitignore
+  s_526fb25287b779::t_e01acf1e4f8159 1-12
+examples/subpackage-indie-async/taro-project/src/app.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-15
+packages/taro-webpack5-runner/tests/shared-runtime-async-external.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-290
+packages/taro-rspack-runner/tests/mini-e2e.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-1136
+packages/taro-webpack5-runner/src/utils/platform.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1,3-4
+packages/taro-framework-vue3/src/runtime/connect.ts
+  s_526fb25287b779::t_e01acf1e4f8159 3,53-75
+packages/taro-components/src/components/audio/audio.tsx
+  s_526fb25287b779::t_e01acf1e4f8159 42
+packages/taro-webpack5-runner/src/plugins/AsyncSubPackagePlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1
+examples/subpackage-indie-async/taro-project/src/pages/sub2/OnlySub2.scss
+  s_526fb25287b779::t_e01acf1e4f8159 1-51
+packages/taro-cli/src/__tests__/fixtures/vue3-framework/config/index.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-84
+packages/taro-webpack5-runner/src/shared-runtime/scan-imperative-api.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-352
+packages/taro-webpack5-runner/src/webpack/MiniBaseConfig.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-2,9,11,13
+packages/taro-runtime/src/bom/raf.ts
+  s_526fb25287b779::t_48070f672451e3 22-31,33-36,38-63
+packages/taro-h5/__tests__/media/createAudioContext.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-252
+tests/__tests__/using-components-npm-path.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-167
+packages/taro-helper/src/constants.ts
+  s_526fb25287b779::t_e01acf1e4f8159 195
+packages/taro-cli/src/doctor/index.ts
+  s_526fb25287b779::t_e01acf1e4f8159 9-31,38
+packages/taro-webpack5-runner/src/plugins/HarmonyPlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 8,415,602-612,841-846,848
+tests/__tests__/log-helper.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-81
+packages/taro-webpack5-runner/tests/fixtures/async-subpackage-styles/pages/detail/index.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-3
+packages/taro-rspack-runner/src/index.h5.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-33
+examples/subpackage-indie-async/miniapp/app.json
+  s_526fb25287b779::t_e01acf1e4f8159 1-40
+packages/taro-platform-alipay/src/runtime.ts
+  s_526fb25287b779::t_e01acf1e4f8159 10,12,16-27
+packages/taro-cli/src/__tests__/build-config.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 28,100-308
+packages/taro-cli/src/__tests__/fixtures/vue3-framework/.env.development
+  s_526fb25287b779::t_e01acf1e4f8159 1
+packages/taro-h5/__tests__/canvas/offscreen.types.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-22
+packages/taro-runner-utils/src/bundler/splitChunks.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-448
+packages/taro-webpack5-runner/src/plugins/SubPackageIndiePlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-2
+packages/taro-h5/src/api/wxml/MediaQueryObserver.ts
+  s_526fb25287b779::t_e01acf1e4f8159 11
+packages/taro-webpack5-runner/src/postcss/postcss-alias.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1
+packages/taro-runner-utils/src/bundler/config/MiniCombination.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-144
+.github/workflows/nodejs.yml
+  s_526fb25287b779::t_e01acf1e4f8159 118-121,123-125,129-133
+packages/taro-h5/__tests__/base/performance.types.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-24
+packages/taro-h5/__tests__/wxml/intersectionObserver.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 34,81-214
+packages/taro/types/api/canvas/index.d.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1846,1857,1863-1864,2016-2018,2021-2023,2027,2032-2034
+packages/taro-rspack-runner/src/rspack/h5.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-131
+packages/taro-runner-utils/src/bundler/asyncSubPackageRuntime.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-49
+packages/taro-h5/__tests__/base/preloadAssets.harmony.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-30
+examples/shared-runtime/miniapp/pages/comp-host/index.wxss
+  s_526fb25287b779::t_e01acf1e4f8159 1-5
+examples/shared-runtime/native-comp-project/src/app.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-19
+examples/shared-runtime/taro-project/config/index.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-75
+packages/taro-h5/README.md
+  s_526fb25287b779::t_e01acf1e4f8159 6-19
+packages/taro/types/taro.config.d.ts
+  s_526fb25287b779::t_e01acf1e4f8159 349-379,384,387-388,391,398-402,564-574
+examples/shared-runtime/taro-project/config/prod.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-9
+packages/taro-rn/__tests__/others.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 14-29
+packages/taro-rspack-runner/src/adapter.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-22
+packages/taro-h5/__tests__/files/saveFileToDisk.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-27
+packages/taro-webpack5-runner/tests/react-dom-client-placeholder.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-64
+tests/__tests__/terser-config-isolation.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-63
+packages/taro-cli/src/__tests__/fixtures/vue3-framework/package.json
+  s_526fb25287b779::t_e01acf1e4f8159 1-38
+packages/taro-cli/src/__tests__/fixtures/vue3-framework/.env.uat
+  s_526fb25287b779::t_e01acf1e4f8159 1-5
+packages/taro-runner-utils/src/bundler/config/MiniModule.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-271
+.gitignore
+  s_526fb25287b779::t_48070f672451e3 94-96
+packages/taro-runner-utils/src/bundler/config/H5Combination.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-169
+packages/taro-h5/__tests__/base/index.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 3-36,39-54
+packages/taro-h5/__tests__/canvas/offscreen.h5.types.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-24
+packages/taro-h5/src/api/base/debug.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-3,7-61
+packages/taro-webpack5-runner/src/utils/types.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-12,15,17-22,24-25
+packages/taro-webpack5-runner/src/webpack/Combination.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-3,14,16-17
+examples/shared-runtime/miniapp/pages/index/index.wxss
+  s_526fb25287b779::t_e01acf1e4f8159 1-5
+packages/taro-webpack5-runner/src/webpack/H5WebpackPlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1,9-11,14-15,18-19
+crates/taro_init/src/creator.rs
+  s_526fb25287b779::t_e01acf1e4f8159 1-7,153-168,229,240-268,270-321,323-525,527-533,535-574,576-803,805-976,978-986,989-1060
+packages/taro-webpack5-runner/tests/scan-imperative-api.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-283
+examples/subpackage-indie-async/README.md
+  s_526fb25287b779::t_e01acf1e4f8159 1-84
+packages/taro-webpack5-runner/tests/fixtures/async-subpackage-styles/components/LazyDemo/index.js
+  s_526fb25287b779::t_e01acf1e4f8159 1
+packages/taro-cli/src/__tests__/fixtures/vue3-framework/src/pages/index/index.jsx
+  s_526fb25287b779::t_e01acf1e4f8159 1-22
+packages/taro-rspack-runner/tests/rspack-runner.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-432
+packages/taro-components/types/MovableView.d.ts
+  s_526fb25287b779::t_e01acf1e4f8159 67-76,144-145
+packages/taro-runner-utils/src/bundler/config/MiniBaseConfig.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-39
+examples/subpackage-indie-async/taro-project/src/components/heavy-content/index.scss
+  s_526fb25287b779::t_e01acf1e4f8159 1-83
+examples/shared-runtime/native-comp-project/project.config.json
+  s_526fb25287b779::t_e01acf1e4f8159 1-13
+examples/subpackage-indie-async/taro-project/.eslintrc
+  s_526fb25287b779::t_e01acf1e4f8159 1-3
+packages/taro-h5/src/api/base/performance.ts
+  s_526fb25287b779::t_e01acf1e4f8159 3-57,60-68,71
+packages/taro-h5/__tests__/worker/createWorker.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-73
+packages/taro-rspack-runner/.eslintrc.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-10
+packages/taro-webpack5-runner/tests/mini-plugin-common-chunks.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-28
+tests/package.json
+  s_526fb25287b779::t_e01acf1e4f8159 39
+packages/taro-components/__tests__/movable-area.spec.tsx
+  s_526fb25287b779::t_e01acf1e4f8159 7-19,34-172
+packages/taro-router/src/router/navigation-bar.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1,7,23-26,46-49,114,121-133
+packages/taro-webpack5-runner/src/webpack/MiniWebpackModule.ts
+  s_526fb25287b779::t_e01acf1e4f8159 3-4,11-13,16-17,20-21,24-25,28-29
+packages/taro-webpack5-runner/src/utils/webpack.ts
+  s_526fb25287b779::t_e01acf1e4f8159 4-9,12-13,15-16,22-61,65
+packages/taro-cli/src/__tests__/fixtures/vue3-framework/config/prod.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-18
+examples/subpackage-indie-async/taro-project/src/pages/sub2/OnlySub2.jsx
+  s_526fb25287b779::t_e01acf1e4f8159 1-23
+packages/taro-rn/src/lib/file.ts
+  s_526fb25287b779::t_e01acf1e4f8159 232-236
+packages/taro-webpack5-runner/src/utils/asyncSubPackageRuntime.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1
+examples/shared-runtime/native-comp-project/src/components/counter/index.scss
+  s_526fb25287b779::t_e01acf1e4f8159 1-32
+packages/taro-webpack5-runner/tests/subpackage-indie-main-compat.spec.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-95
+examples/subpackage-indie-async/taro-project/config/prod.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-18
+packages/taro-runner-utils/src/bundler/config/BundlerPlugin.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-108
+packages/taro-runner-utils/src/index.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1
+packages/taro-rspack-runner/src/utils/context.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-22
+examples/shared-runtime/miniapp/app.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-12
+packages/taro-webpack5-runner/src/utils/component.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-2,5
+packages/taro-cli/src/__tests__/fixtures/vue3-framework/babel.config.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-10
+packages/taro-service/src/platform-plugin-base/web.ts
+  s_526fb25287b779::t_e01acf1e4f8159 59-63
+packages/taro-webpack5-runner/src/utils/asyncSubPackage.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1
+packages/taro-webpack5-runner/src/utils/subpackagePageHelpers.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1
+packages/taro-rspack-runner/src/rspack/mini.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-144
+packages/taro-webpack5-runner/src/shared-runtime/entry.sync.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-294
+packages/taro-h5/src/api/ui/navigation-bar/index.ts
+  s_526fb25287b779::t_e01acf1e4f8159 2,4,69-77
+examples/subpackage-indie-async/taro-project/src/pages/sub1/index.config.js
+  s_526fb25287b779::t_e01acf1e4f8159 1
+examples/subpackage-indie-async/taro-project/src/pages/sub2/index.scss
+  s_526fb25287b779::t_e01acf1e4f8159 1-89
+packages/taro-h5/__tests__/base/preloadAssets.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-100
+examples/subpackage-indie-async/taro-project/src/components/heavy-content/index.jsx
+  s_526fb25287b779::t_e01acf1e4f8159 1-45
+packages/taro/types/api/media/audio.d.ts
+  s_526fb25287b779::t_e01acf1e4f8159 163,168,173,178,186,1000-1001
+packages/taro-platform-harmony-hybrid/src/api/apis/canvas/index.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-2,8
+packages/taro/types/compile/compiler.d.ts
+  s_526fb25287b779::t_e01acf1e4f8159 8-10
+packages/taro-cli/src/presets/commands/build.ts
+  s_526fb25287b779::t_e01acf1e4f8159 6,35-36,51,58,73-148,206-208,219-237,327
+packages/taro-rn/__tests__/getSavedFileList.test.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-34
+packages/taro-runner-utils/src/bundler/adapter.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-75
+packages/taro-runner-utils/src/bundler/config/BaseConfig.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-173
+packages/taro-runner-utils/src/bundler/loaders/miniTemplateLoader.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-46
+pnpm-workspace.yaml
+  s_526fb25287b779::t_e01acf1e4f8159 5-7
+examples/shared-runtime/miniapp/pages/comp-host/index.wxml
+  s_526fb25287b779::t_e01acf1e4f8159 1-4
+packages/taro-cli/src/__tests__/fixtures/vue3-framework/src/app.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-16
+packages/taro-webpack5-runner/tests/fixtures/async-subpackage-styles/components/LazyDemo/Demo.css
+  s_526fb25287b779::t_e01acf1e4f8159 1-3
+packages/taro-platform-harmony-hybrid/src/api/apis/base/performance.ts
+  s_526fb25287b779::t_e01acf1e4f8159 3-4,31
+packages/taro-loader/__tests__/native-shared-host.spec.js
+  s_526fb25287b779::t_e01acf1e4f8159 1-54
+packages/taro-rspack-runner/src/utils/componentCollector.ts
+  s_526fb25287b779::t_e01acf1e4f8159 1-491
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.7",
+  "base_commit_sha": "f08aa41f07a1b4c655d1f48e712c1f0da5f59fcb",
+  "prompts": {},
+  "sessions": {
+    "s_526fb25287b779": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272a0-7c89-7fb0-a884-0907f15b7a15",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Muyouz <muyouz.233@gmail.com>"
+    }
+  }
+}

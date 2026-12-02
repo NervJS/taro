@@ -1,0 +1,23 @@
+packages/taro-components-react/README.md
+  s_526fb25287b779::t_dd78ef33774f76 152
+packages/taro-components-react/src/components/picker/hybrid-layout.ts
+  s_526fb25287b779::t_dd78ef33774f76 21,53-61,64-65,70
+packages/taro-components-react/__tests__/picker-hybrid.spec.tsx
+  s_526fb25287b779::t_b6409882669f6f 246-276
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.7",
+  "base_commit_sha": "34fa60574affe1cd2e4c81899a79b798ee678347",
+  "prompts": {},
+  "sessions": {
+    "s_526fb25287b779": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272a0-7c89-7fb0-a884-0907f15b7a15",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Muyouz <muyouz.233@gmail.com>"
+    }
+  }
+}

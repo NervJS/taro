@@ -1,0 +1,181 @@
+packages/taro-loader/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/babel-plugin-transform-react-jsx-to-rn-stylesheet/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-components-rn/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-plugin-generator/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-platform-tt/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/stylelint-config-taro-rn/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-plugin-vue-devtools/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/postcss-pxtransform/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-components-react/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+npm/darwin-x64/package.json
+  s_526fb25287b779::t_f6b6133219e146 4
+packages/create-app/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/shared/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/project-graph/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-h5/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/jest-helper/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-platform-harmony-cpp/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-plugin-inject/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-platform-jd/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-platform-ascf/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-router/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-rn-runner/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/postcss-unit-transform/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/babel-plugin-transform-taroapi/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/eslint-plugin-taro/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-plugin-react-devtools/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-router-rn/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-platform-h5/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-platform-harmony-hybrid/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taroize/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-with-weapp/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-runtime-rn/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-webpack5-prebundle/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-plugin-html/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-api/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-extend/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-service/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/stylelint-taro/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+crates/native_binding/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-components-advanced/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-components-library-react/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+npm/linux-arm64-gnu/package.json
+  s_526fb25287b779::t_f6b6133219e146 4
+packages/taro-helper/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-rn/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/eslint-config-taro/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-cli/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-webpack5-runner/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+npm/linux-x64-musl/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-plugin-http/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-transformer-wx/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-components/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/babel-preset-taro/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+.github/workflows/publish.yml
+  s_526fb25287b779::t_f6b6133219e146 85
+packages/taro-react/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-runtime/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/babel-plugin-transform-solid-jsx/package.json
+  s_526fb25287b779::t_f6b6133219e146 4
+packages/taro-plugin-mini-ci/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-rn-transformer/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/postcss-html-transform/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-platform-alipay/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/stylelint-taro-rn/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-cli-convertor/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-components-library-vue3/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-framework-react/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-framework-solid/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-framework-vue3/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-platform-swan/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-platform-qq/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+npm/linux-x64-gnu/package.json
+  s_526fb25287b779::t_f6b6133219e146 4
+packages/postcss-plugin-constparse/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-runner-utils/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-rn-style-transformer/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/css-to-react-native/package.json
+  s_526fb25287b779::t_f6b6133219e146 4
+npm/win32-x64-msvc/package.json
+  s_526fb25287b779::t_f6b6133219e146 4
+packages/taro-components-library-solid/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-platform-harmony/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-platform-weapp/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-vite-runner/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/rollup-plugin-copy/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+packages/taro-rn-supporter/package.json
+  s_526fb25287b779::t_f6b6133219e146 3
+npm/darwin-arm64/package.json
+  s_526fb25287b779::t_f6b6133219e146 4
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.7",
+  "base_commit_sha": "8e44e04014f7e9d4477e4a5a2f8e9a8f823f298c",
+  "prompts": {},
+  "sessions": {
+    "s_526fb25287b779": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272a0-7c89-7fb0-a884-0907f15b7a15",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Muyouz <muyouz.233@gmail.com>"
+    }
+  }
+}

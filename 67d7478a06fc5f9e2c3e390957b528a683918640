@@ -1,0 +1,22 @@
+packages/taro-framework-vue3/src/runtime/connect-native.ts
+  s_526fb25287b779::t_7c8f05119de53f 3,12,42,46-51
+packages/taro-framework-vue3/tests/native-scope.spec.ts
+  s_526fb25287b779::t_51b28d8dee6726 17
+  s_526fb25287b779::t_bcbe9f647ffe7b 1-16,18-41
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.7",
+  "base_commit_sha": "67d7478a06fc5f9e2c3e390957b528a683918640",
+  "prompts": {},
+  "sessions": {
+    "s_526fb25287b779": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272a0-7c89-7fb0-a884-0907f15b7a15",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Muyouz <muyouz.233@gmail.com>"
+    }
+  }
+}

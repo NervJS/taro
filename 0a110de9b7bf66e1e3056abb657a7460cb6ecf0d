@@ -1,0 +1,37 @@
+packages/taro-components-advanced/src/components/water-flow/flow-section.ts
+  s_c0c8df8e4088aa::t_83038d0e39d1e4 4,16,40,44-46,64,119-123
+  h_ae6ef8e50926af 1-2
+packages/taro-components-advanced/jest.config.js
+  s_c0c8df8e4088aa::t_1701295a2d730d 4-6
+packages/taro-components-advanced/__tests__/water-flow-column.spec.tsx
+  s_c0c8df8e4088aa::t_ea0d760337888c 81-112
+packages/taro-components-advanced/rollup.config.mjs
+  s_c0c8df8e4088aa::t_1cd16d0efee8d1 1-3,10-15,17-44,53-76,78-85
+  s_c0c8df8e4088aa::t_03b86b993f13d4 16
+  s_c0c8df8e4088aa::t_5218a9dc25958b 45-52
+packages/taro-components-advanced/package.json
+  s_c0c8df8e4088aa::t_1701295a2d730d 14-15,41
+packages/taro-components-advanced/src/components/water-flow/style/flow-section.css
+  s_c0c8df8e4088aa::t_9541bdf9ee2c08 1-5
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.7",
+  "base_commit_sha": "0a110de9b7bf66e1e3056abb657a7460cb6ecf0d",
+  "prompts": {},
+  "humans": {
+    "h_ae6ef8e50926af": {
+      "author": "Muyouz <muyouz.233@gmail.com>"
+    }
+  },
+  "sessions": {
+    "s_c0c8df8e4088aa": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a24060-be33-74d3-85ce-0cd14a004e99",
+        "model": "gpt-6.2-sol"
+      },
+      "human_author": "Muyouz <muyouz.233@gmail.com>"
+    }
+  }
+}

@@ -1,0 +1,21 @@
+packages/taro-runtime/tests/native-scope-apis.spec.ts
+  s_526fb25287b779::t_7ebb90e38fead0 302-324
+packages/shared/src/native-apis.ts
+  s_526fb25287b779::t_40a37a83ff0163 438-444,455-457,462
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.7",
+  "base_commit_sha": "88d261115d12923353885b7c57b7706a650b37f0",
+  "prompts": {},
+  "sessions": {
+    "s_526fb25287b779": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272a0-7c89-7fb0-a884-0907f15b7a15",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Muyouz <muyouz.233@gmail.com>"
+    }
+  }
+}
