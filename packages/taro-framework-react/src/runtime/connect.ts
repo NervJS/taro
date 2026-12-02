@@ -1,6 +1,7 @@
 import { CONTAINER, Current, document, getPageInstance, incrementId, injectPageInstance, PAGE_INIT, perf } from '@tarojs/runtime'
 import { EMPTY_OBJ, ensure, hooks } from '@tarojs/shared'
 
+import { getReactComponentDOMRoots } from './component-dom-roots'
 import { reactMeta } from './react-meta'
 import { ensureIsArray, HOOKS_APP_ID, isClassComponent, setDefaultDescriptor, setRouterParams } from './utils'
 
@@ -18,7 +19,7 @@ let Fragment: typeof React.Fragment
 
 const pageKeyId = incrementId()
 
-export function setReconciler (ReactDOM?) {
+export function setReconciler (ReactDOM?: Pick<typeof TReactDOM, 'findDOMNode' | 'unstable_batchedUpdates'>) {
   hooks.tap('getLifecycle', function (instance, lifecycle: string) {
     lifecycle = lifecycle.replace(/^on(Show|Hide)$/, 'componentDid$1')
     return instance[lifecycle]
@@ -76,6 +77,28 @@ export function setReconciler (ReactDOM?) {
           })
         )
       })
+    })
+
+    hooks.tap('getComponentDOMRoots', instance => {
+      if (!instance || typeof instance !== 'object') return []
+
+      if ('$taroPath' in instance && typeof instance.$taroPath === 'string') {
+        const root = document.getElementById(instance.$taroPath)
+        return root instanceof Element ? [root] : []
+      }
+
+      const component = instance as React.Component
+      if (!('isReactComponent' in component)) return []
+      const roots = getReactComponentDOMRoots(component)
+      if (roots) return roots
+      try {
+        // Preserve the single-root fallback for compatible renderers without a React DOM Fiber.
+        const root = ReactDOM?.findDOMNode?.(component)
+        return root instanceof Element ? [root] : []
+      } catch {
+        // findDOMNode throws for unmounted class instances.
+        return []
+      }
     })
 
     hooks.tap('getDOMNode', (inst) => {
