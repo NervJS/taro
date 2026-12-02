@@ -66,15 +66,34 @@ ${options.sharedRuntime ? `
 if (typeof ${globalObject}[${JSON.stringify(options.sharedRuntimeGlobalKey)}] !== 'undefined') {
   var __TARO_SHARED_FOR_PAGE__ = ${globalObject}[${JSON.stringify(options.sharedRuntimeGlobalKey)}]
   var __TARO_PKG_ID_FOR_PAGE__ = ${JSON.stringify(options.sharedRuntimePkgId)}
-  var __TARO_ORIGINAL_ONLOAD__ = taroOption.onLoad
-  taroOption.onLoad = function () {
+  var __TARO_RESTORE_APP__ = function () {
     var __pkgApps = __TARO_SHARED_FOR_PAGE__.__pkgApps || {}
     var __runtime = __TARO_SHARED_FOR_PAGE__['@tarojs/runtime']
     var __myApp = __pkgApps[__TARO_PKG_ID_FOR_PAGE__]
     if (__myApp && __runtime && __runtime.Current) {
       __runtime.Current.app = __myApp
     }
-    return __TARO_ORIGINAL_ONLOAD__.apply(this, arguments)
+  }
+  var __TARO_ORIGINAL_ONLOAD__ = taroOption.onLoad
+  taroOption.onLoad = function () {
+    __TARO_RESTORE_APP__()
+    if (typeof __TARO_ORIGINAL_ONLOAD__ === 'function') {
+      return __TARO_ORIGINAL_ONLOAD__.apply(this, arguments)
+    }
+  }
+  var __TARO_ORIGINAL_ONSHOW__ = taroOption.onShow
+  taroOption.onShow = function () {
+    __TARO_RESTORE_APP__()
+    if (typeof __TARO_ORIGINAL_ONSHOW__ === 'function') {
+      return __TARO_ORIGINAL_ONSHOW__.apply(this, arguments)
+    }
+  }
+  var __TARO_ORIGINAL_ONUNLOAD__ = taroOption.onUnload
+  taroOption.onUnload = function () {
+    __TARO_RESTORE_APP__()
+    if (typeof __TARO_ORIGINAL_ONUNLOAD__ === 'function') {
+      return __TARO_ORIGINAL_ONUNLOAD__.apply(this, arguments)
+    }
   }
 }
 ` : ''}

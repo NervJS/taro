@@ -23,6 +23,21 @@ export function createSharedRuntimeWaitSource (Template: any, gate: SharedRuntim
       `var shared = ${globalRef};`,
       'if (!shared || !shared.__rtProviderState || shared.__rtProviderState === "ready") return Promise.resolve();',
       'if (shared.__rtProviderState === "error") return Promise.reject(shared.__rtProviderError || new Error("[taro-shared] shared runtime provider failed to activate"));',
+      'if (shared.__rtProviderState === "idle") {',
+      Template.indent([
+        'if (typeof shared.__ensureAsyncRuntime === "function") {',
+        Template.indent([
+          'shared.__ensureAsyncRuntime();'
+        ]),
+        '} else {',
+        Template.indent([
+          'return Promise.reject(shared.__rtProviderError || new Error("[taro-shared] shared runtime provider failed to activate"));'
+        ]),
+        '}',
+        'if (shared.__rtProviderState === "ready") return Promise.resolve();',
+        'if (shared.__rtProviderState !== "pending") return Promise.reject(shared.__rtProviderError || new Error("[taro-shared] shared runtime provider failed to activate"));'
+      ]),
+      '}',
       'return new Promise(function(resolve, reject) {',
       Template.indent([
         '(shared.__rtProviderWaiters || (shared.__rtProviderWaiters = [])).push({ resolve: resolve, reject: reject });'

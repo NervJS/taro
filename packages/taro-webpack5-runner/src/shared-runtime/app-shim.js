@@ -159,7 +159,7 @@ function guardPlaceholder (target, label, whitelist, realFlag) {
         console.warn(
           '[taro-shared] ' + label + '.' + String(key) + ' 尚未就位：' +
           '共享运行时下命令式 API 在运行时核加载完成前（尤其模块顶层）被调用，本次返回空操作、不生效。' +
-          '请挪到组件函数体内 / useReady / useEffect / 事件回调，或改用异步版 API；' +
+          '请挪到组件函数体内 / useReady / useEffect / 事件回调，等待运行时就绪后再调用；' +
           '也可在宿主用 preloadRule 预下载运行时分包以缩小窗口。'
         )
       }
@@ -174,46 +174,70 @@ function install (shared, Current) {
   if (shared.__appShimInstalled) return
   shared.__appShimInstalled = true
 
-  var realApp = null
-  var queue = []
-  function whenReal (fn) { realApp ? fn(realApp) : queue.push(fn) }
-
+  var DEFAULT_PKG_KEY = '__default__'
   var LIFECYCLES = ['onLaunch', 'onShow', 'onHide', 'onError', 'onPageNotFound', 'onUnhandledRejection']
-  var placeholderApp = { __isTaroPlaceholder: true }
-  LIFECYCLES.forEach(function (name) {
-    placeholderApp[name] = function () {
-      var args = arguments; var self = this
-      whenReal(function (real) {
-        if (typeof real[name] !== 'function') return
-        // blended/newBlended 模式下 taro-loader 生成的是无参 `app.onLaunch()`（见本文件头文档
-        // 与 taro-loader/src/app.ts）。vanilla 下它在任何页面 onLoad 之前同步执行，其真身 ONLAUNCH
-        // 内部无条件 `setRouterParams(undefined)` 设的空路由（{params:undefined}）必然被后续页面
-        // onLoad 的 setCurrentRouter 用真实参数覆盖，无害。但共享运行时把这次调用推迟进 queue，
-        // 与页面 mount 一起等异步核就位后 flush，且 onLaunch 排在 mount 前 → 变成"页面 onLoad 已
-        // 用真实参数设好 Current.router → onLaunch 重放用 undefined 覆盖回空 → 才 mount 渲染，
-        // useRouter() 读到 {params:undefined} → Object.keys(undefined) 崩"。
-        // 修复：仅 onLaunch 且本次确实无参（精确匹配该过场调用，不碰任何传参场景）时，重放前后
-        // 比对 Current.router——若重放把已存在的真实路由污染成 params===undefined，则还原。
-        if (name === 'onLaunch' && args.length === 0 && Current) {
-          var routerBefore = Current.router
-          real[name].apply(self, args)
-          var routerAfter = Current.router
-          if (routerBefore && routerBefore.params !== undefined &&
-              routerAfter && routerAfter.params === undefined) {
-            Current.router = routerBefore
-          }
-          return
-        }
-        real[name].apply(self, args)
-      })
-    }
-  })
-  placeholderApp.mount = function (c, id, cb) { whenReal(function (r) { r.mount(c, id, cb) }) }
-  placeholderApp.unmount = function (id, cb) { whenReal(function (r) { r.unmount(id, cb) }) }
-  placeholderApp.render = function (cb) { whenReal(function (r) { r.render && r.render(cb) }) }
 
-  Current.app = placeholderApp
-  shared.__TARO_placeholderApp = placeholderApp
+  function createPlaceholderApp (getRealApp, queue) {
+    function whenReal (fn) {
+      var real = getRealApp()
+      real ? fn(real) : queue.push(fn)
+    }
+
+    var app = { __isTaroPlaceholder: true }
+    LIFECYCLES.forEach(function (name) {
+      app[name] = function () {
+        var args = arguments; var self = this
+        whenReal(function (real) {
+          if (typeof real[name] !== 'function') return
+          // blended/newBlended 模式下 taro-loader 生成的是无参 `app.onLaunch()`（见本文件头文档
+          // 与 taro-loader/src/app.ts）。vanilla 下它在任何页面 onLoad 之前同步执行，其真身 ONLAUNCH
+          // 内部无条件 `setRouterParams(undefined)` 设的空路由（{params:undefined}）必然被后续页面
+          // onLoad 的 setCurrentRouter 用真实参数覆盖，无害。但共享运行时把这次调用推迟进 queue，
+          // 与页面 mount 一起等异步核就位后 flush，且 onLaunch 排在 mount 前 → 变成"页面 onLoad 已
+          // 用真实参数设好 Current.router → onLaunch 重放用 undefined 覆盖回空 → 才 mount 渲染，
+          // useRouter() 读到 {params:undefined} → Object.keys(undefined) 崩"。
+          // 修复：仅 onLaunch 且本次确实无参（精确匹配该过场调用，不碰任何传参场景）时，重放前后
+          // 比对 Current.router——若重放把已存在的真实路由污染成 params===undefined，则还原。
+          if (name === 'onLaunch' && args.length === 0 && Current) {
+            var routerBefore = Current.router
+            real[name].apply(self, args)
+            var routerAfter = Current.router
+            if (routerBefore && routerBefore.params !== undefined &&
+                routerAfter && routerAfter.params === undefined) {
+              Current.router = routerBefore
+            }
+            return
+          }
+          real[name].apply(self, args)
+        })
+      }
+    })
+    app.mount = function (c, id, cb) { whenReal(function (r) { r.mount(c, id, cb) }) }
+    app.unmount = function (id, cb) { whenReal(function (r) { r.unmount(id, cb) }) }
+    app.render = function (cb) { whenReal(function (r) { r.render && r.render(cb) }) }
+    return app
+  }
+
+  var bootstrapList = []
+  var bootstrapByKey = {}
+  shared.__appBootstraps = bootstrapByKey
+
+  // 预创建默认占位记录（如 native-components 无 app.js 场景或 createReactApp 前的 Current.app 兜底）
+  var defaultRecord = {
+    key: DEFAULT_PKG_KEY,
+    pkgId: undefined,
+    App: null,
+    config: null,
+    queue: [],
+    realApp: null,
+    placeholderApp: null,
+    registered: false,
+  }
+  defaultRecord.placeholderApp = createPlaceholderApp(function () { return defaultRecord.realApp }, defaultRecord.queue)
+  bootstrapByKey[DEFAULT_PKG_KEY] = defaultRecord
+
+  Current.app = defaultRecord.placeholderApp
+  shared.__TARO_placeholderApp = defaultRecord.placeholderApp
 
   // 占位 framework-runtime：mutate 填进 shared 同一对象（保引用，真身到达后原地覆盖）
   var fwPlaceholder = shared['@tarojs/plugin-framework-react/dist/runtime']
@@ -221,19 +245,44 @@ function install (shared, Current) {
   fwPlaceholder.__isPlaceholder = true
   fwPlaceholder.createReactApp = function (App, _react, _dom, config) {
     // 业务传入的 _react/_dom 是占位，弃用；只捕获 App + config。
-    // 多业务包 last-writer 语义：后加载的业务包会覆盖 __appBootstrap 与最终 Current.app,
-    // 与 Taro 单份 runtime 内 framework `createReactApp` 无守卫赋值的原生行为一致
-    // (见 packages/taro-framework-react/src/runtime/connect.ts:434 `Current.app = appObj`)。
-    //
-    // 多包 App 隔离:同时记 pkgId,__activateReal 建 realApp 后按 pkgId 存进 __pkgApps 表,
-    // 供 page loader 每次 onLoad 前查回本包 App(即使 Current.app 被 last-writer 换走,
-    // 本包页面 mount 前仍能恢复到本包 App)。pkgId 由 app loader 顶部注入 shared.__currentPkgId。
+    // 按 pkgId 各自保留启动记录与待挂载队列，激活时按包创建 realApp 并隔离 flush，
+    // 确保激活前多包同时加载时 A 的页面永远挂载到 A 的 App，同时 Current.app 保留最后启动包的 last-writer 语义。
+    var pkgId = shared.__currentPkgId
+    var key = pkgId || DEFAULT_PKG_KEY
+    var record = bootstrapByKey[key]
+    if (!record) {
+      record = {
+        key: key,
+        pkgId: pkgId,
+        App: null,
+        config: null,
+        queue: [],
+        realApp: null,
+        placeholderApp: null,
+        registered: false,
+      }
+      record.placeholderApp = createPlaceholderApp(function () { return record.realApp }, record.queue)
+      bootstrapByKey[key] = record
+    }
+    record.pkgId = pkgId
+    record.App = App
+    record.config = config
+    if (!record.registered) {
+      record.registered = true
+      bootstrapList.push(record)
+    }
+
     shared.__appBootstrap = {
       App: App,
       config: config,
-      pkgId: shared.__currentPkgId,
+      pkgId: pkgId,
     }
-    return placeholderApp
+    Current.app = record.placeholderApp
+    if (pkgId) {
+      shared.__pkgApps = shared.__pkgApps || {}
+      shared.__pkgApps[pkgId] = record.placeholderApp
+    }
+    return record.placeholderApp
   }
 
   // native-components 占位:native-comp 产物顶层同步调 createNativeComponentConfig 建描述符传给
@@ -270,34 +319,36 @@ function install (shared, Current) {
   //   - 置位后 provider 自身对 taroObj 的读/写（含读 showToast 判断 initNativeApi）不会误触发保护；
   //   - 业务在异步核到位前（模块顶层/onLoad 早期）的调用此时 __rtActivated 仍为 false → 告警+空操作。
   var taroBase = { initPxTransform: function (opts) { shared.__pxTransformOpts = opts } }
-  var taroReady = function () { return !!shared.__rtActivated }
+  var taroReady = function () { return !!(shared.__rtActivated || shared.__rtFilling) }
   shared['@tarojs/taro'] = guardPlaceholder(taroBase, 'Taro', TARO_PLACEHOLDER_WHITELIST, taroReady)
 
   // 占位 react-dom（真身=@tarojs/react reconciler，随异步核到）：同样 Proxy 守护。
   // 正常 Taro 产物顶层不直接调 ReactDOM，仅传给 createReactApp（占位版弃用它）；
   // 守护是为兜住业务顶层直接 ReactDOM.render/createRoot 的边缘写法，给可读告警。
   var reactDomBase = {}
-  var reactDomReady = function () { return !!shared.__rtActivated }
+  var reactDomReady = function () { return !!(shared.__rtActivated || shared.__rtFilling) }
   shared['react-dom'] = guardPlaceholder(reactDomBase, 'ReactDOM', null, reactDomReady)
   // 保留业务在异步核就绪前缓存的 client 引用，由 react-dom 的 fill 一并补齐。
   shared['react-dom/client'] = shared['react-dom']
 
-  // provider 就绪后调用：用真身 framework 重跑 createReactApp + flush 队列。
+  // provider 就绪后调用：按注册顺序用真身 framework 重跑 createReactApp + 分别 flush 各包队列。
   shared.__activateReal = function (realFramework) {
-    var boot = shared.__appBootstrap
-    if (!boot) return
-    var realAppObj = realFramework.createReactApp(
-      boot.App, shared.react, shared['react-dom'], boot.config
-    )
-    realApp = realAppObj // createReactApp 内部已 Current.app = realAppObj
+    if (!bootstrapList.length) return
+    bootstrapList.forEach(function (record) {
+      if (!record.App || record.realApp) return
+      var realAppObj = realFramework.createReactApp(
+        record.App, shared.react, shared['react-dom'], record.config
+      )
+      record.realApp = realAppObj // createReactApp 内部已 Current.app = realAppObj
+      // 多包 App 隔离:按 pkgId 存表,供 page loader 每次 onLoad/onShow/onUnload 前查回本包 App。
+      if (record.pkgId) {
+        shared.__pkgApps = shared.__pkgApps || {}
+        shared.__pkgApps[record.pkgId] = realAppObj
+      }
+      var q = record.queue; record.queue = []
+      q.forEach(function (fn) { fn(realAppObj) })
+    })
     shared.__TARO_placeholderApp = null
-    // 多包 App 隔离:按 pkgId 存表,供 page loader 每次 onLoad 前查回本包 App。
-    if (boot.pkgId) {
-      shared.__pkgApps = shared.__pkgApps || {}
-      shared.__pkgApps[boot.pkgId] = realAppObj
-    }
-    var q = queue; queue = []
-    q.forEach(function (fn) { fn(realApp) })
   }
 }
 

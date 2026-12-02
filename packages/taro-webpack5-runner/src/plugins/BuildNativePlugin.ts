@@ -5,7 +5,7 @@ import {
 } from '@tarojs/runner-utils/bundler/miniPlugin'
 
 import { getChunkEntryModule, getChunkIdOrName } from '../utils/webpack'
-import MiniPlugin from './MiniPlugin'
+import MiniPlugin, { chunkHasScriptModules } from './MiniPlugin'
 
 import type { Config } from '@tarojs/taro'
 import type { Compilation, Compiler } from 'webpack'
@@ -66,6 +66,8 @@ export default class BuildNativePlugin extends MiniPlugin {
               if (id === currentChunkId) return
               // 共享运行时下不 require 已被 externals 关闭的 taro chunk
               if (sharedRuntime && currentChunkId === 'taro') return
+              // 纯样式 chunk 不会产出 JS 文件，避免注入无效 require
+              if (!chunkHasScriptModules(chunk)) return
               deps.push({
                 name: currentChunkId
               })

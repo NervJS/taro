@@ -6,7 +6,7 @@ import {
 } from '@tarojs/runner-utils/bundler/config/MiniCombination'
 
 import { getSharedRuntimeGlobalObject, SHARED_GLOBAL_ASYNC } from '../shared-runtime/constants'
-import { REG_SHARED_REACT, shouldShareExternal } from '../shared-runtime/externals'
+import { computeMissingRuntimes, REG_SHARED_REACT, resolveSharedExternalKey } from '../shared-runtime/externals'
 import { componentConfig } from '../utils/component'
 import { BuildNativePlugin } from './BuildNativePlugin'
 import { Combination } from './Combination'
@@ -24,6 +24,7 @@ export class MiniCombination extends Combination<IMiniBuildConfig> {
   // subPackageIndie(--new-blended)场景下,MiniPlugin.apply 把 SubPackageIndiePlugin 实例反向挂这里,
   // 供主构建结束后的 buildSharedRuntime 读取 mainPackageRoots(把同步核拷进每个 mainPackageRoot 实现自包含)。
   subPackageIndiePlugin?: SubPackageIndiePlugin
+  miniPlugin?: any
   optimizeMainPackage: { enable?: boolean | undefined, exclude?: any[] | undefined } = {
     enable: true
   }
@@ -47,12 +48,16 @@ export class MiniCombination extends Combination<IMiniBuildConfig> {
         const globalObject = getSharedRuntimeGlobalObject(config)
         // 两类 extraPackages 都属于共享 external 清单，执行时机差异只体现在同步核/异步核 entry 归属。
         const allExtraPackages = [...sharedRuntimeExtraPackages, ...sharedRuntimeSyncExtraPackages]
+        const missingRuntimes = sharedRuntime
+          ? computeMissingRuntimes(config.runtimePath, sharedRuntimeExtraPackages, sharedRuntimeSyncExtraPackages)
+          : []
         // 共享运行时（split 模式）：把 Taro/React 运行时 external 到全局，产物里不再含这些包，
         // 由运行时核（同步核 + 异步核）在加载时挂到平台全局对象供业务包读取。
         const sharedExternals: any[] = sharedRuntime
           ? [({ request }, cb) => {
-            if (shouldShareExternal(request, allExtraPackages)) {
-              return cb(null, `${globalObject}.${SHARED_GLOBAL_ASYNC}[${JSON.stringify(request)}]`)
+            const externalKey = resolveSharedExternalKey(request, allExtraPackages, missingRuntimes)
+            if (externalKey) {
+              return cb(null, `${globalObject}.${SHARED_GLOBAL_ASYNC}[${JSON.stringify(externalKey)}]`)
             }
             cb()
           }]

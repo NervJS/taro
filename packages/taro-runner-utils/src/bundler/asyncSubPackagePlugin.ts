@@ -128,32 +128,9 @@ function createRequestResolverRuntimeSource (Template: any) {
 
 function createRequireAsyncLoaderRuntimeSource (
   Template: any,
-  loadScript: string,
-  sharedRuntimeGate?: SharedRuntimeGate | null
+  loadScript: string
 ) {
-  const waitSource = sharedRuntimeGate
-    ? createSharedRuntimeWaitSource(Template, sharedRuntimeGate)
-    : []
-  const loadThenSource = sharedRuntimeGate
-    ? [
-      'require.async(request).then(function() {',
-      Template.indent('return waitSharedRuntime();'),
-      '}).then(function() {',
-      Template.indent('finish({ type: "load", target: { src: request } });'),
-      '}, function(error) {',
-      Template.indent('finish({ type: "error", target: { src: request }, error: error });'),
-      '});'
-    ]
-    : [
-      'require.async(request).then(function() {',
-      Template.indent('finish({ type: "load", target: { src: request } });'),
-      '}, function(error) {',
-      Template.indent('finish({ type: "error", target: { src: request }, error: error });'),
-      '});'
-    ]
-
   return [
-    ...waitSource,
     'var asyncSubPackageInProgress = {};',
     `${loadScript} = function(url, done) {`,
     Template.indent([
@@ -168,7 +145,27 @@ function createRequireAsyncLoaderRuntimeSource (
         'handlers && handlers.forEach(function(handler) { handler(event); });'
       ]),
       '};',
-      ...loadThenSource
+      'require.async(request).then(function() {',
+      Template.indent('finish({ type: "load", target: { src: request } });'),
+      '}, function(error) {',
+      Template.indent('finish({ type: "error", target: { src: request }, error: error });'),
+      '});'
+    ]),
+    '};'
+  ]
+}
+
+function createSharedRuntimeEnsureChunkHandlerSource (
+  Template: any,
+  ensureChunkHandlers: string,
+  sharedRuntimeGate?: SharedRuntimeGate | null
+) {
+  if (!sharedRuntimeGate) return []
+  return [
+    ...createSharedRuntimeWaitSource(Template, sharedRuntimeGate),
+    `${ensureChunkHandlers}.sharedRuntime = function(chunkId, promises) {`,
+    Template.indent([
+      'promises.push(waitSharedRuntime());'
     ]),
     '};'
   ]
@@ -199,7 +196,8 @@ function createMiniAsyncSubPackageRuntimeSource (
     `var asyncSubPackageRootEntries = ${JSON.stringify(asyncRootRuntimeEntries)};`,
     ...createChunkFilenameRuntimeSource(Template, getChunkScriptFilename),
     ...createRequestResolverRuntimeSource(Template),
-    ...createRequireAsyncLoaderRuntimeSource(Template, loadScript, sharedRuntimeGate),
+    ...createRequireAsyncLoaderRuntimeSource(Template, loadScript),
+    ...createSharedRuntimeEnsureChunkHandlerSource(Template, ensureChunkHandlers, sharedRuntimeGate),
     ...createMiniCssRuntimeSource(Template, ensureChunkHandlers)
   ])
 }
@@ -488,30 +486,11 @@ export default class AsyncSubPackagePlugin {
     return resolveAsyncSubPackageRule(this.asyncRules, resource)
   }
 
-  /**
-   * 私有依赖跟随：模块未直接命中 test 时，沿异步 issuer 链找到唯一直接命中的规则。
-   * 命中规则返回规则；出现不同目标或无法收敛返回 null；非项目源码且无目标返回 undefined。
-   */
-  private resolveFileRuleByDependency (
-    module: any,
-    moduleGraph: any,
-    visited: Set<any> = new Set()
-  ): NormalizedAsyncSubPackageRule | null | undefined {
-    if (!module) return undefined
-    if (this.asyncDependencyRuleCache.has(module)) return this.asyncDependencyRuleCache.get(module)
-    if (visited.has(module)) return undefined
-    visited.add(module)
+  private getRuleTargetKey (rule: NormalizedAsyncSubPackageRule): string {
+    return `${[...rule.roots].sort().join('\u0000')}\u0000${rule.maxSize ?? ''}`
+  }
 
-    const direct = this.resolveFileRuleForModule(module)
-    if (direct) {
-      this.asyncDependencyRuleCache.set(module, direct)
-      return direct
-    }
-
-    const isProjectSource = this.getModuleSourceResource(module) != null
-
-    const rules = new Set<NormalizedAsyncSubPackageRule>()
-    let hasBlockingProjectIssuer = false
+  private getModuleIssuers (module: any, moduleGraph: any): Set<any> {
     const issuers = new Set<any>()
     const incoming = moduleGraph?.getIncomingConnections?.(module)
     if (incoming) {
@@ -521,27 +500,105 @@ export default class AsyncSubPackagePlugin {
     }
     const issuer = moduleGraph?.getIssuer?.(module)
     if (issuer) issuers.add(issuer)
+    return issuers
+  }
 
-    for (const issuerModule of issuers) {
-      const rule = this.resolveFileRuleByDependency(issuerModule, moduleGraph, new Set(visited))
-      if (rule === null) {
-        hasBlockingProjectIssuer = true
-      } else if (rule) {
-        rules.add(rule)
+  /**
+   * 私有依赖跟随：模块未直接命中 test 时，沿异步 issuer 链找到唯一直接命中的规则。
+   * 命中规则返回规则；出现不同目标或无法收敛返回 null；非项目源码且无目标返回 undefined。
+   * 通过 Tarjan SCC 按强连通分量收敛循环依赖，避免回访截断污染缓存。
+   */
+  private resolveFileRuleByDependency (
+    module: any,
+    moduleGraph: any
+  ): NormalizedAsyncSubPackageRule | null | undefined {
+    if (!module) return undefined
+    if (this.asyncDependencyRuleCache.has(module)) return this.asyncDependencyRuleCache.get(module)
+
+    let nextIndex = 0
+    const indices = new Map<any, number>()
+    const lowlink = new Map<any, number>()
+    const onStack = new Set<any>()
+    const stack: any[] = []
+
+    const strongConnect = (current: any) => {
+      if (this.asyncDependencyRuleCache.has(current)) return
+
+      const direct = this.resolveFileRuleForModule(current)
+      if (direct) {
+        this.asyncDependencyRuleCache.set(current, direct)
+        return
+      }
+
+      const currentIndex = nextIndex++
+      indices.set(current, currentIndex)
+      lowlink.set(current, currentIndex)
+      stack.push(current)
+      onStack.add(current)
+
+      const issuers = this.getModuleIssuers(current, moduleGraph)
+      for (const issuerModule of issuers) {
+        if (this.asyncDependencyRuleCache.has(issuerModule)) continue
+        const issuerDirect = this.resolveFileRuleForModule(issuerModule)
+        if (issuerDirect) {
+          this.asyncDependencyRuleCache.set(issuerModule, issuerDirect)
+          continue
+        }
+
+        if (!indices.has(issuerModule)) {
+          strongConnect(issuerModule)
+          lowlink.set(current, Math.min(lowlink.get(current)!, lowlink.get(issuerModule)!))
+        } else if (onStack.has(issuerModule)) {
+          lowlink.set(current, Math.min(lowlink.get(current)!, indices.get(issuerModule)!))
+        }
+      }
+
+      if (lowlink.get(current) === indices.get(current)) {
+        const scc: any[] = []
+        while (stack.length > 0) {
+          const node = stack.pop()!
+          onStack.delete(node)
+          scc.push(node)
+          if (node === current) break
+        }
+
+        const sccSet = new Set(scc)
+        const externalTargets = new Map<string, NormalizedAsyncSubPackageRule>()
+        let hasBlockingProjectIssuer = false
+        let hasProjectSource = false
+
+        for (const node of scc) {
+          if (this.getModuleSourceResource(node) != null) {
+            hasProjectSource = true
+          }
+          for (const issuerModule of this.getModuleIssuers(node, moduleGraph)) {
+            if (sccSet.has(issuerModule)) continue
+            const issuerRule = this.asyncDependencyRuleCache.get(issuerModule)
+            if (issuerRule === null) {
+              hasBlockingProjectIssuer = true
+            } else if (issuerRule) {
+              externalTargets.set(this.getRuleTargetKey(issuerRule), issuerRule)
+            }
+          }
+        }
+
+        let result: NormalizedAsyncSubPackageRule | null | undefined
+        if (hasBlockingProjectIssuer || externalTargets.size > 1) {
+          result = null
+        } else if (externalTargets.size === 1) {
+          result = externalTargets.values().next().value
+        } else {
+          result = hasProjectSource ? null : undefined
+        }
+
+        for (const node of scc) {
+          this.asyncDependencyRuleCache.set(node, result)
+        }
       }
     }
 
-    let result: NormalizedAsyncSubPackageRule | null | undefined
-    if (hasBlockingProjectIssuer || rules.size > 1) {
-      result = null
-    } else if (rules.size === 1) {
-      result = Array.from(rules)[0]
-    } else {
-      result = isProjectSource ? null : undefined
-    }
-
-    this.asyncDependencyRuleCache.set(module, result)
-    return result
+    strongConnect(module)
+    return this.asyncDependencyRuleCache.get(module)
   }
 
   // ==================== Async Chunk Optimization ====================
@@ -736,39 +793,97 @@ export default class AsyncSubPackagePlugin {
     return result
   }
 
-  private getPagePathsFromModule (
-    module: any,
-    moduleGraph: any,
-    pageEntryModules: Map<any, string>,
-    cache: WeakMap<any, Set<string>>,
-    visiting: Set<any> = new Set()
-  ): Set<string> {
-    if (!module) return new Set()
-    const cached = cache.get(module)
-    if (cached) return cached
-    const direct = pageEntryModules.get(module)
-    if (direct) {
-      const set = new Set([direct])
-      cache.set(module, set)
-      return set
-    }
-    if (visiting.has(module)) return new Set()
-    visiting.add(module)
-    const result = new Set<string>()
-    const connections = moduleGraph.getIncomingConnections?.(module)
+  private getActiveIncomingOrigins (module: any, moduleGraph: any): any[] {
+    const origins: any[] = []
+    const connections = moduleGraph?.getIncomingConnections?.(module)
     if (connections) {
       for (const connection of connections) {
         if (connection?.isActive?.(undefined) === false) continue
         const origin = connection?.originModule
-        if (!origin) continue
-        for (const page of this.getPagePathsFromModule(origin, moduleGraph, pageEntryModules, cache, visiting)) {
-          result.add(page)
+        if (origin) origins.push(origin)
+      }
+    }
+    return origins
+  }
+
+  private getPagePathsFromModule (
+    module: any,
+    moduleGraph: any,
+    pageEntryModules: Map<any, string>,
+    cache: WeakMap<any, Set<string>>
+  ): Set<string> {
+    if (!module) return new Set()
+    const cached = cache.get(module)
+    if (cached) return cached
+
+    let nextIndex = 0
+    const indices = new Map<any, number>()
+    const lowlink = new Map<any, number>()
+    const onStack = new Set<any>()
+    const stack: any[] = []
+
+    const strongConnect = (current: any) => {
+      if (cache.has(current)) return
+
+      const direct = pageEntryModules.get(current)
+      if (direct) {
+        cache.set(current, new Set([direct]))
+        return
+      }
+
+      const currentIndex = nextIndex++
+      indices.set(current, currentIndex)
+      lowlink.set(current, currentIndex)
+      stack.push(current)
+      onStack.add(current)
+
+      for (const origin of this.getActiveIncomingOrigins(current, moduleGraph)) {
+        if (cache.has(origin)) continue
+        const originDirect = pageEntryModules.get(origin)
+        if (originDirect) {
+          cache.set(origin, new Set([originDirect]))
+          continue
+        }
+
+        if (!indices.has(origin)) {
+          strongConnect(origin)
+          lowlink.set(current, Math.min(lowlink.get(current)!, lowlink.get(origin)!))
+        } else if (onStack.has(origin)) {
+          lowlink.set(current, Math.min(lowlink.get(current)!, indices.get(origin)!))
+        }
+      }
+
+      if (lowlink.get(current) === indices.get(current)) {
+        const scc: any[] = []
+        while (stack.length > 0) {
+          const node = stack.pop()!
+          onStack.delete(node)
+          scc.push(node)
+          if (node === current) break
+        }
+
+        const sccSet = new Set(scc)
+        const union = new Set<string>()
+        for (const node of scc) {
+          for (const origin of this.getActiveIncomingOrigins(node, moduleGraph)) {
+            if (sccSet.has(origin)) continue
+            const originPages = cache.get(origin)
+            if (originPages) {
+              for (const page of originPages) {
+                union.add(page)
+              }
+            }
+          }
+        }
+
+        for (const node of scc) {
+          cache.set(node, union)
         }
       }
     }
-    visiting.delete(module)
-    cache.set(module, result)
-    return result
+
+    strongConnect(module)
+    return cache.get(module) || new Set()
   }
 
   private getConsumerPagesForChunk (
@@ -835,7 +950,7 @@ export default class AsyncSubPackagePlugin {
       }
 
       const targets = new Set(
-        Array.from(matchedRules).map(rule => `${[...rule.roots].sort().join('\u0000')}\u0000${rule.maxSize ?? ''}`)
+        Array.from(matchedRules).map(rule => this.getRuleTargetKey(rule))
       )
       if (targets.size > 1) {
         throw new Error(

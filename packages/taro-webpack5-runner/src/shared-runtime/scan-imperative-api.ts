@@ -44,8 +44,8 @@ function isDeferredContext (prefix: string): boolean {
 interface TaroBindings {
   /** 命名空间/默认导入名（用 obj.method() 调用），如 Taro */
   namespaces: Set<string>
-  /** 具名导入的本地名（可能是别名，直接 name() 调用），如 showToast / g */
-  named: Set<string>
+  /** 具名导入的本地名到原导出名映射，用本地名匹配调用、原导出名识别 hook */
+  named: Map<string, string>
 }
 
 /**
@@ -54,18 +54,21 @@ interface TaroBindings {
  */
 export function findTaroBindings (code: string): TaroBindings {
   const namespaces = new Set<string>()
-  const named = new Set<string>()
+  const named = new Map<string, string>()
+  const views = createScannerViews(code)
 
   // import ... from '@tarojs/taro'
   const reImport = /import\s+([^'"]+?)\s+from\s*['"]@tarojs\/taro['"]/g
   let m: RegExpExecArray | null
-  while ((m = reImport.exec(code))) {
+  while ((m = reImport.exec(views.imports))) {
+    if (views.calls[m.index] !== 'i') continue
     parseImportClause(m[1], namespaces, named)
   }
 
   // const/let/var X = require('@tarojs/taro')  |  const { a, b: c } = require('@tarojs/taro')
   const reRequire = /(?:const|let|var)\s+(\{[^}]*\}|[A-Za-z_$][\w$]*)\s*=\s*require\(\s*['"]@tarojs\/taro['"]\s*\)/g
-  while ((m = reRequire.exec(code))) {
+  while ((m = reRequire.exec(views.imports))) {
+    if (views.calls[m.index] === ' ') continue
     const binding = m[1].trim()
     if (binding.startsWith('{')) {
       parseNamedList(binding.slice(1, -1), named)
@@ -78,7 +81,7 @@ export function findTaroBindings (code: string): TaroBindings {
 }
 
 /** 解析 import 子句：`Taro` / `Taro, { a, b as c }` / `{ a, b as c }` / `* as Taro` */
-function parseImportClause (clause: string, namespaces: Set<string>, named: Set<string>) {
+function parseImportClause (clause: string, namespaces: Set<string>, named: Map<string, string>) {
   clause = clause.trim()
   // 具名部分 { ... }
   const braceMatch = clause.match(/\{([^}]*)\}/)
@@ -96,26 +99,89 @@ function parseImportClause (clause: string, namespaces: Set<string>, named: Set<
   }
 }
 
-/** 解析具名列表 `a, b as c, d: e`，取本地名（as/: 后的名字，否则原名） */
-function parseNamedList (list: string, named: Set<string>) {
+/** 解析具名列表 `a, b as c, d: e`，保存本地名与原导出名。 */
+function parseNamedList (list: string, named: Map<string, string>) {
   list.split(',').forEach((item) => {
     const seg = item.trim()
-    if (!seg) return
-    const asMatch = seg.match(/(?:\bas\b|:)\s*([A-Za-z_$][\w$]*)/)
-    if (asMatch) {
-      named.add(asMatch[1])
-    } else {
-      const name = seg.match(/^([A-Za-z_$][\w$]*)/)
-      if (name) named.add(name[1])
-    }
+    const original = seg.match(/^([A-Za-z_$][\w$]*)/)
+    if (!original) return
+    const alias = seg.match(/(?:\bas\b|:)\s*([A-Za-z_$][\w$]*)/)
+    named.set(alias ? alias[1] : original[1], original[1])
   })
 }
 
-/** 极简剥离：块注释外的行注释、字符串字面量替换为空白，降低误报。不追求完备。 */
-function stripNoise (line: string): string {
-  let s = line.replace(/\/\/.*$/, '')
-  s = s.replace(/(['"`])(?:\\.|(?!\1).)*\1/g, '""')
-  return s
+/** 保留位置与换行，屏蔽注释和正则；导入视图保留字符串，调用视图屏蔽字符串。 */
+function createScannerViews (code: string): { imports: string, calls: string } {
+  const imports = code.split('')
+  const calls = code.split('')
+  let inLineComment = false
+  let inBlockComment = false
+  let canStartRegex = true
+  const mask = (index: number, comment = false) => {
+    if (code[index] === '\n' || code[index] === '\r') return
+    calls[index] = ' '
+    if (comment) imports[index] = ' '
+  }
+
+  for (let i = 0; i < code.length; i++) {
+    const char = code[i]
+    const next = code[i + 1]
+    if (inLineComment) {
+      mask(i, true)
+      if (char === '\n' || char === '\r') inLineComment = false
+    } else if (inBlockComment) {
+      mask(i, true)
+      if (char === '*' && next === '/') {
+        mask(++i, true)
+        inBlockComment = false
+      }
+    } else if (char === '/' && (next === '/' || next === '*')) {
+      inLineComment = next === '/'
+      inBlockComment = next === '*'
+      mask(i, true)
+      mask(++i, true)
+    } else if (char === "'" || char === '"' || char === '`') {
+      let end = -1
+      for (let j = i + 1; j < code.length; j++) {
+        if (code[j] === '\\') j++
+        else if (code[j] === char) {
+          end = j
+          break
+        } else if (char !== '`' && (code[j] === '\n' || code[j] === '\r')) break
+      }
+      // 非闭合单/双引号可能来自 JSX 文本，不把后续代码当字符串吞掉。
+      if (end !== -1) {
+        while (i < end) mask(i++)
+        mask(i)
+        canStartRegex = false
+      }
+    } else if (char === '/' && canStartRegex) {
+      // 正则内的引号、斜杠和字符类不是字符串或注释；只接受同行闭合的字面量。
+      let inClass = false
+      let end = -1
+      for (let j = i + 1; j < code.length && code[j] !== '\n' && code[j] !== '\r'; j++) {
+        if (code[j] === '\\') j++
+        else if (code[j] === '[') inClass = true
+        else if (code[j] === ']') inClass = false
+        else if (code[j] === '/' && !inClass) {
+          end = j
+          break
+        }
+      }
+      if (end !== -1) {
+        while (i < end) mask(i++, true)
+        mask(i, true)
+        canStartRegex = false
+      }
+    } else if (/[A-Za-z_$]/.test(char)) {
+      const start = i
+      while (i + 1 < code.length && /[\w$]/.test(code[i + 1])) i++
+      canStartRegex = /^(return|throw|case|delete|void|typeof|instanceof|in|of|yield|await|else|do)$/.test(code.slice(start, i + 1))
+    } else if (!/\s/.test(char)) {
+      canStartRegex = '([{}=,:;!?~+*%&|^<>/-'.includes(char)
+    }
+  }
+  return { imports: imports.join(''), calls: calls.join('') }
 }
 
 interface TopLevelHit { file: string, line: number, code: string, api: string }
@@ -127,24 +193,12 @@ export function scanCode (code: string, filePath = '<inline>'): TopLevelHit[] {
   if (!namespaces.size && !named.size) return hits
 
   const lines = code.split('\n')
+  const callLines = createScannerViews(code).calls.split('\n')
   let depth = 0 // 花括号深度；0 = 模块顶层
-  let inBlockComment = false
 
   for (let i = 0; i < lines.length; i++) {
-    let raw = lines[i]
-    if (inBlockComment) {
-      const end = raw.indexOf('*/')
-      if (end === -1) continue
-      raw = raw.slice(end + 2)
-      inBlockComment = false
-    }
-    const bcStart = raw.indexOf('/*')
-    if (bcStart !== -1 && raw.indexOf('*/', bcStart) === -1) {
-      raw = raw.slice(0, bcStart)
-      inBlockComment = true
-    }
-
-    const line = stripNoise(raw)
+    const raw = lines[i]
+    const line = callLines[i]
 
     if (depth === 0) {
       // 成员调用：namespaces 名下的 .method()
@@ -165,7 +219,8 @@ export function scanCode (code: string, filePath = '<inline>'): TopLevelHit[] {
         let bm: RegExpExecArray | null
         while ((bm = BARE_CALL_RE.exec(line))) {
           const fn = bm[1]
-          if (named.has(fn) && !HOOK_PREFIX.test(fn)) {
+          const original = named.get(fn)
+          if (original && !HOOK_PREFIX.test(original)) {
             if (isDeferredContext(line.slice(0, bm.index))) continue
             hits.push({ file: filePath, line: i + 1, code: raw.trim(), api: fn })
           }
@@ -234,8 +289,8 @@ export function warnTopLevelImperativeApi (sourceDir: string): number {
     })
     console.warn(
       '\n[taro-shared][shared-runtime] 检测到【模块顶层】同步调用 Taro 命令式 API，' +
-      '运行时核加载完成前调用会告警/静默失效。请挪到组件函数体内 / useReady / useEffect / 事件回调，' +
-      '或改用异步版 API：\n' + lines.join('\n') + '\n'
+      '运行时核加载完成前调用会告警/静默失效。请挪到组件函数体内 / useReady / useEffect / 事件回调：\n' +
+      lines.join('\n') + '\n'
     )
     return allHits.length
   } catch {

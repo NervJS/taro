@@ -204,6 +204,7 @@ describe('async subpackage Babel build isolation', () => {
     miniPlugin.subPackageIndiePlugin = {
       getAsyncSubPackageRootMap: () => roots,
       getAsyncSubPackageRuntimeRoots: () => runtimeRoots,
+      getAllMainPackageRoots: (): string[] => [],
     } as any
     const configPath = miniPlugin.getConfigFilePath(miniPlugin.appEntry)
     const configName = path.basename(configPath, path.extname(configPath))

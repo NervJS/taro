@@ -43,8 +43,7 @@
 var GLOBAL_KEY = __TARO_SHARED_GLOBAL__
 var shared = (__TARO_GLOBAL_OBJECT__[GLOBAL_KEY] = __TARO_GLOBAL_OBJECT__[GLOBAL_KEY] || {})
 
-// 幂等守卫：首包完整跑；后续包跳过全部装占位/触发异步核逻辑，保护首包已就位的
-// runtime/react 真身、Current.app、__rtVersion 不被覆盖。
+// 幂等守卫：同步核对象与占位只安装一次；异步核下载与激活状态独立管理，允许下载失败后重试。
 if (!shared.__syncCoreInstalled) {
   shared.__syncCoreInstalled = true
 
@@ -52,16 +51,20 @@ if (!shared.__syncCoreInstalled) {
   // 首包设置，后续包因幂等跳过——多包版本不一时以首包为准。
   shared.__rtVersion = __TARO_RUNTIME_VERSION__
 
-  // provider 就绪信号：业务异步 chunk 的 loadScript 会等待该状态，避免在
+  // provider 就绪信号：业务异步 chunk 的 ensureChunkHandlers 会等待该状态，避免在
   // react-dom/framework/taro 真身 fill 之前执行依赖它们的模块。
-  // 不使用 __rtActivated：它在 fill 之前就置位，不能代表“真身已就绪”。
-  shared.__rtProviderState = 'pending'
+  // 不使用 __rtActivated：激活完成前置位的是 __rtFilling，不能代表“真身已就绪”。
+  shared.__rtProviderState = 'idle'
   shared.__rtProviderWaiters = []
-  shared.__rtProviderSettle = function (ok, error) {
+  shared.__rtProviderSettle = function (ok, error, retryable) {
     if (shared.__rtProviderState !== 'pending') return
-    shared.__rtProviderState = ok ? 'ready' : 'error'
-    if (!ok) {
-      shared.__rtProviderError = error || new Error('[taro-shared] shared runtime provider failed to activate')
+    if (ok) {
+      shared.__rtProviderState = 'ready'
+      shared.__rtProviderError = null
+    } else {
+      var err = error || new Error('[taro-shared] shared runtime provider failed to activate')
+      shared.__rtProviderError = err
+      shared.__rtProviderState = (retryable && !shared.__rtActivationError) ? 'idle' : 'error'
     }
     var waiters = shared.__rtProviderWaiters || []
     shared.__rtProviderWaiters = []
@@ -72,7 +75,7 @@ if (!shared.__syncCoreInstalled) {
   }
 
   // 多包 App 隔离表（共享运行时（split 模式））：每个业务包的 realApp 存进 __pkgApps[pkgId],
-  // page loader 产物在 onLoad 前查回本包 App,恢复非共享运行时下"页面永远 mount 到本包 App"
+  // page loader 产物在 onLoad/onShow/onUnload 前查回本包 App,恢复非共享运行时下"页面永远使用本包 App"
   // 的语义(见 packages/taro-webpack5-runner/docs/shared-runtime-scope.md)。
   shared.__pkgApps = shared.__pkgApps || {}
 
@@ -85,11 +88,18 @@ if (!shared.__syncCoreInstalled) {
 
   // ---- 1. 同步真身 ----
   var runtime = require('@tarojs/runtime')
-  var platformRuntime = require('@tarojs/plugin-platform-weapp/dist/runtime')
-  // 副作用：mergeReconciler / mergeInternalComponents
   share('@tarojs/runtime', runtime)
   share('@tarojs/shared', require('@tarojs/shared'))
 
+  // 非 post 且位于平台 runtime 之前的运行时扩展（保留 runtimePath 相对顺序）
+  if (typeof shared.__syncCoreBeforePlatform === 'function') {
+    var beforePlatform = shared.__syncCoreBeforePlatform
+    delete shared.__syncCoreBeforePlatform
+    beforePlatform(share)
+  }
+
+  var platformRuntime = require('@tarojs/plugin-platform-weapp/dist/runtime')
+  // 副作用：mergeReconciler / mergeInternalComponents
   share('@tarojs/plugin-platform-weapp/dist/runtime', platformRuntime)
 
   var Current = runtime.Current
@@ -106,24 +116,69 @@ if (!shared.__syncCoreInstalled) {
   // ---- 3+4. framework-runtime / @tarojs/taro / react-dom 占位（带排队与未就位保护）----
   require('./app-shim.js').install(shared, Current)
 
-  // ---- 5. 触发异步核加载：require.async 拉 shared-async 子包，到达后激活真身 ----
-  // 小程序只支持 require.async(注册过的分包路径)，不支持 import().then。
-  // 该请求由 webpack config 配成 promise-external，编译成 require.async(相对路径)。
-  require(__TARO_SHARED_ASYNC_REQUEST__).then(function () {
-    if (typeof shared.__activateAsync !== 'function') {
-      var missingError = new Error('[taro-shared] shared-async 已加载但 __activateAsync 缺失')
-      console.error(missingError.message)
-      shared.__rtProviderSettle(false, missingError)
-      return
-    }
-    var activated = shared.__activateAsync()
-    if (activated === false) {
-      shared.__rtProviderSettle(false, new Error('[taro-shared] shared-async 激活时占位对象未就绪'))
-      return
-    }
-    shared.__rtProviderSettle(true)
-  }).catch(function (e) {
-    console.error('[taro-shared] require.async shared-async 失败 >>>', (e && e.errMsg) || (e && e.message) || e)
-    shared.__rtProviderSettle(false, e)
-  })
+  // 平台 runtime 之后的普通扩展、syncExtraPackages 及 post: 扩展（保留相对执行序并登记导出）
+  if (typeof shared.__syncCoreAfterInstall === 'function') {
+    var afterInstall = shared.__syncCoreAfterInstall
+    delete shared.__syncCoreAfterInstall
+    afterInstall(share)
+  }
+} else {
+  // 后续业务包进入时，清理其包装入口可能挂上的同构 hook 闭包引用，避免残留。
+  delete shared.__syncCoreBeforePlatform
+  delete shared.__syncCoreAfterInstall
 }
+
+// ---- 5. 触发异步核加载：require.async 拉 shared-async 子包，到达后激活真身 ----
+// 小程序只支持 require.async(注册过的分包路径)，不支持 import().then。
+// 该请求由 webpack config 配成工厂 external，每次调用均重新发起 require.async，避免失败 Promise 被缓存。
+var loadAsyncModule = require(__TARO_SHARED_ASYNC_REQUEST__)
+if (!shared.__ensureAsyncRuntime || shared.__rtProviderState === 'idle') {
+  shared.__ensureAsyncRuntime = function () {
+    if (shared.__rtActivated) {
+      if (shared.__rtProviderState === 'pending') {
+        shared.__rtProviderSettle(true)
+      } else {
+        shared.__rtProviderState = 'ready'
+      }
+      return
+    }
+    if (shared.__rtActivationError) {
+      shared.__rtProviderError = shared.__rtActivationError
+      shared.__rtProviderState = 'error'
+      return
+    }
+    if (shared.__rtProviderState !== 'idle') return
+
+    shared.__rtProviderState = 'pending'
+    var promise
+    try {
+      promise = Promise.resolve(typeof loadAsyncModule === 'function' ? loadAsyncModule() : loadAsyncModule)
+    } catch (syncErr) {
+      shared.__rtProviderSettle(false, syncErr, true)
+      return
+    }
+    promise.then(function () {
+      if (typeof shared.__activateAsync !== 'function') {
+        var missingError = new Error('[taro-shared] shared-async 已加载但 __activateAsync 缺失')
+        console.error(missingError.message)
+        shared.__rtProviderSettle(false, missingError, false)
+        return
+      }
+      try {
+        var activated = shared.__activateAsync()
+        if (activated === false) {
+          shared.__rtProviderSettle(false, new Error('[taro-shared] shared-async 激活时占位对象未就绪'), false)
+          return
+        }
+        shared.__rtProviderSettle(true)
+      } catch (actErr) {
+        console.error('[taro-shared] shared-async 激活失败 >>>', (actErr && actErr.message) || actErr)
+        shared.__rtProviderSettle(false, actErr, false)
+      }
+    }).catch(function (e) {
+      console.error('[taro-shared] require.async shared-async 失败 >>>', (e && e.errMsg) || (e && e.message) || e)
+      shared.__rtProviderSettle(false, e, true)
+    })
+  }
+}
+shared.__ensureAsyncRuntime()

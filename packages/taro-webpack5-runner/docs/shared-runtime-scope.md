@@ -119,23 +119,28 @@ CLI 在 `build.ts` 的 sharedRuntime 守卫块内校验 `ctx.initialConfig.frame
 
 app.config 里业务分包声明 `independent: true` + `--shared-runtime` ← 会 fail-fast。
 
-**为何不适用**:微信独立分包冷启动时**跳过主包下载与 `App()` 执行**,直到后续导航才加载主包。而同步核(`taro-shared-sync`)只在业务 `app.js` 顶层被同步 `require`——独立分包页面冷启动直达时,同步核从未运行,该页面 external 到共享全局的 `react`/`@tarojs/*` 全是空 → 运行时崩。CLI 在 `modifyAppConfig` 回调(app.json 解析后、分包编译前)校验 `subPackages[].independent`,命中即 fail-fast 并列出冲突 root。
+**为何不适用**:微信独立分包冷启动时**跳过主包下载与 `App()` 执行**,直到后续导航才加载主包。而同步核(`taro-shared-sync`)只在业务 `app.js` 顶层被同步 `require`——独立分包页面冷启动直达时,同步核从未运行,该页面 external 到共享全局的 `react`/`@tarojs/*` 全是空 → 运行时崩。CLI 在 `modifyAppConfig` 回调(所有 `MODIFY_APP_CONFIG` 插件执行之后、分包编译之前)校验 `subPackages[].independent`,命中即 fail-fast 并列出冲突 root。
+
+### 5. `prerender` 预渲染
+
+配置了 `mini.prerender` + `--shared-runtime` ← 会 fail-fast。
+
+**为何不适用**：预渲染在 Node 的 `vm2` 沙箱内同步执行 `app.js` 并直接渲染页面，而沙箱不具备微信小程序 `require.async` 能力，无法加载并激活异步运行时核。CLI 在 `build.ts` 的 `sharedRuntime` 守卫块内检测到非空 `prerender` 即 fail-fast。
 
 ## ⚠️ 已知边界
 
-### 多业务包共享——last-writer(后加载者胜出)
+### 多业务包共享——`__pkgApps` 按包隔离与 `Current.app` last-writer
 
-多个独立编译的业务包接入同一宿主时,共享一份异步核。**后加载的业务包 App 覆盖 Current.app**——与 Taro 单份 runtime 里 framework `createReactApp` 的原生行为一致(`packages/taro-framework-react/src/runtime/connect.ts:434` `Current.app = appObj` 无守卫赋值)。
+多个独立编译的业务包接入同一宿主时,共享一份异步核,每个业务包通过 `shared.__pkgApps[pkgId]` 拥有各自的 `realApp` 实例:
 
 **流程**:
-- 若异步核尚未激活:后到者调 `fw.createReactApp(App_B, ...)` 覆盖 `shared.__appBootstrap`,异步核激活时 `__activateReal` 用最后一包的 App 建 realAppObj。
-- 若异步核已激活:后到者调用直接进 framework 真身 createReactApp,内部按原生语义覆盖 `Current.app`。
+- **异步核激活前**:各业务包通过 `app.js` 注入的 `__currentPkgId` 在 `app-shim` 中按 `pkgId` 各自保留启动记录与待挂载队列（`shared.__appBootstraps[pkgId]`），并各自绑定独立的 `placeholderApp`。激活时 `__activateReal` 按注册顺序分别为每个包创建独立的 `realApp`、写入 `shared.__pkgApps[pkgId]` 并独立 flush 各自队列。
+- **异步核激活后**:后续业务包直接调用 `async-provider` 包装后的 `fw.createReactApp`,在调用真身创建 `realApp` 并覆盖 `Current.app`（last-writer）的同时,也会按 `shared.__currentPkgId` 写入 `shared.__pkgApps[pkgId]`。
+- **页面生命周期切换**:`taro-loader/src/page.ts` 会在页面 `onLoad`、`onShow`、`onUnload` 时从 `shared.__pkgApps[pkgId]` 切回本包的 `realApp` 到 `Current.app`,确保跨包跳转及回退卸载时页面始终挂载/卸载在所属业务包的 App 上。
 
-**为何选 last-writer**:非共享运行时下,每个业务包各带独立 `@tarojs/runtime` 副本,`Current` 是模块级常量,两包各自一份、完全隔离——不存在"覆盖 vs 首包"这个问题。共享运行时把多包塞进一份 `Current` 后,应选与单份 runtime **原生语义连续**的策略。last-writer 让"最后加载的包成为当前活跃 App",符合 Taro API 一贯行为与业务"就近激活"直觉。
+**为何保留 `Current.app` last-writer**:非共享运行时下,每个业务包各带独立 `@tarojs/runtime` 副本,`Current` 是模块级常量。共享运行时把多包塞进同一份 `Current` 后,页面生命周期之外直接读取 `Current.app` 时延续"最后启动的包胜出"的原生覆盖语义(`packages/taro-framework-react/src/runtime/connect.ts:434`)。
 
-**含义**:多包在同一时刻共用一个 App 生命周期(以最后加载者为准)。若两包各自需要独立 App 副作用(独立 `onLaunch`/`onShow`),当前架构不支持——需后续扩展多 App 表 + 按包路由分派。
-
-**Caveat**:mount 队列错位。app-shim 的 whenReal 队列缓存了页面 mount/lifecycle,若 A 页面已入队、B 后加载成为 last-writer,`__activateReal` 用 B 的 App 建 realAppObj,A 的页面会挂到 B 的 AppWrapper 上。此矛盾根源是"多包共用一个 AppWrapper",与 first/last 无关——真正的解是多 App 隔离。
+**边界**:页面 mount/unmount 已按 `pkgId` 隔离；但小程序宿主全局只有一个 `App()`,若多业务包期望各自拥有独立的宿主级 `App` 全局生命周期调度（如各自独立的 `App.onLaunch`/`App.onShow` 副作用）,当前架构仍不支持。
 
 ### native-components 下 `Current.app` 是占位/页面包 App(非本组件 Entry)
 
@@ -150,10 +155,10 @@ native-components 包**没有 app.js**,从不调 `createReactApp`。因此:
 
 ### 版本一致性
 
-- 所有业务包与共享运行时必须用**相同 Taro monorepo 版本**编译。异步核 provider 会做协议版本校验(`__rtVersion`),不一致直接 throw。
-- react 全家桶(react/react-dom/react-reconciler/scheduler + @tarojs/react)版本由业务项目 node_modules 决定,产物 `runtime-manifest.json` 记录实际版本供排查。
-- `sharedRuntimeExtraPackages`(如某私有 runtime 插件)版本也记入 manifest 的 `extraPackageVersions` 字段——但**仅记录供人工排查,不做编译期硬 gate**(这些包版本差异未必出错,硬 gate 易误报;只有 react 全家桶 + 协议号做硬校验)。多业务包声明不同版本的同一 extra 包时不会自动拦截,需人工比对 manifest。
-- `sharedRuntimeSyncExtraPackages`(见下节)版本同样记入 manifest 的 `syncExtraPackageVersions` 字段,策略相同。
+- 所有业务包与共享运行时必须用相同 Taro monorepo 版本编译。运行时校验同步核与异步核的协议版本号（`__rtVersion`），不自动校验 React 或 extra 包的安装版本是否一致。
+- `runtime-manifest.json` 的 `packageVersionSource` 为 `project-root-node-modules`，表示下面三张版本表均读取业务项目根 `node_modules/<package>/package.json`。它们是根安装版本，不是子构建实际解析并打包版本；`sharedRuntimeWebpackChain` 中的 `resolve.alias`、嵌套依赖等可能使两者不同。
+- `reactFamilyVersions` 记录 React 全家桶的根安装版本；`extraPackageVersions` 与 `syncExtraPackageVersions` 分别记录异步、同步 extra 包的根安装版本。声明子路径时读取所属包根，读取不到的包省略。
+- 这些字段用于人工排查，不是自动兼容性结论。多业务包共用异步核时，应同时核对依赖版本与子构建的解析配置。
 
 ### extraPackages:同步核 vs 异步核选型(`sharedRuntimeSyncExtraPackages` vs `sharedRuntimeExtraPackages`)
 
@@ -187,6 +192,6 @@ native-components 包**没有 app.js**,从不调 `createReactApp`。因此:
 
 微信对单个分包(2MB)、总包(20MB,部分类目更高)有体积限制。共享运行时不做构建期体积检查——多业务子包 + shared-async 累积超限只会在**部署期**(开发者工具 / 上传 CLI)暴露。用外部工具兜底,构建期无信号。
 
-### plugin-mv 幂等
+### plugin-mv 覆盖语义
 
-Example 的 `plugin-mv/index.js` 在多业务包场景下对 `shared-async-v*` 做幂等处理:若宿主目标目录已存在且 async-provider.js 字节数一致(表明来自同版本 Taro 编译),跳过覆盖;不一致时告警不阻断,保留已存在版本。
+Example 的 `taro-project/plugin-mv/index.js` 与 `native-comp-project/plugin-mv/index.js` 在搬运产物时都会先删除宿主中已存在的 `shared-async-v*` 目录，再将本次编译产出的异步核目录移动过去（直接替换宿主现有版本）。因此后执行的业务包构建会替换先前的宿主异步核，需确保多业务包使用同一 Taro 运行时版本编译。

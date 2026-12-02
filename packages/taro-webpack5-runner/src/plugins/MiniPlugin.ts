@@ -74,6 +74,7 @@ export default class TaroMiniPlugin extends BaseMiniPlugin<MiniCombination, IOpt
   }
 
   applySubPackageIndiePlugin () {
+    this.options.combination.miniPlugin = this
     super.applySubPackageIndiePlugin()
     if (this.options.newBlended && this.subPackageIndiePlugin) {
       // 供主构建结束后的 buildSharedRuntime 读取 mainPackageRoots，把同步核拷进各自包含分包。
