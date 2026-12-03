@@ -1,0 +1,36 @@
+packages/taro-components-react/src/components/picker/hybrid-layout.ts
+  s_dec07192b1ecc2::t_014c204d4ad528 16,30-31,44
+  s_dec07192b1ecc2::t_53f84af800c5d9 1-15,17-29,32-43,45-67,71-72,78-82,84-85,87-88,90-93,102-103,106-125,138-150,152-153,155-156,158-201
+packages/taro-components-react/__tests__/picker-hybrid.spec.tsx
+  s_dec07192b1ecc2::t_014c204d4ad528 1,4,10,12-14,16-18,46-53,71,179-180,184
+  s_dec07192b1ecc2::t_661f5986614ea7 2-3,5-9,11,15,19-45,54-70,72-178,181-183,185-187
+packages/taro-components-react/__tests__/picker.spec.tsx
+  s_93f617844ff672::t_f781b68f3ad3d8 229-232
+packages/taro-components-react/src/components/picker/index.tsx
+  s_dec07192b1ecc2::t_53f84af800c5d9 20,224-225,986-994,1000-1003,1035-1036,1038-1047
+  s_dec07192b1ecc2::t_661f5986614ea7 1037
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.7",
+  "base_commit_sha": "f164dbe49e639db14166c616233d553fafda0410",
+  "prompts": {},
+  "sessions": {
+    "s_93f617844ff672": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a239dd-c87c-7523-b049-d3fae7e59e03",
+        "model": "GPT-6.2-Sol-joybuilder"
+      },
+      "human_author": "Muyouz <muyouz.233@gmail.com>"
+    },
+    "s_dec07192b1ecc2": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a21698-0464-7ea1-aca1-48120e45cf9a",
+        "model": "GPT-6.1-Sol-A-joybuilder"
+      },
+      "human_author": "Muyouz <muyouz.233@gmail.com>"
+    }
+  }
+}
