@@ -207,6 +207,50 @@ describe('Picker Component', () => {
       expect(screen.getByText('日期选择器')).toBeInTheDocument()
     })
 
+    it('keeps a controlled year-month selected when the engine rejects a slash date without a day', () => {
+      const NativeDate = global.Date
+      global.Date = new Proxy(NativeDate, {
+        construct (target, args, newTarget) {
+          // JavaScriptCore rejects YYYY/MM, whereas the Node test engine accepts it.
+          if (args.length === 1 && args[0] === '2026/04') return new NativeDate(NaN)
+          if (args.length === 0) return new NativeDate(2026, 11, 2)
+          return Reflect.construct(target, args, newTarget)
+        }
+      })
+      const onChange = jest.fn()
+      try {
+        const { container } = render(
+          <Picker mode="date" fields="month" lang="zh-CN" value="2026-04" start="1900-01-01" end="2026-12-02" onChange={onChange}>
+            打开年月
+          </Picker>
+        )
+        fireEvent.click(screen.getByText('打开年月'))
+        const selected = () => Array.from(container.querySelectorAll('.taro-picker__item--selected'), node => node.textContent)
+        expect(selected()).toEqual(['2026年', '04月'])
+        fireEvent.click(screen.getByText('取消'))
+        fireEvent.click(screen.getByText('打开年月'))
+        expect(selected()).toEqual(['2026年', '04月'])
+        fireEvent.click(screen.getByText('确定'))
+        expect(onChange).toHaveBeenCalledWith({ detail: { value: '2026-04' } })
+      } finally {
+        global.Date = NativeDate
+      }
+    })
+
+    it('positions the H5 month wheels before their first scroll event', () => {
+      const { container } = render(
+        <Picker mode="date" fields="month" lang="zh-CN" value="2026-04" start="1900-01-01" end="2026-12-02">
+          打开年月
+        </Picker>
+      )
+      fireEvent.click(screen.getByText('打开年月'))
+      const wheels = Array.from(container.querySelectorAll<HTMLElement>('.taro-picker__content'))
+      expect(wheels.map(wheel => wheel.scrollTop)).toEqual([126 * 34, 3 * 34])
+      wheels.forEach(wheel => fireEvent.scroll(wheel))
+      const selected = Array.from(container.querySelectorAll('.taro-picker__item--selected'), node => node.textContent)
+      expect(selected).toEqual(['2026年', '04月'])
+    })
+
     it('should handle different fields prop', () => {
       const dateData = createTestData.date()
 

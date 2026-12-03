@@ -140,3 +140,21 @@ npm run dev
 
 - 未来如需新增其它样式产物，只需在 `rollup.config.mjs` 的 `styleBundles` input 里添加入口文件即可。
 - 主包产物和类型完全不受影响。
+
+
+## Picker：Hybrid H5 iPhone Duo
+
+适配直接维护在 `src/components/picker/index.tsx`，窗口监听在同目录 `hybrid-layout.ts`，无需 UI 库包装。此处是 React/HTML Picker；业务使用 `@tarojs/components` 时，需由 H5 的 `useHtmlComponents` 路径解析到本组件。
+
+- 仅 `TARO_ENV=h5`、`window.jmfe.callNative` 可用，且 `JDHybridScreenPlugin.isFoldable` 成功返回 `isFoldable: true` 时启用。普通 H5、非折叠设备、桥失败/超时沿用原来的布局与安全区处理。
+- 首次缺桥探测有界退出；SDK 建议提前加载，之后窗口变化、`load` / `pageshow` 或新的 Picker 打开可再次探测，不持续轮询。在途期间收到的就绪/窗口事件会合并保留，当前请求失败或超时后只补一次重试；成功、明确非 Duo 或关闭后清除，不自行循环。请求失败/超时可重试，旧请求晚到不覆盖新请求，明确非 Duo 时同一订阅周期内不重复探测。
+- 已生效后，临时 0/无效尺寸只等待新尺寸，不清除最后有效窗口或切回原生安全区距离。
+- Picker 打开期间查询并监听折叠、屏幕和 DOM resize；窗口大小来自 DOM 的 CSS 视口，不取设备屏幕宽高，也不按旧设备尺寸将分屏窗口再对半。
+- 蒙层覆盖当前 WebView，面板高度限制在当前窗口；不隐藏/恢复原生导航或侧栏。
+- 底部占位用 `env(safe-area-inset-bottom, 0px)` 替代原生 `safeArea` 算出的距离，不重复叠加。容器已排除安全区域时，CSS env 为 0 是正常情况。
+- 已由业务处理安全区时，可设置 `--taro-picker-hybrid-safe-area-bottom: 0px`。
+- 非 H5 的 native/mini 行为、Picker 选值/取消回调和 `showPicker` / `hidePicker` ref 均保持原样。
+
+宿主需加载支持这些桥的 JSSDK（指南基础版本为 4.6.8，App 16.1.30），不由本组件新增 SDK 依赖。自绘导航栏局部遮挡仍由业务按需查询 `getReservedRegions`。
+
+自动测试覆盖环境隔离、共享订阅、异步失败与退出、窗口更新、原生安全区不回归、选值/取消与 ref；真实 Hybrid 容器上的折叠/旋转通知时序、底部 CSS 安全区和滚轮触摸仍须设备验证。源码改动需构建并接入消费方使用的 Taro 包后才生效。

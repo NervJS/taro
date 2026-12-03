@@ -17,6 +17,7 @@ import {
   verifyTime,
   verifyValue
 } from '../../utils'
+import { useHybridPickerViewport } from './hybrid-layout'
 import { PickerGroup } from './picker-group'
 
 // 定义 RegionData 类型，与 Taro 官方保持一致
@@ -219,6 +220,8 @@ const Picker = React.forwardRef<PickerRef, IProps>((props, ref) => {
     a11yTimeLimitColumnId: null,
     a11yTimeLimitNonce: 0
   })
+
+  const hybridViewport = useHybridPickerViewport(!state.hidden)
 
   // 安全区域底部距离
   const [safeAreaBottom, setSafeAreaBottom] = React.useState(0)
@@ -980,12 +983,24 @@ const Picker = React.forwardRef<PickerRef, IProps>((props, ref) => {
         {children}
       </View>
       {!state.hidden && (
-        <View className={classNames('taro-picker__overlay', `taro-picker__overlay--theme-${theme}`)}>
+        <View
+          className={classNames('taro-picker__overlay', `taro-picker__overlay--theme-${theme}`)}
+          style={hybridViewport ? {
+            width: `${hybridViewport.windowWidth}px`,
+            height: `${hybridViewport.windowHeight}px`,
+            right: 'auto',
+            bottom: 'auto'
+          } : undefined}
+        >
           <View className={clsMask} style={maskOverlayStyle} onClick={handleCancel} />
           <View
             className={clsSlider}
             style={{
               ...backgroundStyle,
+              ...(hybridViewport ? {
+                maxHeight: `${hybridViewport.windowHeight}px`,
+                overflowY: 'auto'
+              } : {})
             }}
           >
             <View className="taro-picker__hd" {...(backgroundStyle ? { style: backgroundStyle } : {})}>
@@ -1017,8 +1032,19 @@ const Picker = React.forwardRef<PickerRef, IProps>((props, ref) => {
               </View>
             </View>
             <View className="taro-picker__bd" {...(backgroundStyle ? { style: backgroundStyle } : {})}>{renderPickerGroup}</View>
-            {safeAreaBottom > 0 && (
-              <View className="taro-picker__bd" style={{ ...backgroundStyle, height: `${safeAreaBottom}px`, flex: 'none', overflow: 'visible' }} />
+            {(hybridViewport || safeAreaBottom > 0) && (
+              <View
+                className={classNames('taro-picker__bd', hybridViewport && 'taro-picker__safe-area')}
+                style={{
+                  ...backgroundStyle,
+                  // Hybrid 直接用 CSS 安全区，替代而非叠加原生安全区距离。
+                  height: hybridViewport
+                    ? 'var(--taro-picker-hybrid-safe-area-bottom, env(safe-area-inset-bottom, 0px))'
+                    : `${safeAreaBottom}px`,
+                  flex: 'none',
+                  overflow: 'visible'
+                }}
+              />
             )}
           </View>
         </View>

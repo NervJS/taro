@@ -670,7 +670,7 @@ export function PickerGroupDate(props: PickerGroupProps) {
   } = props
 
   const indicatorStyle = colors.lineColor ? getIndicatorStyle(colors.lineColor) : null
-  const [targetScrollTop, setTargetScrollTop] = React.useState(0)
+  const [targetScrollTop, setTargetScrollTop] = React.useState<number | undefined>(process.env.TARO_ENV === 'h5' ? undefined : 0)
   const [scrollIntoView, scrollToItemId] = usePickerItemScrollIntoView()
   const scrollViewRef = React.useRef<TaroScrollView>(null)
   const itemRefs = React.useRef<Array<TaroView | null>>([])
@@ -704,12 +704,19 @@ export function PickerGroupDate(props: PickerGroupProps) {
     itemHeightRef.current = calculateItemHeight(scrollViewRef.current, lengthScaleRatioRef.current, useMeasuredScaleRef.current)
   }, [range.length]) // 只在range长度变化时重新计算
 
-  // props 的 selectedIndex 变化：滚至对应项并短时标记程序化滚动（syncScrollFromPropsRef）
-  React.useEffect(() => {
-    if (scrollViewRef.current && range.length > 0 && !isTouchingRef.current) {
+  // H5 已有真实滚动节点；在首帧前定位，避免 ScrollView 从 0 动画经过错误高亮。
+  const usePositionEffect = process.env.TARO_ENV === 'h5' ? React.useLayoutEffect : React.useEffect
+  usePositionEffect(() => {
+    const wheel = scrollViewRef.current
+    if (wheel && range.length > 0 && !isTouchingRef.current) {
       syncScrollFromPropsRef.current = true
-      const baseValue = selectedIndex * itemHeightRef.current
-      setTargetScrollTopWithScale(setTargetScrollTop, baseValue, undefined, lengthScaleRatioRef.current)
+      if (process.env.TARO_ENV === 'h5') {
+        itemHeightRef.current = calculateItemHeight(wheel, 1)
+        wheel.scrollTop = selectedIndex * itemHeightRef.current
+      } else {
+        const baseValue = selectedIndex * itemHeightRef.current
+        setTargetScrollTopWithScale(setTargetScrollTop, baseValue, undefined, lengthScaleRatioRef.current)
+      }
       setCurrentIndex(selectedIndex)
       const tid = setTimeout(() => {
         syncScrollFromPropsRef.current = false
