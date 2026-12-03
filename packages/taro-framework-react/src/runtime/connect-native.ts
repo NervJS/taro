@@ -36,10 +36,11 @@ interface InitNativeComponentEntryParams {
   isNativeShared?: boolean
   pkgId?: string
   globalKey?: string
+  sharedRuntime?: Record<string, any>
 }
 
 function initNativeComponentEntry (params: InitNativeComponentEntryParams) {
-  const { R, ReactDOM, cb, isDefaultEntryDom = true, isNativeShared = false, pkgId, globalKey } = params
+  const { R, ReactDOM, cb, isDefaultEntryDom = true, isNativeShared = false, pkgId, globalKey, sharedRuntime } = params
   interface IEntryState {
     components: {
       compId: string
@@ -87,9 +88,9 @@ function initNativeComponentEntry (params: InitNativeComponentEntryParams) {
       if (isNativeShared && pkgId && globalKey) {
         // 共享运行时:多个 native-comp 业务包按 pkgId 独立存表,不占用 Current.app,
         // 也不覆盖单例 nativeComponentApp。createNativeComponentConfig 里按 pkgId 查回。
-        // 优先从 globalThis(node/主线程)拿;小程序端从 wx 全局对象(通过 globalThis.wx 访问)拿。
+        // 优先使用 loader 传入的共享对象；未传入时保留 globalThis/wx 查找。
         const g = globalThis as any
-        const shared = g[globalKey] || g.wx?.[globalKey]
+        const shared = sharedRuntime || g[globalKey] || g.wx?.[globalKey]
         if (shared) {
           shared.__nativeComponentApps = shared.__nativeComponentApps || {}
           shared.__nativeComponentApps[pkgId] = this
@@ -396,7 +397,7 @@ export function createH5NativeComponentConfig (
   return Component
 }
 
-export function createNativeComponentConfig (Component, react: typeof React, reactDOM, componentConfig) {
+export function createNativeComponentConfig (Component, react: typeof React, reactDOM, componentConfig, sharedRuntime?: Record<string, any>) {
   reactMeta.R = react
   h = react.createElement
   ReactDOM = reactDOM
@@ -408,7 +409,7 @@ export function createNativeComponentConfig (Component, react: typeof React, rea
   const resolveApp = () => {
     if (isNativeShared && pkgId && globalKey) {
       const g = globalThis as any
-      const shared = g[globalKey] || g.wx?.[globalKey]
+      const shared = sharedRuntime || g[globalKey] || g.wx?.[globalKey]
       return shared?.__nativeComponentApps?.[pkgId]
     }
     return isNewBlended ? nativeComponentApp : Current.app
@@ -419,7 +420,7 @@ export function createNativeComponentConfig (Component, react: typeof React, rea
   // 挂在 shared 上(每次 createNativeComponentConfig 覆盖,逻辑同一,幂等)。
   if (isNativeShared && pkgId && globalKey) {
     const g = globalThis as any
-    const shared = g[globalKey] || g.wx?.[globalKey]
+    const shared = sharedRuntime || g[globalKey] || g.wx?.[globalKey]
     if (shared && !shared.__flushNativeCompQueue) {
       shared.__flushNativeCompQueue = function () {
         const queue = shared.__nativeCompQueue || []
@@ -448,6 +449,7 @@ export function createNativeComponentConfig (Component, react: typeof React, rea
               isNativeShared: true,
               pkgId: pid,
               globalKey,
+              sharedRuntime: shared,
               cb: flushGroup,
             })
           }
@@ -491,6 +493,7 @@ export function createNativeComponentConfig (Component, react: typeof React, rea
           isNativeShared,
           pkgId,
           globalKey,
+          sharedRuntime,
         })
       }
     },
@@ -537,7 +540,7 @@ export function createNativeComponentConfig (Component, react: typeof React, rea
         // __nativeComponentApps[pkgId] 仍空 → resolveApp 返回 undefined。此处不崩,把 mount 请求
         // 连同 compId 排队到 shared.__nativeCompQueue;异步核 activate 完成后 flush(见 async-provider.js)。
         const g = globalThis as any
-        const shared = g[globalKey] || g.wx?.[globalKey]
+        const shared = sharedRuntime || g[globalKey] || g.wx?.[globalKey]
         if (shared) {
           shared.__nativeCompQueue = shared.__nativeCompQueue || []
           // 带上 compId,供 detached 在 flush 前把本条待挂请求出队(避免挂载已销毁组件)。
@@ -569,7 +572,7 @@ export function createNativeComponentConfig (Component, react: typeof React, rea
         // attached 里排的 mount 请求仍在 __nativeCompQueue 中——按 compId 出队,避免 flush 时
         // 挂载一个已销毁的组件(僵尸挂载)。无 app 可 unmount,出队即完成清理。
         const g = globalThis as any
-        const shared = g[globalKey] || g.wx?.[globalKey]
+        const shared = sharedRuntime || g[globalKey] || g.wx?.[globalKey]
         if (shared && shared.__nativeCompQueue) {
           shared.__nativeCompQueue = shared.__nativeCompQueue.filter(
             (it) => it.compId !== this.compId

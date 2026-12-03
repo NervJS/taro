@@ -1070,12 +1070,26 @@ export default class AsyncSubPackagePlugin {
     const uniqueAsyncRoots = this.asyncRules.length > 0
       ? new Set(this.usedAsyncRoots)
       : new Set(this.asyncRootMap.values())
+    const entries: { asyncRoot: string, jsAssets: string[] }[] = []
     for (const asyncRoot of uniqueAsyncRoots) {
       const jsAssets = getAsyncRootAssetNames(compilation.assets, asyncRoot)
         .filter(assetName => assetName !== `${asyncRoot}/${ASYNC_SUBPACKAGE_ENTRY}.js`)
         .sort()
       if (jsAssets.length === 0) continue
 
+      const entryPath = `${asyncRoot}/${ASYNC_SUBPACKAGE_ENTRY}`
+      const conflict = ['.js', configExt, templateExt]
+        .map(ext => entryPath + ext)
+        .find(assetName => Object.prototype.hasOwnProperty.call(compilation.assets, assetName))
+      if (conflict) {
+        compilation.errors.push(new Error(`[${PLUGIN_NAME}] 异步分包占位入口与已有产物冲突: ${conflict}，请使用未占用的分包路径。`))
+        return
+      }
+      entries.push({ asyncRoot, jsAssets })
+    }
+
+    // 所有入口先检查再写入，避免后续 root 冲突时已覆盖前面的产物。
+    for (const { asyncRoot, jsAssets } of entries) {
       // 微信 require.async 只能稳定加载 app.json 中注册过的分包页面入口。
       // 因此 asyncRoot 只注册 index 页面，index.js 再同步 require 真实 webpack async chunk，
       // 让 webpack JSONP runtime 完成 chunk 注册。

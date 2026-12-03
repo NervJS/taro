@@ -560,7 +560,7 @@ function buildDefineConstants (config: any): Record<string, any> {
     'process.env.FRAMEWORK': JSON.stringify(framework),
     'process.env.TARO_ENV': JSON.stringify(buildAdapter),
     'process.env.TARO_PLATFORM': JSON.stringify(process.env.TARO_PLATFORM || 'mini'),
-    'process.env.SUPPORT_TARO_POLYFILL': '"disabled"',
+    'process.env.SUPPORT_TARO_POLYFILL': config.env?.SUPPORT_TARO_POLYFILL || '"disabled"',
     'process.env.NODE_ENV': JSON.stringify(config.mode || 'production'),
     ENABLE_INNER_HTML: runtime.enableInnerHTML ?? true,
     ENABLE_ADJACENT_HTML: runtime.enableAdjacentHTML ?? false,

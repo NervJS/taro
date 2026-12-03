@@ -289,8 +289,8 @@ function install (shared, Current) {
   // Component()。同步核阶段无法建真描述符(reactDOM/framework 是占位),故返回占位描述符(形状完整、
   // 生命周期延迟转发),并把 record 登记到 shared.__nativeCompConfigs;异步核到位后 replay 用真身重建。
   shared.__nativeCompConfigs = shared.__nativeCompConfigs || []
-  fwPlaceholder.createNativeComponentConfig = function (Component, _react, _reactDom, componentConfig) {
-    var record = { Component: Component, config: componentConfig, realObj: null, pending: [] }
+  fwPlaceholder.createNativeComponentConfig = function (Component, _react, _reactDom, componentConfig, sharedRuntime) {
+    var record = { Component: Component, config: componentConfig, sharedRuntime: sharedRuntime, realObj: null, pending: [] }
     shared.__nativeCompConfigs.push(record)
     return makePlaceholderNativeComp(record, componentConfig, Component)
   }
@@ -304,7 +304,7 @@ function install (shared, Current) {
     records.forEach(function (record) {
       if (record.realObj) return
       record.realObj = realFramework.createNativeComponentConfig(
-        record.Component, shared.react, shared['react-dom'], record.config
+        record.Component, shared.react, shared['react-dom'], record.config, record.sharedRuntime
       )
       var pending = record.pending; record.pending = []
       pending.forEach(function (call) {
