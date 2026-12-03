@@ -176,7 +176,7 @@ export function resolveAsyncSubPackageRule (
 
 /**
  * 多个规则共享同一物理 root 时，容量必须跨规则统一统计。
- * 单目标直接归入该 root；多目标按估算体积降序做确定性装箱。
+ * 先计入固定目标容量，再将多目标 chunk 按估算体积降序做确定性装箱。
  */
 export function allocateAsyncChunksShared (
   rulesByIndex: Map<number, NormalizedAsyncSubPackageRule>,
@@ -193,7 +193,11 @@ export function allocateAsyncChunksShared (
   }
   const used = new Map<string, number>(Array.from(budget.keys()).map(root => [root, 0]))
 
-  const sorted = [...chunks].sort((a, b) => b.size - a.size || a.name.localeCompare(b.name))
+  const sorted = [...chunks].sort((a, b) => {
+    const aFixed = rulesByIndex.get(a.ruleIndex)!.roots.length === 1
+    const bFixed = rulesByIndex.get(b.ruleIndex)!.roots.length === 1
+    return Number(bFixed) - Number(aFixed) || b.size - a.size || a.name.localeCompare(b.name)
+  })
   for (const chunk of sorted) {
     const rule = rulesByIndex.get(chunk.ruleIndex)!
     if (rule.roots.length === 1) {

@@ -8,7 +8,7 @@
 
 **收益**：多个独立编译的业务包接入同一个宿主小程序时，共享同一份运行时，业务包体积各减约 200KB（Taro + React 运行时）。
 
-**适用**：微信小程序（weapp）、React 框架。其它平台 / 框架见下方「四、限制与报错」。
+**适用**：微信小程序（weapp）、React 框架、webpack5 编译器。`compiler` 可写为 `'webpack5'` 或 `{ type: 'webpack5' }`，缺省时使用 webpack5；Vite 不支持共享运行时。其它限制见下方「五、限制与报错」。
 
 ## 二、开启命令
 
@@ -140,6 +140,8 @@ export default {
 | `--shared-runtime-mode` 非 `split` | `--shared-runtime-mode 仅支持 "split"，收到 "xxx"。` |
 | 小程序插件（`--plugin`）模式 | `小程序插件（--plugin）模式不适用共享运行时（split 模式）…` |
 | 非小程序端（h5 / rn / harmony） | `--shared-runtime 当前仅支持小程序端…` |
+| 非 webpack5 编译器（如 Vite） | `--shared-runtime 当前仅支持 compiler: 'webpack5'…` |
+| 业务配置占用 `shared-async-v1` 保留目录 | 报出冲突 root 或页面路径，在分包编译前拒绝构建 |
 | 非 React 框架（vue3 / solid） | `--shared-runtime 当前仅支持 framework: 'react'…` |
 
 另：共享 native-component **不能放进宿主的 independent（独立）分包**（独立分包运行时隔离，拉不到异步核），构建期无法拦截，需接入方自行保证。

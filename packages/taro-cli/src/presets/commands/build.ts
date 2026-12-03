@@ -119,6 +119,15 @@ export default (ctx: IPluginContext) => {
           ))
           process.exit(1)
         }
+        const compilerConfig = config?.compiler ?? ctx.initialConfig.compiler ?? 'webpack5'
+        const compiler = typeof compilerConfig === 'object' ? compilerConfig.type : compilerConfig
+        if (compiler !== 'webpack5') {
+          console.log(chalk.red(
+            `--shared-runtime 当前仅支持 compiler: 'webpack5'，收到 "${compiler}"。` +
+            '请将 compiler 配为 webpack5，或去掉 --shared-runtime。'
+          ))
+          process.exit(1)
+        }
         // prerender 预渲染在 vm2 沙箱内同步执行 app.js，缺少微信小程序 require.async 与异步核激活能力，
         // 无法驱动共享运行时下的页面渲染，明确 fail-fast。
         const prerenderConfig = config?.prerender ?? (ctx.initialConfig as any)?.mini?.prerender

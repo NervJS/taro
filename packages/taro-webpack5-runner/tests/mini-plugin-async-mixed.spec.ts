@@ -36,3 +36,28 @@ describe('MiniPlugin.applyAsyncSubPackagePlugin mixed-config guard', () => {
       .toThrow(/mainPackageRoot 已废弃.*asyncSubPackages/)
   })
 })
+
+describe('reserved shared runtime root validation', () => {
+  const loadConfig = (sharedRuntime: boolean, content: any, modifyAppConfig?: (config: any) => void) => {
+    const fake = {
+      appEntry: '/project/src/app.ts',
+      compileFile () {},
+      getConfigFilePath: () => 'app.config',
+      filesConfig: { 'app.config': { content } },
+      options: { combination: { config: { sharedRuntime, modifyAppConfig } } },
+      isWeappSubPackageIndieEnabled: () => true,
+    } as any
+    return MiniPlugin.prototype.getAppConfig.call(fake)
+  }
+
+  test.each(['subPackages', 'subpackages'])('rejects conflicts after plugin changes (%s)', async (key) => {
+    await expect(loadConfig(true, { pages: ['pages/index/index'] }, config => {
+      config[key] = [{ root: 'shared-async-v1', pages: ['index'] }]
+    })).rejects.toThrow('shared-async-v1')
+  })
+
+  test('does not reserve the directory when shared runtime is disabled', async () => {
+    const content = { pages: [], subPackages: [{ root: 'shared-async-v1', pages: ['index'] }] }
+    await expect(loadConfig(false, content)).resolves.toBe(content)
+  })
+})

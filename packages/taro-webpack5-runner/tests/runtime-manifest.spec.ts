@@ -63,3 +63,42 @@ describe('runtime manifest package version provenance', () => {
     expect(compile.mock.calls[0][0].every(config => config.resolve.alias.react === aliasPath)).toBe(true)
   })
 })
+
+describe('shared runtime reserved output protection', () => {
+  it.each(['subPackages', 'subpackages'])('rejects an existing business root in %s before any output is written', async (key) => {
+    const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-root-conflict-'))
+    tempDirs.push(outputDir)
+    const appConfig = { pages: [], [key]: [{ root: SHARED_ASYNC_ROOT, pages: ['index'] }] }
+    const files = {
+      'app.json': JSON.stringify(appConfig),
+      [`${SHARED_ASYNC_ROOT}/index.js`]: 'Page({})',
+      [`${SHARED_ASYNC_ROOT}/index.json`]: '{"navigationBarTitleText":"business"}',
+      [`${SHARED_ASYNC_ROOT}/index.wxml`]: '<view>business</view>',
+    }
+    for (const [file, content] of Object.entries(files)) fs.outputFileSync(path.join(outputDir, file), content)
+    compile.mockImplementation((configs, callback) => {
+      configs.forEach(config => fs.ensureDirSync(config.output.path))
+      callback(null, { hasErrors: () => false })
+    })
+    await expect(buildSharedRuntime({ appPath: outputDir, outputDir, config: {} } as any)).rejects.toThrow(SHARED_ASYNC_ROOT)
+    expect(compile).not.toHaveBeenCalled()
+    for (const [file, content] of Object.entries(files)) expect(fs.readFileSync(path.join(outputDir, file), 'utf8')).toBe(content)
+  })
+
+  it('allows repeated builds of its own generated subpackage but rejects a conflicting source declaration', async () => {
+    const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-root-repeat-'))
+    tempDirs.push(outputDir)
+    fs.writeJSONSync(path.join(outputDir, 'app.json'), { pages: ['pages/index/index'] })
+    compile.mockImplementation((configs, callback) => {
+      configs.forEach(config => fs.ensureDirSync(config.output.path))
+      callback(null, { hasErrors: () => false })
+    })
+    const combination: any = { appPath: outputDir, outputDir, config: {} }
+    await buildSharedRuntime(combination)
+    await buildSharedRuntime(combination)
+    expect(compile).toHaveBeenCalledTimes(2)
+    combination.miniPlugin = { appConfig: { pages: [], subPackages: [{ root: SHARED_ASYNC_ROOT, pages: ['index'] }] } }
+    await expect(buildSharedRuntime(combination)).rejects.toThrow(SHARED_ASYNC_ROOT)
+    expect(compile).toHaveBeenCalledTimes(2)
+  })
+})

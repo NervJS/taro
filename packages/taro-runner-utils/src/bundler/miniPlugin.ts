@@ -23,7 +23,7 @@ import { SyncHook, SyncWaterfallHook } from 'tapable'
 import { normalizeAsyncSubPackageRules } from './asyncSubPackageConfig'
 import AsyncSubPackagePlugin from './asyncSubPackagePlugin'
 import { validatePrerenderPages } from './prerender'
-import { SHARED_ASYNC_ROOT } from './sharedRuntimeConstants'
+import { assertSharedRuntimeRootAvailable, SHARED_ASYNC_ROOT } from './sharedRuntimeConstants'
 import SubPackageIndiePlugin, { subPackageIndieCustomWrapperRootsKey } from './subPackageIndiePlugin'
 import { assertDeclaredPages } from './subpackagePageHelpers'
 import {
@@ -700,6 +700,7 @@ export abstract class BaseMiniPlugin<
     if (typeof modifyAppConfig === 'function') {
       await modifyAppConfig(appConfig)
     }
+    if (this.options.combination.config.sharedRuntime) assertSharedRuntimeRootAvailable(appConfig)
     if (!this.isWeappSubPackageIndieEnabled()) {
       const ignored = Array.isArray((appConfig as any).asyncSubPackages) && (appConfig as any).asyncSubPackages.length > 0
       if (ignored && !this.warnedIgnoredAsyncSubPackages) {
