@@ -10,8 +10,11 @@ export const env = {
 // Note: 该方法由 taro-plugin-platform-h5 实现
 // export const canIUse = /* @__PURE__ */ temporarilyNotSupport('canIUse')
 
-export function arrayBufferToBase64 (arrayBuffer: ArrayBuffer) {
-  return fromByteArray(arrayBuffer as Uint8Array)
+export function arrayBufferToBase64 (arrayBuffer: ArrayBuffer | ArrayBufferView) {
+  const bytes = ArrayBuffer.isView(arrayBuffer)
+    ? new Uint8Array(arrayBuffer.buffer, arrayBuffer.byteOffset, arrayBuffer.byteLength)
+    : new Uint8Array(arrayBuffer)
+  return fromByteArray(bytes)
 }
 
 export function base64ToArrayBuffer (base64: string) {

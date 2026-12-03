@@ -68,8 +68,8 @@ declare module '../../index' {
      * @see https://developers.weixin.qq.com/miniprogram/dev/api/base/wx.arrayBufferToBase64.html
      */
     arrayBufferToBase64 (
-      /** 要转换成 Base64 字符串的 ArrayBuffer 对象 */
-      buffer: ArrayBuffer,
+      /** 要转换成 Base64 字符串的 ArrayBuffer 对象或视图 */
+      buffer: ArrayBuffer | ArrayBufferView,
     ): string
 
     /**
