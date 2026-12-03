@@ -376,7 +376,9 @@ export function emptyDirectory(
       if (typeof item === 'string') {
         return targetPath.indexOf(item) >= 0
       }
-      item.lastIndex = 0
+      if (item.global || item.sticky) {
+        item.lastIndex = 0
+      }
       return item.test(targetPath)
     })
   const removeWithRetry = (remove: () => void) => {
