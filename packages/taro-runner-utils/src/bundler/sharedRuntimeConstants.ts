@@ -66,15 +66,16 @@ export function getSharedRuntimeGlobalObject (config: {
 /** 业务配置不得占用共享异步核目录，须在编译分包前检查最终配置。 */
 export function assertSharedRuntimeRootAvailable (appConfig: {
   pages?: string[]
+  components?: string[]
   subPackages?: Array<{ root: string }>
   subpackages?: Array<{ root: string }>
 }) {
   const roots = [...(appConfig.subPackages || []), ...(appConfig.subpackages || [])].map(sub => sub.root)
-  const conflict = [...roots, ...(appConfig.pages || [])].find(value => {
+  const conflict = [...roots, ...(appConfig.pages || []), ...(appConfig.components || [])].find(value => {
     const normalized = value.replace(/\\/g, '/').replace(/^\.\//, '').replace(/\/+/g, '/').replace(/\/$/, '')
     return normalized === SHARED_ASYNC_ROOT || normalized.startsWith(`${SHARED_ASYNC_ROOT}/`)
   })
   if (conflict) {
-    throw new Error(`[taro-shared] 业务配置占用了共享运行时保留目录 "${SHARED_ASYNC_ROOT}"：${conflict}。请修改业务页面或分包 root。`)
+    throw new Error(`[taro-shared] 业务配置占用了共享运行时保留目录 "${SHARED_ASYNC_ROOT}"：${conflict}。请修改业务页面、组件路径或分包 root。`)
   }
 }
