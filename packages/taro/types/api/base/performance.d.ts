@@ -59,7 +59,10 @@ declare module '../../index' {
   }
 
   /** 单条性能数据
-   * @supported weapp
+   *
+   * **注意**
+   *  - H5 端返回的是浏览器标准的性能数据，只保证包含 `entryType`、`name`、`startTime`、`duration`，不包含 `path` 等小程序专属字段
+   * @supported weapp, h5
    * @see https://developers.weixin.qq.com/miniprogram/dev/api/base/performance/PerformanceEntry.html
    */
   interface PerformanceEntry {
@@ -72,25 +75,25 @@ declare module '../../index' {
     /** 耗时 ms。仅对于表示阶段的指标有效。 */
     duration: number
     /** 页面路径。仅 render 和 navigation 类型指标有效。 */
-    path: string
+    path?: string
     /** 路由真正响应开始时间。仅 navigation 类型指标有效。 */
-    navigationStart: number
+    navigationStart?: number
     /** 路由详细类型，与小程序路由方法对应。仅 navigation 类型指标有效。 */
-    navigationType: string
+    navigationType?: string
     /** 分包名，主包表示为 APP。仅 evaluateScript 指标有效。 */
-    moduleName: string
+    moduleName?: string
     /** 注入文件列表。仅 evaluateScript 指标有效。 */
-    fileList: string[]
+    fileList?: string[]
     /** 渲染层代码注入完成时间。仅 firstRender 指标有效。 */
-    viewLayerReadyTime: number
+    viewLayerReadyTime?: number
     /** 首次渲染参数从逻辑层发出的时间。仅 firstRender 指标有效。 */
-    initDataSendTime: number
+    initDataSendTime?: number
     /** 首次渲染参数在渲染层收到的时间。仅 firstRender 指标有效。 */
-    initDataRecvTime: number
+    initDataRecvTime?: number
     /** 渲染层执行渲染开始时间。仅 firstRender 指标有效。 */
-    viewLayerRenderStartTime: number
+    viewLayerRenderStartTime?: number
     /** 渲染层执行渲染结束时间。仅 firstRender 指标有效。 */
-    viewLayerRenderEndTime: number
+    viewLayerRenderEndTime?: number
   }
 
   /** PerformanceObserver 对象，用于监听性能相关事件
@@ -141,16 +144,28 @@ declare module '../../index' {
 
   namespace PerformanceObserver {
     namespace observe {
-      interface Option {
+      /** 监听单个指标类型 */
+      interface TypeOption {
         /** 指标类型。不能和 entryTypes 同时使用。H5 端可传入 `supportedEntryTypes` 返回的任意类型 */
-        type?: keyof EntryType | (string & Record<never, never>)
-        /** 指标类型列表。不能和 type 同时使用。H5 端可传入 `supportedEntryTypes` 返回的任意类型 */
-        entryTypes?: (keyof EntryType | (string & Record<never, never>))[]
-        /** 是否同时接收监听开始前已缓冲的数据。仅 H5 支持，且仅对 `type` 生效
+        type: keyof EntryType | (string & Record<never, never>)
+        /** 不能和 type 同时使用 */
+        entryTypes?: never
+        /** 是否同时接收监听开始前已缓冲的数据。仅 H5 支持
          * @supported h5
          */
         buffered?: boolean
       }
+      /** 监听多个指标类型 */
+      interface EntryTypesOption {
+        /** 不能和 entryTypes 同时使用 */
+        type?: never
+        /** 指标类型列表。不能和 type 同时使用。H5 端可传入 `supportedEntryTypes` 返回的任意类型 */
+        entryTypes: (keyof EntryType | (string & Record<never, never>))[]
+        /** 仅能和 type 同时使用 */
+        buffered?: never
+      }
+      /** `type` 和 `entryTypes` 必须且只能传入其中一个 */
+      type Option = TypeOption | EntryTypesOption
       interface EntryType {
         /** 路由 */
         navigation

@@ -2,8 +2,8 @@ import Taro from '@tarojs/api'
 
 import { temporarilyNotSupport } from '../../utils'
 
-// Note: 浏览器返回的是标准的 PerformanceEntry（navigation、resource、paint 等），与小程序的指标结构不同
-const toTaroEntries = (entries?: PerformanceEntryList) => (entries || []) as unknown as Taro.PerformanceEntry[]
+// Note: 浏览器返回的是标准的 PerformanceEntry（navigation、resource、paint 等），不包含小程序专属字段
+const toTaroEntries = (entries?: PerformanceEntryList): Taro.PerformanceEntry[] => entries || []
 
 const isObserverSupported = () => typeof PerformanceObserver === 'function'
 
