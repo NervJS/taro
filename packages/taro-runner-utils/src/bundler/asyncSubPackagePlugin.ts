@@ -251,6 +251,7 @@ export default class AsyncSubPackagePlugin {
   private asyncChunkSourceRoots = new Map<string, Set<string>>()
   asyncRules: NormalizedAsyncSubPackageRule[] = []
   private usedAsyncRoots = new Set<string>()
+  private generatedAsyncSubPackages = new WeakSet<SubPackage>()
   private asyncChunkConsumers = new Map<string, string[]>()
   private asyncDependencyRuleCache = new WeakMap<any, NormalizedAsyncSubPackageRule | null | undefined>()
 
@@ -1064,6 +1065,7 @@ export default class AsyncSubPackagePlugin {
   private createAsyncRootEntries (compilation: any, RawSource: any) {
     const templateExt = this.miniPlugin.options.fileType.templ || '.wxml'
     const configExt = this.miniPlugin.options.fileType.config || '.json'
+    const subPackages = this.miniPlugin.appConfig?.subPackages || this.miniPlugin.appConfig?.subpackages || []
 
     // 多个 sourceRoot 可能指向同一个 asyncRoot；同一 asyncRoot 的 index 占位只需要生成一次。
     // 规则模式只生成真正被使用的 asyncRoot；legacy 模式保持“配置即生成”的旧行为。
@@ -1083,6 +1085,10 @@ export default class AsyncSubPackagePlugin {
         .find(assetName => Object.prototype.hasOwnProperty.call(compilation.assets, assetName))
       if (conflict) {
         compilation.errors.push(new Error(`[${PLUGIN_NAME}] 异步分包占位入口与已有产物冲突: ${conflict}，请使用未占用的分包路径。`))
+        return
+      }
+      if (this.asyncRules.length > 0 && subPackages.some(item => item?.root === asyncRoot && !this.generatedAsyncSubPackages.has(item))) {
+        compilation.errors.push(new Error(`[${PLUGIN_NAME}] 异步分包目标 root "${asyncRoot}" 与已有业务分包冲突，请使用未占用的分包路径。`))
         return
       }
       entries.push({ asyncRoot, jsAssets })
@@ -1259,7 +1265,10 @@ export default class AsyncSubPackagePlugin {
         ? new Set(this.usedAsyncRoots)
         : new Set(this.asyncRootMap.values())
       for (const asyncRoot of asyncRoots) {
-        news.push({ root: asyncRoot, pages: [ASYNC_SUBPACKAGE_ENTRY], independent: false })
+        const subPackage: SubPackage = { root: asyncRoot, pages: [ASYNC_SUBPACKAGE_ENTRY], independent: false }
+        // 仅豁免本插件生成的声明；业务重新声明相同 root 时仍需报错。
+        this.generatedAsyncSubPackages.add(subPackage)
+        news.push(subPackage)
       }
       const mergedMap = new Map<string, SubPackage>()
       for (const item of [...exist, ...news]) {

@@ -2,7 +2,7 @@ import { describe, expect, test } from 'vitest'
 
 import SubPackageIndiePlugin from '../src/plugins/SubPackageIndiePlugin'
 
-function createPlugin (appConfig: any) {
+function createPlugin (appConfig: any, sharedRuntime = false) {
   const miniPlugin: any = {
     appConfig,
     nativeComponents: new Map(),
@@ -11,7 +11,7 @@ function createPlugin (appConfig: any) {
       sourceDir: '/tmp/taro-indie',
       fileType: { style: '.wxss', templ: '.wxml', config: '.json' },
       logger: { quiet: true },
-      combination: { config: {} },
+      combination: { config: { sharedRuntime } },
     },
   }
   return new SubPackageIndiePlugin(miniPlugin)
@@ -50,17 +50,34 @@ describe('SubPackageIndiePlugin main compatibility', () => {
     expect(roots).toEqual([{ sourceRoot: 'pages/index', asyncRoot: 'pages/sub1-async' }])
   })
 
-  test('rejects the shared runtime reserved root for legacy config', () => {
+  test.each([
+    { position: 'main', sharedRuntime: false },
+    { position: 'sub', sharedRuntime: false },
+    { position: 'main', sharedRuntime: true },
+    { position: 'sub', sharedRuntime: true },
+  ])('gates the legacy $position reserved root on sharedRuntime=$sharedRuntime', ({ position, sharedRuntime }) => {
     const plugin = createPlugin({
       pages: ['pages/index/index'],
       subPackageIndie: [
         {
-          mainPackageRoot: 'pages/index/index',
-          subPackageRoots: [{ path: 'pages/sub1/index', asyncSubPackage: { asyncRoot: 'shared-async-v1' } }],
+          mainPackageRoot: position === 'main'
+            ? { path: 'pages/index/index', asyncSubPackage: { asyncRoot: 'shared-async-v1' } }
+            : 'pages/index/index',
+          subPackageRoots: position === 'sub'
+            ? [{ path: 'pages/sub1/index', asyncSubPackage: { asyncRoot: 'shared-async-v1' } }]
+            : [],
         },
       ],
-    })
-    expect(() => plugin.getSubPackageIndieConfigs()).toThrow(/shared-async-v1/)
+    }, sharedRuntime)
+    if (sharedRuntime) {
+      expect(() => plugin.getSubPackageIndieConfigs()).toThrow(/shared-async-v1/)
+    } else {
+      const sourceRoot = position === 'main' ? 'pages/index' : 'pages/sub1'
+      expect(Array.from(plugin.getAsyncSubPackageRootMap())).toEqual([[sourceRoot, 'shared-async-v1']])
+      expect(plugin.getAsyncSubPackageRuntimeRoots()).toEqual([
+        { sourceRoot: 'pages/index', asyncRoot: 'shared-async-v1' },
+      ])
+    }
   })
 
   test('still rejects a RegExp path or array asyncRoot under a main root', () => {

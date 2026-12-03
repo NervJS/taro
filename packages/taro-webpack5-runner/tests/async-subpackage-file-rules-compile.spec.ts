@@ -21,7 +21,7 @@ afterAll(() => {
   for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true })
 })
 
-function createFixture () {
+function createFixture (nestedPage = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-async-file-'))
   tempDirs.push(dir)
   const write = (relative: string, content: string) => {
@@ -30,7 +30,10 @@ function createFixture () {
     fs.writeFileSync(file, content)
   }
 
-  write('pages/sub1/index.js', `export function load () { return Promise.all([import('./only1'), import('../../components/heavy/index')]) }\n`)
+  const sub1Page = nestedPage ? 'pages/sub1/detail/index' : 'pages/sub1/index'
+  const only1Request = nestedPage ? '../only1' : './only1'
+  const heavyRequest = nestedPage ? '../../../components/heavy/index' : '../../components/heavy/index'
+  write(`${sub1Page}.js`, `export function load () { return Promise.all([import('${only1Request}'), import('${heavyRequest}')]) }\n`)
   write('pages/sub2/index.js', `export function load () { return Promise.all([import('./only2'), import('../../components/heavy/index')]) }\n`)
   write('pages/sub1/only1.js', `import './only1.css'\nexport const MARK = 'only1'\nexport default 'only1'\n`)
   write('pages/sub1/only1.css', '.only1 { color: red; }\n')
@@ -50,15 +53,16 @@ function createRules () {
   ])
 }
 
-function compile (only1Root = 'pages/sub1-async'): Promise<{ assets: Record<string, string>, errors: string[], appJson: any }> {
-  const fixtureDir = createFixture()
+function compile (only1Root = 'pages/sub1-async', nestedPage = false): Promise<{ assets: Record<string, string>, errors: string[], appJson: any }> {
+  const fixtureDir = createFixture(nestedPage)
+  const sub1Page = nestedPage ? 'pages/sub1/detail/index' : 'pages/sub1/index'
   const cacheGroups: any = {
     common: { chunks: 'all', minChunks: 2, name: 'common' },
   }
   const appConfig = {
     pages: [],
     subPackages: [
-      { root: 'pages/sub1', pages: ['index'] },
+      { root: 'pages/sub1', pages: [nestedPage ? 'detail/index' : 'index'] },
       { root: 'pages/sub2', pages: ['index'] },
     ],
   }
@@ -71,7 +75,7 @@ function compile (only1Root = 'pages/sub1-async'): Promise<{ assets: Record<stri
       cache: false,
       devtool: false,
       entry: {
-        'pages/sub1/index': path.join(fixtureDir, 'pages/sub1/index.js'),
+        [sub1Page]: path.join(fixtureDir, `${sub1Page}.js`),
         'pages/sub2/index': path.join(fixtureDir, 'pages/sub2/index.js'),
       },
       output: {
@@ -99,8 +103,8 @@ function compile (only1Root = 'pages/sub1-async'): Promise<{ assets: Record<stri
     compiler.hooks.thisCompilation.tap('BusinessPageAssets', (compilation: any) => {
       compilation.hooks.processAssets.tap({ name: 'BusinessPageAssets', stage: 0 }, () => {
         const { RawSource } = webpack.sources
-        compilation.emitAsset('pages/sub1/index.json', new RawSource('{"navigationBarTitleText":"Business page"}'))
-        compilation.emitAsset('pages/sub1/index.wxml', new RawSource('<view>Business page</view>'))
+        compilation.emitAsset(`${sub1Page}.json`, new RawSource('{"navigationBarTitleText":"Business page"}'))
+        compilation.emitAsset(`${sub1Page}.wxml`, new RawSource('<view>Business page</view>'))
       })
     })
 
@@ -157,6 +161,50 @@ describe('async subpackage file rules', () => {
     expect(assets['pages/sub1/index.js']).toContain('webpackBootstrap')
     expect(assets['pages/sub1/index.json']).toBe('{"navigationBarTitleText":"Business page"}')
     expect(assets['pages/sub1/index.wxml']).toBe('<view>Business page</view>')
+  })
+
+  test('rejects a rule targeting a business root with a nested page', async () => {
+    const { assets, errors, appJson } = await compile('pages/sub1', true)
+    expect(errors.some(error => error.includes('pages/sub1') && error.includes('业务分包'))).toBe(true)
+    expect(assets['pages/sub1/index.js']).toBeUndefined()
+    expect(assets['pages/sub1/detail/index.js']).toContain('webpackBootstrap')
+    expect(appJson.subPackages.find((item: any) => item.root === 'pages/sub1').pages).toEqual(['detail/index'])
+  })
+
+  test('distinguishes generated registrations from later business declarations of the same root', () => {
+    const miniPlugin: any = {
+      appConfig: { subPackages: [] },
+      appEntry: '/fixture/app.js',
+      options: { fileType: {} },
+      hooks: { afterGenerateFiles: new SyncHook(['compilation']) },
+      getConfigFilePath: () => '/fixture/app.json',
+    }
+    const plugin = new AsyncSubPackagePlugin(miniPlugin)
+    const rules = normalizeAsyncSubPackageRules([{ test: 'feature', root: 'async-a' }])
+    plugin.updateAsyncRules(rules)
+    plugin.apply()
+    const { RawSource } = webpack.sources
+    const createCompilation = () => ({
+      assets: { 'async-a/chunk.js': new RawSource('chunk') } as Record<string, any>,
+      errors: [] as Error[],
+    })
+    for (let round = 0; round < 2; round++) {
+      plugin.updateAsyncRules(rules)
+      ;(plugin as any).usedAsyncRoots.add('async-a')
+      const compilation = createCompilation()
+      // 真实构建先登记分包，再生成占位入口；下一轮可能复用这些配置对象。
+      miniPlugin.hooks.afterGenerateFiles.call(compilation)
+      ;(plugin as any).createAsyncRootEntries(compilation, RawSource)
+      expect(compilation.errors).toEqual([])
+      expect(compilation.assets['async-a/index.js'].source()).toBe("require('./chunk.js')")
+      expect(miniPlugin.appConfig.subPackages).toEqual([{ root: 'async-a', pages: ['index'], independent: false }])
+    }
+    miniPlugin.appConfig = { subPackages: [{ root: 'async-a', pages: ['detail/index'] }] }
+    const compilation = createCompilation()
+    miniPlugin.hooks.afterGenerateFiles.call(compilation)
+    ;(plugin as any).createAsyncRootEntries(compilation, RawSource)
+    expect(compilation.errors[0]?.message).toMatch(/async-a.*业务分包/)
+    expect(compilation.assets['async-a/index.js']).toBeUndefined()
   })
 
   test.each(['.js', '.json', '.wxml'])('preserves all entries when a placeholder %s path is occupied', (extension) => {
