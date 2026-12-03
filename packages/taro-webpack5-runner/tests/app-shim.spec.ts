@@ -439,3 +439,17 @@ describe('blended 无参 onLaunch 重放不污染已就位路由（useRouter().p
   })
 })
 
+describe('native shared reference forwarding', () => {
+  it('preserves the host reference through placeholder descriptor replay', () => {
+    const shared: any = {}
+    install(shared, { app: null })
+    const hostShared = { __nativeComponentApps: {} }
+    const config = { isNativeShared: true, pkgId: 'pkg', globalKey: 'shared' }
+    const Component = () => null
+    shared['@tarojs/plugin-framework-react/dist/runtime'].createNativeComponentConfig(Component, null, null, config, hostShared)
+    const factory = vi.fn((...args: any[]) => ({ args }))
+    shared.__replayNativeCompConfigs({ createNativeComponentConfig: factory })
+    expect(factory.mock.calls[0][4]).toBe(hostShared)
+    expect(factory.mock.calls[0][3]).toBe(config)
+  })
+})

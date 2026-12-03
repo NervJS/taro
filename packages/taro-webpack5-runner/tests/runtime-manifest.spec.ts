@@ -1,7 +1,10 @@
 import os from 'node:os'
 import path from 'node:path'
+import vm from 'node:vm'
 
 import { fs } from '@tarojs/helper'
+import { getMiniDefineConstants } from '@tarojs/runner-utils/bundler/utils'
+import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { buildSharedRuntime } from '../src/shared-runtime/build-shared-runtime'
@@ -165,5 +168,52 @@ describe('direct shared runtime build disk config validation', () => {
     const combination = setup({ subPackages: [generatedDeclaration], subpackages: [generatedDeclaration] })
     await expect(buildSharedRuntime(combination)).rejects.toThrow(SHARED_ASYNC_ROOT)
     expect(compile).not.toHaveBeenCalled()
+  })
+})
+
+describe('split runtime polyfill configuration', () => {
+  it.each([undefined, '"disabled"', '"Array.includes"'])('keeps the main build polyfill contract (%s)', async (support) => {
+    const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-polyfill-test-'))
+    tempDirs.push(outputDir)
+    const env = support === undefined ? {} : { SUPPORT_TARO_POLYFILL: support }
+    const expected = Object.assign({}, ...getMiniDefineConstants({ env: { ...env } }))['process.env.SUPPORT_TARO_POLYFILL']
+    const captured: Record<string, any>[] = []
+    compile.mockImplementation((configs, callback) => {
+      configs.forEach(config => fs.ensureDirSync(config.output.path))
+      callback(null, { hasErrors: () => false })
+    })
+    await buildSharedRuntime({
+      appPath: outputDir,
+      outputDir,
+      config: {
+        env,
+        sharedRuntimeWebpackChain (chain: any) { captured.push(chain.plugin('define').get('args')[0]) },
+      }
+    } as any)
+    expect(captured).toHaveLength(2)
+    for (const constants of captured) {
+      expect(constants['process.env.SUPPORT_TARO_POLYFILL']).toBe(expected)
+      const installer = vi.fn()
+      const module = { exports: {} }
+      const code = transformSync(fs.readFileSync(path.resolve(__dirname, '../../taro-runtime/src/polyfill/index.ts'), 'utf8'), {
+        loader: 'ts',
+        format: 'cjs',
+        target: 'node18',
+        define: {
+          'process.env.SUPPORT_TARO_POLYFILL': constants['process.env.SUPPORT_TARO_POLYFILL'],
+          'process.env.TARO_PLATFORM': '"mini"',
+        },
+      }).code
+      vm.runInNewContext(code, {
+        module,
+        exports: module.exports,
+        require: (name: string) => {
+          if (name === '@tarojs/shared') return { isObject: () => false }
+          if (name === './array') return { handleArrayIncludesPolyfill: installer }
+          return {}
+        }
+      })
+      expect(installer).toHaveBeenCalledTimes(support === '"Array.includes"' ? 1 : 0)
+    }
   })
 })

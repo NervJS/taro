@@ -50,7 +50,7 @@ function createRules () {
   ])
 }
 
-function compile (): Promise<{ assets: Record<string, string>, errors: string[], appJson: any }> {
+function compile (only1Root = 'pages/sub1-async'): Promise<{ assets: Record<string, string>, errors: string[], appJson: any }> {
   const fixtureDir = createFixture()
   const cacheGroups: any = {
     common: { chunks: 'all', minChunks: 2, name: 'common' },
@@ -96,6 +96,13 @@ function compile (): Promise<{ assets: Record<string, string>, errors: string[],
       plugins: [new MiniCssExtractPlugin({ filename: '[name].wxss' })],
     })
     compiler.outputFileSystem = createFsFromVolume(new Volume())
+    compiler.hooks.thisCompilation.tap('BusinessPageAssets', (compilation: any) => {
+      compilation.hooks.processAssets.tap({ name: 'BusinessPageAssets', stage: 0 }, () => {
+        const { RawSource } = webpack.sources
+        compilation.emitAsset('pages/sub1/index.json', new RawSource('{"navigationBarTitleText":"Business page"}'))
+        compilation.emitAsset('pages/sub1/index.wxml', new RawSource('<view>Business page</view>'))
+      })
+    })
 
     const filesConfig: any = { app: { content: { ...appConfig } } }
     const miniPlugin: any = {
@@ -113,7 +120,9 @@ function compile (): Promise<{ assets: Record<string, string>, errors: string[],
     }
 
     const plugin = new AsyncSubPackagePlugin(miniPlugin)
-    plugin.updateAsyncRules(createRules())
+    const rules = createRules()
+    rules[0].roots = [only1Root]
+    plugin.updateAsyncRules(rules)
     plugin.updateAsyncRuntimeRoots([
       { sourceRoot: '', asyncRoot: 'pages/sub1-async' },
       { sourceRoot: '', asyncRoot: 'pages/sub2-async' },
@@ -142,6 +151,30 @@ function jsAssets (assets: Record<string, string>, marker: string): string[] {
 }
 
 describe('async subpackage file rules', () => {
+  test('rejects an async placeholder that would replace an existing business page', async () => {
+    const { assets, errors } = await compile('pages/sub1')
+    expect(errors.some(error => error.includes('pages/sub1/index.js'))).toBe(true)
+    expect(assets['pages/sub1/index.js']).toContain('webpackBootstrap')
+    expect(assets['pages/sub1/index.json']).toBe('{"navigationBarTitleText":"Business page"}')
+    expect(assets['pages/sub1/index.wxml']).toBe('<view>Business page</view>')
+  })
+
+  test.each(['.js', '.json', '.wxml'])('preserves all entries when a placeholder %s path is occupied', (extension) => {
+    const plugin = new AsyncSubPackagePlugin({ options: { fileType: {} } } as any)
+    plugin.updateAsyncRootMap(new Map([['a', 'async-a'], ['b', 'async-b']]))
+    const { RawSource } = webpack.sources
+    const occupiedPath = `async-b/index${extension}`
+    const original = new RawSource('business asset')
+    const compilation = {
+      assets: { 'async-a/chunk.js': new RawSource('a'), 'async-b/chunk.js': new RawSource('b'), [occupiedPath]: original },
+      errors: [] as Error[],
+    }
+    ;(plugin as any).createAsyncRootEntries(compilation, RawSource)
+    expect(compilation.errors[0]?.message).toContain(occupiedPath)
+    expect(compilation.assets[occupiedPath]).toBe(original)
+    expect(compilation.assets['async-a/index.js']).toBeUndefined()
+  })
+
   test('routes each file rule to its own asyncRoot', async () => {
     const { assets, errors } = await compile()
     expect(errors).toEqual([])

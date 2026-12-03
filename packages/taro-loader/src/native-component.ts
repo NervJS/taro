@@ -43,6 +43,9 @@ export default function (this: webpack.LoaderContext<any>, source: string, map?:
     return res + `import '${item}'\n`
   }, '')
   const { globalObject } = this._compilation?.outputOptions || { globalObject: 'wx' }
+  const sharedRuntimeArg = options.sharedRuntime
+    ? `, ${globalObject}[${JSON.stringify(options.sharedRuntimeGlobalKey)}]`
+    : ''
 
   const prerender = `
 if (typeof PRERENDER !== 'undefined') {
@@ -54,7 +57,7 @@ import { createNativeComponentConfig } from '${creatorLocation}'
 ${importFrameworkStatement}
 var component = require(${stringify(componentPath)}).default
 var config = ${configString};
-var taroOption = createNativeComponentConfig(component, ${frameworkArgs})
+var taroOption = createNativeComponentConfig(component, ${frameworkArgs}${sharedRuntimeArg})
 if (component && component.behaviors) {
   taroOption.${behaviorsName} = (taroOption.${behaviorsName} || []).concat(component.behaviors)
 }
