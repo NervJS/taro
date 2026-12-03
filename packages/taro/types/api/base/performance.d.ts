@@ -66,34 +66,34 @@ declare module '../../index' {
    * @see https://developers.weixin.qq.com/miniprogram/dev/api/base/performance/PerformanceEntry.html
    */
   interface PerformanceEntry {
-    /** 指标类型。H5 端为浏览器标准类型，如 `navigation`、`resource`、`paint` 等 */
-    entryType: keyof PerformanceEntry.EntryType | (string & Record<never, never>)
-    /** 指标名称。H5 端为浏览器标准名称，如 `first-contentful-paint`、资源地址等 */
-    name: keyof PerformanceEntry.EntryName | (string & Record<never, never>)
+    /** 指标类型 */
+    entryType: keyof PerformanceEntry.EntryType
+    /** 指标名称 */
+    name: keyof PerformanceEntry.EntryName
     /** 开始时间，不同指标的具体含义会有差异 */
     startTime: number
     /** 耗时 ms。仅对于表示阶段的指标有效。 */
     duration: number
     /** 页面路径。仅 render 和 navigation 类型指标有效。 */
-    path?: string
+    path: string
     /** 路由真正响应开始时间。仅 navigation 类型指标有效。 */
-    navigationStart?: number
+    navigationStart: number
     /** 路由详细类型，与小程序路由方法对应。仅 navigation 类型指标有效。 */
-    navigationType?: string
+    navigationType: string
     /** 分包名，主包表示为 APP。仅 evaluateScript 指标有效。 */
-    moduleName?: string
+    moduleName: string
     /** 注入文件列表。仅 evaluateScript 指标有效。 */
-    fileList?: string[]
+    fileList: string[]
     /** 渲染层代码注入完成时间。仅 firstRender 指标有效。 */
-    viewLayerReadyTime?: number
+    viewLayerReadyTime: number
     /** 首次渲染参数从逻辑层发出的时间。仅 firstRender 指标有效。 */
-    initDataSendTime?: number
+    initDataSendTime: number
     /** 首次渲染参数在渲染层收到的时间。仅 firstRender 指标有效。 */
-    initDataRecvTime?: number
+    initDataRecvTime: number
     /** 渲染层执行渲染开始时间。仅 firstRender 指标有效。 */
-    viewLayerRenderStartTime?: number
+    viewLayerRenderStartTime: number
     /** 渲染层执行渲染结束时间。仅 firstRender 指标有效。 */
-    viewLayerRenderEndTime?: number
+    viewLayerRenderEndTime: number
   }
 
   /** PerformanceObserver 对象，用于监听性能相关事件
@@ -101,8 +101,8 @@ declare module '../../index' {
    * @see https://developers.weixin.qq.com/miniprogram/dev/api/base/performance/PerformanceObserver.html
    */
   interface PerformanceObserver {
-    /** 获取当前支持的所有性能指标类型 */
-    supportedEntryTypes: string[]
+    /** 获取当前支持的所有性能指标类型。H5 端为浏览器支持的类型名称 */
+    supportedEntryTypes: PerformanceEntry[]
     /** 停止监听
      * @supported weapp, h5
      * @see https://developers.weixin.qq.com/miniprogram/dev/api/base/performance/PerformanceObserver.disconnect.html
@@ -299,6 +299,7 @@ declare module '../../index' {
      *  - 目前，当开启代码 [按需注入](https://developers.weixin.qq.com/miniprogram/dev/framework/ability/lazyload.html) `时，evaluateScript` 将仅包含公有部分代码，页面和组件的代码注入的时间会包含在 `firstRender` 中（因为页面和组件的代码注入过程成为了首次渲染过程的一部分）。因此开启按需注入后，脚本耗时降低，渲染时间提高属于正常现象，优化效果可以关注整体启动耗时（`appLaunch`）来评估。
      *  - `firstPaint` 和 `firstContentfulPaint` 指标在开启 `vconsole` 的情况下，由于绘制 `vconsoel` 的面板，会导致数据提前。
      *  - H5 端基于浏览器 [Performance API](https://developer.mozilla.org/zh-CN/docs/Web/API/Performance) 实现，返回的是浏览器标准的性能数据（如 `navigation`、`resource`、`paint` 等类型），与小程序的指标类型不同；可通过 `supportedEntryTypes` 获取当前浏览器支持的类型。浏览器不支持 `PerformanceObserver` 时，监听器不会收到任何数据。
+     *  - H5 公共入口的专用类型可通过 `@tarojs/taro-h5/types/h5` 启用，也可从 `@tarojs/taro-h5` 导入同名函数。
      * @supported weapp, tt, h5
      * @example
      * ```tsx

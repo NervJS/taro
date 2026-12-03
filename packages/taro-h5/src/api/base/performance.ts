@@ -2,16 +2,17 @@ import Taro from '@tarojs/api'
 
 import { temporarilyNotSupport } from '../../utils'
 
-// Note: 浏览器返回的是标准的 PerformanceEntry（navigation、resource、paint 等），不包含小程序专属字段
-const toTaroEntries = (entries?: PerformanceEntryList): Taro.PerformanceEntry[] => entries || []
+import type { H5Performance, H5PerformanceObserver } from '../../../types/performance'
+
+export type { H5Performance, H5PerformanceObserver } from '../../../types/performance'
 
 const isObserverSupported = () => typeof PerformanceObserver === 'function'
 
-class TaroH5PerformanceObserver implements Taro.PerformanceObserver {
+class TaroH5PerformanceObserver implements H5PerformanceObserver {
   // 浏览器不支持 PerformanceObserver 时为空，observe 与 disconnect 不做任何处理
   private _observer?: PerformanceObserver
 
-  constructor (callback: TaroGeneral.TFunc) {
+  constructor (callback: PerformanceObserverCallback) {
     if (isObserverSupported()) {
       this._observer = new PerformanceObserver(callback)
     }
@@ -31,21 +32,21 @@ class TaroH5PerformanceObserver implements Taro.PerformanceObserver {
   }
 }
 
-class TaroH5Performance implements Taro.Performance {
-  createObserver (callback: TaroGeneral.TFunc): Taro.PerformanceObserver {
+class TaroH5Performance implements H5Performance {
+  createObserver (callback: PerformanceObserverCallback) {
     return new TaroH5PerformanceObserver(callback)
   }
 
   getEntries () {
-    return toTaroEntries(window.performance?.getEntries?.())
+    return window.performance?.getEntries?.() || []
   }
 
   getEntriesByName (name: string, entryType?: string) {
-    return toTaroEntries(window.performance?.getEntriesByName?.(name, entryType))
+    return window.performance?.getEntriesByName?.(name, entryType) || []
   }
 
   getEntriesByType (entryType: string) {
-    return toTaroEntries(window.performance?.getEntriesByType?.(entryType))
+    return window.performance?.getEntriesByType?.(entryType) || []
   }
 
   // Note: 浏览器只限制 resource 类型性能数据的缓冲区大小
@@ -62,7 +63,7 @@ export const reportPerformance = /* @__PURE__ */ temporarilyNotSupport('reportPe
 /**
  * 获取当前页面性能相关的信息，基于浏览器 Performance API 实现
  */
-export const getPerformance: typeof Taro.getPerformance = () => {
+export const getPerformance = (): H5Performance => {
   performanceInstance ||= new TaroH5Performance()
   return performanceInstance
 }

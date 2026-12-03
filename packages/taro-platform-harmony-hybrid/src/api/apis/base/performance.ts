@@ -92,7 +92,7 @@ class Performance implements Taro.Performance {
       }
     }
     const performanceObserver: Taro.PerformanceObserver = {
-      supportedEntryTypes: [result.entryType],
+      supportedEntryTypes: [result],
       disconnect,
       observe,
     }
