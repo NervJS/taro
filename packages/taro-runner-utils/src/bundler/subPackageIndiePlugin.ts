@@ -393,7 +393,7 @@ export default class SubPackageIndiePlugin {
         disableRecursiveComponentRoots.add(mainParsed.path)
       }
       if (mainParsed.asyncRoot) {
-        if (mainParsed.asyncRoot === SHARED_ASYNC_ROOT) {
+        if (this.options.combination?.config?.sharedRuntime && mainParsed.asyncRoot === SHARED_ASYNC_ROOT) {
           throw new Error(`[taro asyncSubPackage] asyncRoot "${mainParsed.asyncRoot}" 与框架保留目录冲突，请换一个目录名`)
         }
         asyncSubPackageRootMap.set(mainParsed.path, mainParsed.asyncRoot)
@@ -404,7 +404,7 @@ export default class SubPackageIndiePlugin {
           disableRecursiveComponentRoots.add(sub.path)
         }
         if (sub.asyncRoot) {
-          if (sub.asyncRoot === SHARED_ASYNC_ROOT) {
+          if (this.options.combination?.config?.sharedRuntime && sub.asyncRoot === SHARED_ASYNC_ROOT) {
             throw new Error(`[taro asyncSubPackage] asyncRoot "${sub.asyncRoot}" 与框架保留目录冲突，请换一个目录名`)
           }
           asyncSubPackageRootMap.set(sub.path, sub.asyncRoot)
