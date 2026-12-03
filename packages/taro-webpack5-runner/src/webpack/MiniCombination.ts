@@ -1,3 +1,6 @@
+import { createHash } from 'node:crypto'
+import path from 'node:path'
+
 import {
   applyMiniCombinationProcess,
   getMiniAliasConfig,
@@ -72,6 +75,11 @@ export class MiniCombination extends Combination<IMiniBuildConfig> {
   }
 
   getOutput ({ publicPath, globalObject, isBuildPlugin, output }) {
+    if (this.config.sharedRuntime && !output?.chunkLoadingGlobal) {
+      // 同一项目重复构建保持稳定，不同项目默认隔离；显式 output 配置仍由接入方负责唯一性。
+      const projectId = createHash('sha256').update(path.resolve(this.appPath)).update('\0').update(path.resolve(this.outputDir)).digest('hex').slice(0, 16)
+      output = { ...output, chunkLoadingGlobal: `webpackJsonp_${projectId}` }
+    }
     return getMiniOutputConfig({
       outputDir: this.outputDir,
       publicPath,

@@ -102,8 +102,6 @@ interface AsyncSubPackageRule {
 在 `src/app.config.ts` 中配置顶层属性 `asyncSubPackages`：
 
 ```typescript
-import { defineAppConfig } from '@tarojs/taro'
-
 export default defineAppConfig({
   pages: [
     'pages/index/index'
@@ -128,7 +126,7 @@ export default defineAppConfig({
 
 | 属性名 | 类型 | 必填 | 默认值 | 说明 |
 | :--- | :--- | :---: | :---: | :--- |
-| `test` | `AsyncResourceCondition` | 是 | - | 匹配源码相对路径（相对于 `src/`，统一使用 `/` 正斜杠）。支持字符串精确/前缀匹配、正则表达式、自定义断言函数或上述类型的数组。 |
+| `test` | `AsyncResourceCondition` | 是 | - | 匹配源码相对路径（相对于 `src/`，统一使用 `/` 正斜杠）。字符串仅匹配完整路径或去掉脚本扩展名后的完整路径；目录匹配应使用正则表达式或断言函数。也支持上述条件的数组。 |
 | `include` | `AsyncResourceCondition` | 否 | - | 白名单范围收窄条件。 |
 | `exclude` | `AsyncResourceCondition` | 否 | - | 黑名单排除条件。 |
 | `root` | `string \| string[]` | 是 | - | 产物输出的目标分包路径（相对于构建输出目录 `dist/`）。传入单个路径表示固定输出；传入数组表示候选分包池（必须配合 `maxSize` 使用）。 |

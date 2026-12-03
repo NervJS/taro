@@ -137,6 +137,52 @@ describe('scanCode（顶层命令式 API 调用检测）', () => {
     ])
   })
 
+  it('模板文本不告警，插值中的顶层表达式保留行号并告警', () => {
+    const code = [
+      "import Taro, { showToast as toast } from '@tarojs/taro'",
+      'const text = `Taro.showModal() ${',
+      '  Taro.showToast()',
+      '} ${`nested ${toast()}`} ${"Taro.hideToast()"}`', // eslint-disable-line no-template-curly-in-string
+    ].join('\n')
+    expect(scanCode(code).map(hit => [hit.api, hit.line])).toEqual([
+      ['Taro.showToast', 3], ['toast', 4],
+    ])
+  })
+
+  it('模板插值内的延迟函数不告警，嵌套对象表达式中的调用仍告警', () => {
+    const code = [
+      "import Taro from '@tarojs/taro'",
+      'const lazy = `${() => Taro.showToast()}`', // eslint-disable-line no-template-curly-in-string
+      'const value = `${({',
+      '  title: Taro.getSystemInfoSync()',
+      '}).title}`',
+    ].join('\n')
+    expect(scanCode(code).map(hit => [hit.api, hit.line])).toEqual([
+      ['Taro.getSystemInfoSync', 4],
+    ])
+  })
+
+  it('同一行的独立插值不继承前一个插值的延迟标记', () => {
+    const code = [
+      "import Taro, { showModal as modal } from '@tarojs/taro'",
+      'const value = `${() => Taro.showToast()} ${Taro.showModal()} ${function () { return Taro.showToast() }} ${modal()}`', // eslint-disable-line no-template-curly-in-string
+    ].join('\n')
+    expect(scanCode(code).map(hit => [hit.api, hit.line])).toEqual([
+      ['Taro.showModal', 2], ['modal', 2],
+    ])
+  })
+
+  it('嵌套模板仍保留外层延迟函数的执行上下文', () => {
+    const code = [
+      "import Taro from '@tarojs/taro'",
+      'const lazy = `${() => `nested ${Taro.showToast()}`}`', // eslint-disable-line no-template-curly-in-string
+      'const immediate = `${`nested ${Taro.showModal()}`}`', // eslint-disable-line no-template-curly-in-string
+    ].join('\n')
+    expect(scanCode(code).map(hit => [hit.api, hit.line])).toEqual([
+      ['Taro.showModal', 3],
+    ])
+  })
+
   it('多行模板字符串中的文本不产生调用或影响后续深度', () => {
     const code = [
       "import Taro from '@tarojs/taro'",

@@ -11,6 +11,7 @@ const compile = vi.hoisted(() => vi.fn())
 vi.mock('webpack', () => ({
   default: Object.assign(compile, {
     DefinePlugin: class {},
+    NormalModuleReplacementPlugin: class {},
     optimize: { LimitChunkCountPlugin: class {} },
   }),
 }))
@@ -35,6 +36,7 @@ describe('runtime manifest package version provenance', () => {
     writeVersion('@scope/sync-extra', '2.3.4')
     const aliasPath = path.join(appPath, 'aliased-react')
     fs.outputJSONSync(path.join(aliasPath, 'package.json'), { version: '19.0.0' })
+    fs.writeFileSync(path.join(aliasPath, 'index.js'), 'module.exports = {}')
 
     // Stub compilation only: run the real build orchestration and manifest writer.
     compile.mockImplementation((configs, callback) => {
