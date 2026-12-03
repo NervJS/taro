@@ -5,7 +5,7 @@ import { fs, REG_SCRIPTS } from '@tarojs/helper'
 import webpack from 'webpack'
 import Chain from 'webpack-chain'
 
-import { getSharedRuntimeGlobalObject, RUNTIME_GLOBAL_VERSION, SHARED_ASYNC_PROVIDER_NAME, SHARED_ASYNC_ROOT, SHARED_GLOBAL_ASYNC, SHARED_SYNC_CORE_NAME, SYNC_CORE_REGISTERED_RUNTIMES } from './constants'
+import { assertSharedRuntimeRootAvailable, getSharedRuntimeGlobalObject, RUNTIME_GLOBAL_VERSION, SHARED_ASYNC_PROVIDER_NAME, SHARED_ASYNC_ROOT, SHARED_GLOBAL_ASYNC, SHARED_SYNC_CORE_NAME, SYNC_CORE_REGISTERED_RUNTIMES } from './constants'
 import { planSyncCoreRuntimes, SHARED_EXTERNAL_ALIASES, SYNC_REACT_MEMBERS } from './externals'
 
 import type { MiniCombination } from '../webpack/MiniCombination'
@@ -39,6 +39,18 @@ export function buildSharedRuntime (combination: MiniCombination): Promise<void>
 async function runBuildSharedRuntime (combination: MiniCombination): Promise<void> {
   const { appPath, outputDir } = combination
   const config = combination.config
+  const providerEntry = `require('./${SHARED_ASYNC_PROVIDER_NAME}.js');\n`
+  const existingEntry = path.join(outputDir, SHARED_ASYNC_ROOT, 'index.js')
+  const appConfigPath = path.join(outputDir, `app${config.fileType?.config || '.json'}`)
+  const sourceAppConfig = combination.miniPlugin?.appConfig
+  if (sourceAppConfig) assertSharedRuntimeRootAvailable(sourceAppConfig)
+  // 直接调用子构建时也保护已有业务产物；正常 watch 重建允许自己的占位入口。
+  if (fs.existsSync(existingEntry) && fs.readFileSync(existingEntry, 'utf8') !== providerEntry) {
+    throw new Error(`[taro-shared] 共享运行时保留目录 "${SHARED_ASYNC_ROOT}" 已有业务 index.js，请修改分包 root。`)
+  }
+  if (!sourceAppConfig && fs.existsSync(appConfigPath) && !fs.existsSync(existingEntry)) {
+    assertSharedRuntimeRootAvailable(fs.readJSONSync(appConfigPath))
+  }
   const globalObject = getSharedRuntimeGlobalObject(config)
   const shimDir = path.resolve(__dirname) // dist/shared-runtime（运行时模板所在）
   const userNodeModules = path.resolve(appPath, 'node_modules')
@@ -317,7 +329,7 @@ async function runBuildSharedRuntime (combination: MiniCombination): Promise<voi
   // 微信 require.async 只能加载 app.json 注册过的分包页面入口。
   const asyncDir = path.join(outputDir, SHARED_ASYNC_ROOT)
   const fileType = config.fileType || { templ: '.wxml', config: '.json' }
-  fs.writeFileSync(path.join(asyncDir, 'index.js'), `require('./${SHARED_ASYNC_PROVIDER_NAME}.js');\n`)
+  fs.writeFileSync(path.join(asyncDir, 'index.js'), providerEntry)
   fs.writeFileSync(path.join(asyncDir, `index${fileType.config || '.json'}`), '{"usingComponents":{}}\n')
   fs.writeFileSync(path.join(asyncDir, `index${fileType.templ || '.wxml'}`), '<view/>\n')
 

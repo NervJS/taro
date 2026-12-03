@@ -127,6 +127,14 @@ app.config 里业务分包声明 `independent: true` + `--shared-runtime` ← �
 
 **为何不适用**：预渲染在 Node 的 `vm2` 沙箱内同步执行 `app.js` 并直接渲染页面，而沙箱不具备微信小程序 `require.async` 能力，无法加载并激活异步运行时核。CLI 在 `build.ts` 的 `sharedRuntime` 守卫块内检测到非空 `prerender` 即 fail-fast。
 
+### 6. 非 webpack5 编译器
+
+微信 React 项目配置 `compiler: 'vite'` 或 `compiler: { type: 'vite' }` 时，`--shared-runtime` 会在 CLI 平台分发前报错。共享核仅由 webpack5 runner 生成；请使用 webpack5，或关闭共享运行时。
+
+### 7. 业务配置占用共享异步核保留目录
+
+业务 `subPackages` / `subpackages` 的 root 或主包页面路径不得占用 `shared-async-v1` 目录。webpack5 runner 在 `modifyAppConfig` 回调执行后、分包编译前检查最终业务配置，冲突时列出 root 或页面路径并拒绝构建，避免共享核覆盖业务入口。正常 watch 重建允许复用框架生成的共享异步核产物。
+
 ## ⚠️ 已知边界
 
 ### 多业务包共享——`__pkgApps` 按包隔离与 `Current.app` last-writer

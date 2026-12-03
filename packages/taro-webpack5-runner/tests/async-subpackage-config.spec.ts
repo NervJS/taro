@@ -167,3 +167,22 @@ describe('normalizeSourcePath windows drive letter', () => {
     }
   })
 })
+
+describe('fixed root capacity reservation', () => {
+  test('reserves smaller fixed chunks before assigning larger movable chunks', () => {
+    const rules = normalizeAsyncSubPackageRules([
+      { test: 'flex', root: ['a', 'b'], maxSize: 100 },
+      { test: 'fixed', root: 'a', maxSize: 100 },
+    ])
+    const byIndex = new Map(rules.map(rule => [rule.index, rule]))
+    const chunks = [
+      { name: 'flex', size: 60, ruleIndex: 0 },
+      { name: 'fixed', size: 50, ruleIndex: 1 },
+    ]
+    for (const input of [chunks, [...chunks].reverse()]) {
+      const allocation = allocateAsyncChunksShared(byIndex, input)
+      expect(allocation.get('fixed')).toBe('a')
+      expect(allocation.get('flex')).toBe('b')
+    }
+  })
+})
