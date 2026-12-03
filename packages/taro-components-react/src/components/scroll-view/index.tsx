@@ -9,7 +9,7 @@ import { useEffect, useRef, useState } from '../../utils/hooks'
 
 import type React from 'react'
 
-function easeOutScroll (from = 0, to = 0, callback) {
+function easeOutScroll (from = 0, to = 0, callback, isCurrent: () => boolean) {
   if (from === to || typeof from !== 'number') {
     return
   }
@@ -22,6 +22,7 @@ function easeOutScroll (from = 0, to = 0, callback) {
   const isLarger = to >= from
 
   function step () {
+    if (!isCurrent()) return
     from = linear(+new Date() - sTime, from, change, dur)
     if ((isLarger && from >= to) || (!isLarger && to >= from)) {
       callback(to)
@@ -63,22 +64,22 @@ function scrollIntoView (
   })
 }
 
-function scrollVertical (container, scrollTop, top, isAnimation) {
+function scrollVertical (container, scrollTop, top, isAnimation, isCurrent: () => boolean) {
   if (isAnimation) {
     easeOutScroll(scrollTop.current, top, pos => {
       if (container.current) container.current.scrollTop = pos
-    })
+    }, isCurrent)
   } else {
     if (container.current) container.current.scrollTop = top
   }
   scrollTop.current = top
 }
 
-function scrollHorizontal (container, scrollLeft, left, isAnimation) {
+function scrollHorizontal (container, scrollLeft, left, isAnimation, isCurrent: () => boolean) {
   if (isAnimation) {
     easeOutScroll(scrollLeft.current, left, pos => {
       if (container.current) container.current.scrollLeft = pos
-    })
+    }, isCurrent)
   } else {
     if (container.current) container.current.scrollLeft = left
   }
@@ -124,6 +125,7 @@ function ScrollView (props: IProps) {
   const isScrollingRef = useRef<boolean>(false)
   const isInitializedRef = useRef<boolean>(false)
   const lastAppliedAnchorRef = useRef<string | null>(null)
+  const controlledScrollVersionRef = useRef(0)
   const [containerHeight, setContainerHeight] = useState(0)
   const onTouchMove = (e) => {
     if (props.stopTouchMovePropagation !== false) {
@@ -134,13 +136,19 @@ function ScrollView (props: IProps) {
   const applyControlledScrollTopLeft = (p: IProps) => {
     const isAnimation = !!p.scrollWithAnimation
     const eps = CONTROLLED_SCROLL_EPSILON
+    const version = controlledScrollVersionRef.current
+    const isCurrent = () => controlledScrollVersionRef.current === version
     if (p.scrollY && typeof p.scrollTop === 'number' &&
         (_scrollTop.current === null || Math.abs(p.scrollTop - _scrollTop.current) >= eps)) {
-      setTimeout(() => scrollVertical(container, _scrollTop, p.scrollTop, isAnimation), 10)
+      setTimeout(() => {
+        if (isCurrent()) scrollVertical(container, _scrollTop, p.scrollTop, isAnimation, isCurrent)
+      }, 10)
     }
     if (p.scrollX && typeof p.scrollLeft === 'number' &&
         (_scrollLeft.current === null || Math.abs(p.scrollLeft - _scrollLeft.current) >= eps)) {
-      setTimeout(() => scrollHorizontal(container, _scrollLeft, p.scrollLeft, isAnimation), 10)
+      setTimeout(() => {
+        if (isCurrent()) scrollHorizontal(container, _scrollLeft, p.scrollLeft, isAnimation, isCurrent)
+      }, 10)
     }
   }
 
@@ -161,9 +169,10 @@ function ScrollView (props: IProps) {
       return
     }
 
-    const key = JSON.stringify([
-      id, props.scrollIntoViewOffset, props.scrollIntoViewAlignment,
-      props.scrollWithAnimation, props.scrollX, props.scrollY,
+    const offset = props.scrollIntoViewOffset
+    // Without an offset, only a new anchor ID should interrupt controlled scrolling.
+    const key = offset === undefined ? JSON.stringify([id]) : JSON.stringify([
+      id, offset, props.scrollIntoViewAlignment, props.scrollWithAnimation, props.scrollX, props.scrollY,
     ])
     if (lastAppliedAnchorRef.current === key) {
       applyControlledScrollTopLeft(props)
@@ -171,13 +180,15 @@ function ScrollView (props: IProps) {
     }
 
     const applyAnchor = () => {
+      // Invalidate earlier controlled timers and any animation frames they started.
+      controlledScrollVersionRef.current++
       scrollIntoView(
         id, props.scrollWithAnimation, !!props.scrollX, !!props.scrollY,
-        props.scrollIntoViewAlignment, root, props.scrollIntoViewOffset
+        props.scrollIntoViewAlignment, root, offset
       )
       lastAppliedAnchorRef.current = key
     }
-    if (initial) {
+    if (initial && offset !== undefined) {
       const timer = setTimeout(applyAnchor, 500)
       return () => clearTimeout(timer)
     }
@@ -294,6 +305,7 @@ function ScrollView (props: IProps) {
   // 清理定时器
   useEffect(() => {
     return () => {
+      controlledScrollVersionRef.current++
       if (scrollEndTimerRef.current) {
         clearTimeout(scrollEndTimerRef.current)
         scrollEndTimerRef.current = null

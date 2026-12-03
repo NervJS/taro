@@ -34,8 +34,12 @@ export function scrollIntoViewWithOffset (
     )
   }
   if (scrollX) {
+    let inline = alignment || 'start'
+    const rtl = (inline === 'start' || inline === 'end') &&
+      container.ownerDocument.defaultView?.getComputedStyle(container).direction === 'rtl'
+    if (rtl) inline = inline === 'start' ? 'end' : 'start'
     position.left = container.scrollLeft + delta(
-      (inner.left - outer.left) / (scaleX || 1) - container.clientLeft + offset, inner.width / (scaleX || 1), container.clientWidth, alignment || 'start'
+      (inner.left - outer.left) / (scaleX || 1) - container.clientLeft + offset, inner.width / (scaleX || 1), container.clientWidth, inline
     )
   }
   // SelectorQuery can replace the instance method with the mini-program adapter.
