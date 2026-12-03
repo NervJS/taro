@@ -63,6 +63,12 @@ function createAsyncSplitChunkName (asyncRoot: string, chunks: any[]): string {
   return createAsyncCommonChunkName(asyncRoot, chunkNames || 'common')
 }
 
+function subPackageRootsOverlap (leftRoot: string, rightRoot: string): boolean {
+  const left = normalizePathForAsyncSubPackage(leftRoot).replace(/^\/+|\/+$/g, '')
+  const right = normalizePathForAsyncSubPackage(rightRoot).replace(/^\/+|\/+$/g, '')
+  return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`)
+}
+
 function createMiniAppConfigContent (content: Record<string, any>, subPackages: SubPackage[]) {
   const result: Record<string, any> = { ...content, subPackages }
   // 编译期配置不能透出到微信小程序 app.json，同时清掉 subPackages 的大小写别名重复键。
@@ -1077,7 +1083,8 @@ export default class AsyncSubPackagePlugin {
       const jsAssets = getAsyncRootAssetNames(compilation.assets, asyncRoot)
         .filter(assetName => assetName !== `${asyncRoot}/${ASYNC_SUBPACKAGE_ENTRY}.js`)
         .sort()
-      if (jsAssets.length === 0) continue
+      // 规则模式会登记已使用的 root，没有 JS 产物时也需校验目录。
+      if (jsAssets.length === 0 && this.asyncRules.length === 0) continue
 
       const entryPath = `${asyncRoot}/${ASYNC_SUBPACKAGE_ENTRY}`
       const conflict = ['.js', configExt, templateExt]
@@ -1087,10 +1094,21 @@ export default class AsyncSubPackagePlugin {
         compilation.errors.push(new Error(`[${PLUGIN_NAME}] 异步分包占位入口与已有产物冲突: ${conflict}，请使用未占用的分包路径。`))
         return
       }
-      if (this.asyncRules.length > 0 && subPackages.some(item => item?.root === asyncRoot && !this.generatedAsyncSubPackages.has(item))) {
-        compilation.errors.push(new Error(`[${PLUGIN_NAME}] 异步分包目标 root "${asyncRoot}" 与已有业务分包冲突，请使用未占用的分包路径。`))
-        return
+      if (this.asyncRules.length > 0) {
+        const conflictingPackage = subPackages.find(item => item?.root && subPackageRootsOverlap(item.root, asyncRoot) &&
+          !(item.root === asyncRoot && this.generatedAsyncSubPackages.has(item)))
+        if (conflictingPackage) {
+          const packageType = this.generatedAsyncSubPackages.has(conflictingPackage) ? '异步分包' : '业务分包'
+          compilation.errors.push(new Error(`[${PLUGIN_NAME}] 异步分包目标 root "${asyncRoot}" 与已有${packageType} root "${conflictingPackage.root}" 存在重名或嵌套冲突，请使用未占用且互不嵌套的分包路径。`))
+          return
+        }
+        const nestedAsyncRoot = Array.from(uniqueAsyncRoots).find(root => root !== asyncRoot && subPackageRootsOverlap(root, asyncRoot))
+        if (nestedAsyncRoot) {
+          compilation.errors.push(new Error(`[${PLUGIN_NAME}] 异步分包 root "${asyncRoot}" 与 "${nestedAsyncRoot}" 互相嵌套，请使用互不嵌套的分包路径。`))
+          return
+        }
       }
+      if (jsAssets.length === 0) continue
       entries.push({ asyncRoot, jsAssets })
     }
 

@@ -53,7 +53,7 @@ function createRules () {
   ])
 }
 
-function compile (only1Root = 'pages/sub1-async', nestedPage = false): Promise<{ assets: Record<string, string>, errors: string[], appJson: any }> {
+function compile (only1Root = 'pages/sub1-async', nestedPage = false, only2Root = 'pages/sub2-async'): Promise<{ assets: Record<string, string>, errors: string[], appJson: any }> {
   const fixtureDir = createFixture(nestedPage)
   const sub1Page = nestedPage ? 'pages/sub1/detail/index' : 'pages/sub1/index'
   const cacheGroups: any = {
@@ -126,6 +126,7 @@ function compile (only1Root = 'pages/sub1-async', nestedPage = false): Promise<{
     const plugin = new AsyncSubPackagePlugin(miniPlugin)
     const rules = createRules()
     rules[0].roots = [only1Root]
+    rules[1].roots = [only2Root]
     plugin.updateAsyncRules(rules)
     plugin.updateAsyncRuntimeRoots([
       { sourceRoot: '', asyncRoot: 'pages/sub1-async' },
@@ -133,6 +134,11 @@ function compile (only1Root = 'pages/sub1-async', nestedPage = false): Promise<{
       { sourceRoot: '', asyncRoot: 'pages/shared-async' },
     ])
     plugin.apply(compiler)
+    compiler.hooks.compilation.tap('AsyncRootRegistrationFixture', (compilation: any) => {
+      compilation.hooks.processAssets.tap({ name: 'AsyncRootRegistrationFixture', stage: webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL }, () => {
+        miniPlugin.hooks.afterGenerateFiles.call(compilation)
+      })
+    })
 
     compiler.run((error, stats) => {
       if (error) return reject(error)
@@ -143,7 +149,6 @@ function compile (only1Root = 'pages/sub1-async', nestedPage = false): Promise<{
       for (const asset of stats.compilation.getAssets()) {
         assets[asset.name] = compiler.outputFileSystem.readFileSync(path.join(fixtureDir, 'output', asset.name), 'utf-8')
       }
-      miniPlugin.hooks.afterGenerateFiles.call(stats.compilation)
       const appJson = JSON.parse(filesConfig.app.content ? JSON.stringify(filesConfig.app.content) : '{}')
       compiler.close(closeError => closeError ? reject(closeError) : resolve({ assets, errors, appJson }))
     })
@@ -169,6 +174,50 @@ describe('async subpackage file rules', () => {
     expect(assets['pages/sub1/index.js']).toBeUndefined()
     expect(assets['pages/sub1/detail/index.js']).toContain('webpackBootstrap')
     expect(appJson.subPackages.find((item: any) => item.root === 'pages/sub1').pages).toEqual(['detail/index'])
+  })
+
+  test.each([
+    { root: 'pages/sub1/lazy', otherRoot: 'pages/sub2-async', conflictRoot: 'pages/sub1' },
+    { root: 'pages', otherRoot: 'pages/sub2-async', conflictRoot: 'pages/sub1' },
+    { root: 'pages/feature-async', otherRoot: 'pages/feature-async/lazy', conflictRoot: 'pages/feature-async/lazy' },
+  ])('rejects nested subpackage roots: $root and $conflictRoot', async ({ root, otherRoot, conflictRoot }) => {
+    const { assets, errors } = await compile(root, false, otherRoot)
+    expect(errors.some(error => error.includes(root) && error.includes(conflictRoot) && error.includes('嵌套'))).toBe(true)
+    expect(assets[`${root}/index.js`]).toBeUndefined()
+    expect(assets[`${otherRoot}/index.js`]).toBeUndefined()
+    expect(assets['pages/sub1/index.js']).toContain('webpackBootstrap')
+  })
+
+  test.each([
+    { root: 'pages/sub10/lazy', otherRoot: 'pages/sub2-async' },
+    { root: 'pages/feature-async', otherRoot: 'pages/feature-async2' },
+    { root: 'pages/shared-async', otherRoot: 'pages/shared-async' },
+  ])('allows non-nested or shared async roots: $root and $otherRoot', async ({ root, otherRoot }) => {
+    const { assets, errors, appJson } = await compile(root, false, otherRoot)
+    expect(errors).toEqual([])
+    expect(assets[`${root}/index.js`]).toContain('require(')
+    expect(assets[`${otherRoot}/index.js`]).toContain('require(')
+    const roots = appJson.subPackages.map((item: any) => item.root)
+    expect(roots.filter((item: string) => item === root)).toHaveLength(1)
+    expect(roots.filter((item: string) => item === otherRoot)).toHaveLength(1)
+  })
+
+  test.each([true, false])('rejects nested active async roots before registration (hasScripts=%s)', (hasScripts) => {
+    const plugin = new AsyncSubPackagePlugin({ appConfig: {}, options: { fileType: {} } } as any)
+    plugin.updateAsyncRules(normalizeAsyncSubPackageRules([
+      { test: 'first', root: 'async-a' },
+      { test: 'second', root: 'async-a/lazy' },
+    ]))
+    ;(plugin as any).usedAsyncRoots = new Set(['async-a', 'async-a/lazy'])
+    const { RawSource } = webpack.sources
+    const compilation = {
+      assets: (hasScripts ? { 'async-a/first.js': new RawSource('first'), 'async-a/lazy/second.js': new RawSource('second') } : {}) as Record<string, any>,
+      errors: [] as Error[],
+    }
+    ;(plugin as any).createAsyncRootEntries(compilation, RawSource)
+    expect(compilation.errors[0]?.message).toMatch(/async-a.*async-a\/lazy.*嵌套/)
+    expect(compilation.assets['async-a/index.js']).toBeUndefined()
+    expect(compilation.assets['async-a/lazy/index.js']).toBeUndefined()
   })
 
   test('distinguishes generated registrations from later business declarations of the same root', () => {
