@@ -47,7 +47,7 @@ describe('calendar', () => {
     const result = await addPhoneCalendar({
       title: 'seconds',
       startTime,
-      endTime,
+      endTime: String(endTime),
       alarm: false
     })
 
