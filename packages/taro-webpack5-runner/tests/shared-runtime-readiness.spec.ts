@@ -2,7 +2,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import vm from 'node:vm'
 
-import { describe, expect, test } from 'vitest'
+import { describe, expect, test, vi } from 'vitest'
 import webpack from 'webpack'
 
 import { getAsyncRequest } from '../src/shared-runtime/build-shared-runtime'
@@ -146,14 +146,14 @@ describe('shared runtime readiness', () => {
       .replace(/__TARO_SHARED_GLOBAL__/g, JSON.stringify(GLOBAL_KEY))
       .replace(/__TARO_RUNTIME_VERSION__/g, '1')
 
+    const activationError = new Error('initPxTransform boom')
+    const initPxTransform = vi.fn(() => { throw activationError })
     const modules: Record<string, any> = {
       '@tarojs/react': {},
       '@tarojs/plugin-framework-react/dist/runtime': { createReactApp: () => ({}) },
       '@tarojs/taro': {
         showToast () {},
-        initPxTransform () {
-          throw new Error('initPxTransform boom')
-        },
+        initPxTransform,
       },
       'react-reconciler': {},
       scheduler: {},
@@ -171,10 +171,54 @@ describe('shared runtime readiness', () => {
     })
     vm.runInContext(source, context)
 
-    expect(() => shared.__activateAsync()).toThrow('initPxTransform boom')
+    const activateAndCatch = () => {
+      try { shared.__activateAsync() } catch (error) { return error }
+    }
+    expect(activateAndCatch()).toBe(activationError)
     expect(shared.__rtActivated).toBeFalsy()
     expect(shared.__rtFilling).toBe(false)
-    expect(() => shared.__activateAsync()).toThrow('initPxTransform boom')
+    expect(activateAndCatch()).toBe(activationError)
+    expect(initPxTransform).toHaveBeenCalledTimes(1)
+  })
+
+  test('嵌套 async extra 注册在激活完成前全部执行', () => {
+    const shared: any = {
+      '@tarojs/runtime': {},
+      '@tarojs/taro': {},
+      'react-dom': {},
+      '@tarojs/plugin-framework-react/dist/runtime': {},
+      __rtVersion: 1,
+    }
+    const modules: any = {
+      '@tarojs/react': {},
+      '@tarojs/taro': { showToast () {} },
+      '@tarojs/plugin-framework-react/dist/runtime': {},
+      'react-reconciler': {},
+      scheduler: {},
+    }
+    const module = { exports: {} as any }
+    vm.runInNewContext(fs.readFileSync(path.resolve(__dirname, '../src/shared-runtime/async-provider.js'), 'utf8'), {
+      module,
+      require: (name: string) => modules[name],
+      __TARO_GLOBAL_OBJECT__: { [GLOBAL_KEY]: shared },
+      __TARO_SHARED_GLOBAL__: GLOBAL_KEY,
+      __TARO_RUNTIME_VERSION__: 1,
+    })
+    const calls: string[] = []
+    module.exports.registerAsyncExtras((share: any) => {
+      calls.push('outer')
+      module.exports.registerAsyncExtras((nestedShare: any) => {
+        expect(shared.__rtActivated).toBeFalsy()
+        calls.push('inner')
+        nestedShare('inner-extra', {})
+      })
+      share('outer-extra', {})
+    })
+    expect(shared.__activateAsync()).toBe(true)
+    expect(calls).toEqual(['outer', 'inner'])
+    expect(shared['inner-extra']).toBeDefined()
+    shared.__activateAsync()
+    expect(calls).toEqual(['outer', 'inner'])
   })
 
   test('entry.sync 下载失败后释放下载状态，允许后续业务包或重试重新发起下载并激活', async () => {

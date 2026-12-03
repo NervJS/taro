@@ -9,6 +9,7 @@ import webpack from 'webpack'
 import BuildNativePlugin from '../src/plugins/BuildNativePlugin'
 import TaroInjectSyncCorePlugin from '../src/plugins/TaroInjectSyncCorePlugin'
 import { SHARED_GLOBAL_ASYNC, SHARED_SYNC_CORE_NAME } from '../src/shared-runtime/constants'
+import { MiniCombination } from '../src/webpack/MiniCombination'
 import { MiniWebpackPlugin } from '../src/webpack/MiniWebpackPlugin'
 
 describe('AsyncSubPackagePlugin code-review 回归用例', () => {
@@ -327,5 +328,39 @@ describe('newBlended + subPackageIndie 与 BuildNativePlugin 回归用例', () =
     expect(output).toContain('runtime')
     expect(output).not.toContain('common')
     expect(output).not.toContain('taro')
+  })
+})
+
+describe('shared runtime package identity', () => {
+  const outputFor = (appPath: string, sharedRuntime = true, output = {}) => MiniCombination.prototype.getOutput.call({
+    appPath, outputDir: appPath + '/dist', config: { sharedRuntime },
+  } as any, { publicPath: '/', globalObject: 'wx', isBuildPlugin: false, output })
+
+  it('default package identity differs by project, stays stable, and keeps explicit namespaces', () => {
+    const a = outputFor('/workspace/business-a').chunkLoadingGlobal
+    const b = outputFor('/workspace/business-b').chunkLoadingGlobal
+    expect(a).toBeTruthy()
+    expect(b).toBeTruthy()
+    expect(a).not.toBe(b)
+    expect(outputFor('/workspace/business-a').chunkLoadingGlobal).toBe(a)
+    expect(outputFor('/workspace/business-a', true, { chunkLoadingGlobal: 'custom-app' }).chunkLoadingGlobal).toBe('custom-app')
+    expect(outputFor('/workspace/business-a', false).chunkLoadingGlobal).toBeUndefined()
+  })
+
+  it('source roots in cyclic issuer chains converge for either query order', () => {
+    const a = { resource: '/project/src/components/A.js' }
+    const b = { resource: '/project/src/components/B.js' }
+    const p1 = { resource: '/project/src/pages/sub1/index.js' }
+    const p2 = { resource: '/project/src/pages/sub2/index.js' }
+    const incoming = new Map<any, any[]>([[a, [b, p1]], [b, [a, p2]]])
+    const graph = { getIncomingConnections: (m: any) => (incoming.get(m) || []).map(originModule => ({ originModule })) }
+    for (const first of [a, b]) {
+      const plugin = new AsyncSubPackagePlugin({ options: { sourceDir: '/project/src' } } as any)
+      ;(plugin as any).asyncRootMap = new Map([['pages/sub1', 'pages/sub1-async'], ['pages/sub2', 'pages/sub2-async']])
+      ;(plugin as any).getSourceRootsFromModule(first, graph)
+      for (const mod of [a, b]) {
+        expect([...(plugin as any).getSourceRootsFromModule(mod, graph)].sort()).toEqual(['pages/sub1', 'pages/sub2'])
+      }
+    }
   })
 })

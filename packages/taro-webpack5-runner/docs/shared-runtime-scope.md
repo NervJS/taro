@@ -133,6 +133,8 @@ app.config 里业务分包声明 `independent: true` + `--shared-runtime` ← �
 
 多个独立编译的业务包接入同一宿主时,共享一份异步核,每个业务包通过 `shared.__pkgApps[pkgId]` 拥有各自的 `realApp` 实例:
 
+默认 `output.chunkLoadingGlobal` 由项目绝对路径与输出路径的摘要生成，并用作 `pkgId`，同一路径重复构建保持稳定；迁移项目或改变构建路径会改变默认标识。显式配置 `output.chunkLoadingGlobal` 时，接入方须保证同一宿主内各业务包的值唯一。
+
 **流程**:
 - **异步核激活前**:各业务包通过 `app.js` 注入的 `__currentPkgId` 在 `app-shim` 中按 `pkgId` 各自保留启动记录与待挂载队列（`shared.__appBootstraps[pkgId]`），并各自绑定独立的 `placeholderApp`。激活时 `__activateReal` 按注册顺序分别为每个包创建独立的 `realApp`、写入 `shared.__pkgApps[pkgId]` 并独立 flush 各自队列。
 - **异步核激活后**:后续业务包直接调用 `async-provider` 包装后的 `fw.createReactApp`,在调用真身创建 `realApp` 并覆盖 `Current.app`（last-writer）的同时,也会按 `shared.__currentPkgId` 写入 `shared.__pkgApps[pkgId]`。

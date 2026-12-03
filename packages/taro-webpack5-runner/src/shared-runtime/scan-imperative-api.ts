@@ -36,6 +36,8 @@ const BARE_CALL_RE = /(?:^|[^.\w$])([A-Za-z_$][\w$]*)\s*\??\.?\s*\(/g
  * 只要 match 之前同行出现 `=>` 或 `function` 关键字，即认为在延迟上下文，跳过。
  */
 function isDeferredContext (prefix: string): boolean {
+  // 扫描视图中的分隔符只隔离独立插值，不改变源码位置或行号。
+  prefix = prefix.slice(prefix.lastIndexOf('\0') + 1)
   if (prefix.includes('=>')) return true
   if (/\bfunction\b/.test(prefix)) return true
   return false
@@ -114,73 +116,124 @@ function parseNamedList (list: string, named: Map<string, string>) {
 function createScannerViews (code: string): { imports: string, calls: string } {
   const imports = code.split('')
   const calls = code.split('')
-  let inLineComment = false
-  let inBlockComment = false
-  let canStartRegex = true
   const mask = (index: number, comment = false) => {
     if (code[index] === '\n' || code[index] === '\r') return
     calls[index] = ' '
     if (comment) imports[index] = ' '
   }
 
-  for (let i = 0; i < code.length; i++) {
-    const char = code[i]
-    const next = code[i + 1]
-    if (inLineComment) {
-      mask(i, true)
-      if (char === '\n' || char === '\r') inLineComment = false
-    } else if (inBlockComment) {
-      mask(i, true)
-      if (char === '*' && next === '/') {
-        mask(++i, true)
-        inBlockComment = false
-      }
-    } else if (char === '/' && (next === '/' || next === '*')) {
-      inLineComment = next === '/'
-      inBlockComment = next === '*'
-      mask(i, true)
-      mask(++i, true)
-    } else if (char === "'" || char === '"' || char === '`') {
-      let end = -1
-      for (let j = i + 1; j < code.length; j++) {
-        if (code[j] === '\\') j++
-        else if (code[j] === char) {
-          end = j
-          break
-        } else if (char !== '`' && (code[j] === '\n' || code[j] === '\r')) break
-      }
-      // 非闭合单/双引号可能来自 JSX 文本，不把后续代码当字符串吞掉。
-      if (end !== -1) {
-        while (i < end) mask(i++)
+  function scanTemplate (start: number, deferred: boolean, prefix: string): number {
+    deferred = deferred || isDeferredContext(prefix)
+    mask(start)
+    for (let i = start + 1; i < code.length; i++) {
+      if (code[i] === '\\') {
         mask(i)
-        canStartRegex = false
+        if (i + 1 < code.length) mask(++i)
+      } else if (code[i] === '`') {
+        mask(i)
+        return i
+      } else if (code[i] === '$' && code[i + 1] === '{') {
+        mask(i)
+        mask(i + 1)
+        // 外层已延迟时保留其上下文，独立插值才隔离同一行的先前函数标记。
+        if (!deferred) calls[i + 1] = '\0'
+        i = scan(i + 2, true, deferred)
+        if (!deferred) calls[i] = '\0'
+      } else {
+        mask(i)
       }
-    } else if (char === '/' && canStartRegex) {
-      // 正则内的引号、斜杠和字符类不是字符串或注释；只接受同行闭合的字面量。
-      let inClass = false
-      let end = -1
-      for (let j = i + 1; j < code.length && code[j] !== '\n' && code[j] !== '\r'; j++) {
-        if (code[j] === '\\') j++
-        else if (code[j] === '[') inClass = true
-        else if (code[j] === ']') inClass = false
-        else if (code[j] === '/' && !inClass) {
-          end = j
-          break
-        }
-      }
-      if (end !== -1) {
-        while (i < end) mask(i++, true)
-        mask(i, true)
-        canStartRegex = false
-      }
-    } else if (/[A-Za-z_$]/.test(char)) {
-      const start = i
-      while (i + 1 < code.length && /[\w$]/.test(code[i + 1])) i++
-      canStartRegex = /^(return|throw|case|delete|void|typeof|instanceof|in|of|yield|await|else|do)$/.test(code.slice(start, i + 1))
-    } else if (!/\s/.test(char)) {
-      canStartRegex = '([{}=,:;!?~+*%&|^<>/-'.includes(char)
     }
+    return code.length - 1
   }
+
+  function scan (start: number, interpolation: boolean, deferred: boolean): number {
+    let inLineComment = false
+    let inBlockComment = false
+    let canStartRegex = true
+    let previousToken = ''
+    let pendingFunction = false
+    const braces: boolean[] = []
+    for (let i = start; i < code.length; i++) {
+      const char = code[i]
+      const next = code[i + 1]
+      if (inLineComment) {
+        mask(i, true)
+        if (char === '\n' || char === '\r') inLineComment = false
+      } else if (inBlockComment) {
+        mask(i, true)
+        if (char === '*' && next === '/') {
+          mask(++i, true)
+          inBlockComment = false
+        }
+      } else if (char === '/' && (next === '/' || next === '*')) {
+        inLineComment = next === '/'
+        inBlockComment = next === '*'
+        mask(i, true)
+        mask(++i, true)
+      } else if (char === '`') {
+        i = scanTemplate(i, deferred, calls.slice(start, i).join(''))
+        canStartRegex = false
+        previousToken = 'string'
+      } else if (char === "'" || char === '"') {
+        let end = -1
+        for (let j = i + 1; j < code.length; j++) {
+          if (code[j] === '\\') j++
+          else if (code[j] === char) { end = j; break } else if (code[j] === '\n' || code[j] === '\r') break
+        }
+        // JSX 文本中的非闭合引号不能吞掉后续代码。
+        if (end !== -1) {
+          while (i < end) mask(i++)
+          mask(i)
+          canStartRegex = false
+          previousToken = 'string'
+        }
+      } else if (char === '/' && canStartRegex) {
+        let inClass = false
+        let end = -1
+        for (let j = i + 1; j < code.length && code[j] !== '\n' && code[j] !== '\r'; j++) {
+          if (code[j] === '\\') j++
+          else if (code[j] === '[') inClass = true
+          else if (code[j] === ']') inClass = false
+          else if (code[j] === '/' && !inClass) { end = j; break }
+        }
+        if (end !== -1) {
+          while (i < end) mask(i++, true)
+          mask(i, true)
+          canStartRegex = false
+          previousToken = 'regexp'
+        }
+      } else if (/[A-Za-z_$]/.test(char)) {
+        const wordStart = i
+        while (i + 1 < code.length && /[\w$]/.test(code[i + 1])) i++
+        previousToken = code.slice(wordStart, i + 1)
+        if (previousToken === 'function') pendingFunction = true
+        canStartRegex = /^(return|throw|case|delete|void|typeof|instanceof|in|of|yield|await|else|do)$/.test(previousToken)
+      } else if (char === '=' && next === '>') {
+        previousToken = '=>'
+        canStartRegex = true
+        i++
+      } else if (interpolation && char === '}') {
+        if (!braces.length) { mask(i); return i }
+        if (!braces.pop()) mask(i)
+        previousToken = char
+        canStartRegex = true
+      } else if (interpolation && char === '{') {
+        // 对象字面量不是延迟作用域；函数体仍保留花括号供调用扫描计算深度。
+        const functionBody = pendingFunction || previousToken === '=>' || previousToken === ')' || braces.some(Boolean)
+        braces.push(functionBody)
+        if (!functionBody) mask(i)
+        pendingFunction = false
+        previousToken = char
+        canStartRegex = true
+      } else if (!/\s/.test(char)) {
+        previousToken = char
+        canStartRegex = '([{}=,:;!?~+*%&|^<>/-'.includes(char)
+      }
+    }
+    return code.length - 1
+  }
+
+  scan(0, false, false)
   return { imports: imports.join(''), calls: calls.join('') }
 }
 

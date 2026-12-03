@@ -622,45 +622,27 @@ export default class AsyncSubPackagePlugin {
     return asyncRoots.size === 1 ? Array.from(asyncRoots)[0] : null
   }
 
-  private getSourceRootsFromModule (module: any, moduleGraph: any, visited: Set<any> = new Set()): Set<string> {
-    if (!module || visited.has(module)) return new Set()
+  private getSourceRootsFromModule (module: any, moduleGraph: any): Set<string> {
+    if (!module) return new Set()
     const cached = this.asyncModuleSourceRootCache.get(module)
     if (cached) return cached
-    visited.add(module)
 
-    const sourceRoot = getSourceRootForResource(
-      getModuleResource(module),
-      this.miniPlugin.options.sourceDir,
-      this.asyncRootMap
-    )
-    if (sourceRoot) {
-      const result = new Set([sourceRoot])
-      this.asyncModuleSourceRootCache.set(module, result)
-      return result
+    const sourceRootModules = new Map<any, string>()
+    const visited = new Set<any>()
+    const pending = [module]
+    while (pending.length) {
+      const current = pending.pop()
+      if (!current || visited.has(current) || this.asyncModuleSourceRootCache.has(current)) continue
+      visited.add(current)
+      const root = getSourceRootForResource(getModuleResource(current), this.miniPlugin.options.sourceDir, this.asyncRootMap)
+      if (root) sourceRootModules.set(current, root)
+      else pending.push(...this.getModuleIssuers(current, moduleGraph))
     }
 
-    // 动态 import 的调用点可能位于页面外的共享模块（如 components/Demo/index.tsx），
-    // 此时 origin 模块本身不属于任何 sourceRoot，需要沿 issuer 链回溯到真正使用它的页面。
-    const result = new Set<string>()
-    const issuerModules = new Set<any>()
-    const incomingConnections = moduleGraph?.getIncomingConnections?.(module)
-    if (incomingConnections) {
-      for (const connection of incomingConnections) {
-        if (connection?.originModule && connection.isActive?.(undefined) !== false) issuerModules.add(connection.originModule)
-      }
-    }
-    const issuer = moduleGraph?.getIssuer?.(module)
-    if (issuer) issuerModules.add(issuer)
-
-    for (const issuerModule of issuerModules) {
-      const issuerSourceRoots = this.getSourceRootsFromModule(issuerModule, moduleGraph, new Set(visited))
-      for (const issuerSourceRoot of issuerSourceRoots) {
-        result.add(issuerSourceRoot)
-      }
-    }
-
-    this.asyncModuleSourceRootCache.set(module, result)
-    return result
+    // source roots 与页面路径都是 issuer 可达终点集合，复用 SCC 收敛，保留 getIssuer 兜底。
+    return this.getPagePathsFromModule(module, {
+      getIncomingConnections: (current: any) => Array.from(this.getModuleIssuers(current, moduleGraph), originModule => ({ originModule }))
+    }, sourceRootModules, this.asyncModuleSourceRootCache)
   }
 
   private getSourceRootsFromChunkGroupOrigins (chunk: any, moduleGraph: any): Set<string> {

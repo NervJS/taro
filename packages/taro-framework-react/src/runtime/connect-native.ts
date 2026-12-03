@@ -522,8 +522,9 @@ export function createNativeComponentConfig (Component, react: typeof React, rea
             const pendingShow = ctx.__taroPendingShow
             ctx.__taroPendingShow = null
             updateCurrentRouter(compId)
+            const onShowEventKey = Current.router?.onShow ?? ''
             safeExecute(compId, 'onShow', pendingShow.options)
-            requestAnimationFrame(() => eventCenter.trigger(Current.router?.onShow ?? ''))
+            requestAnimationFrame(() => eventCenter.trigger(onShowEventKey))
           }
         })
       }
@@ -583,8 +584,9 @@ export function createNativeComponentConfig (Component, react: typeof React, rea
           this.__taroPendingShow = { options }
           return
         }
+        const onShowEventKey = Current.router?.onShow ?? ''
         safeExecute(this.compId, 'onShow', options)
-        requestAnimationFrame(() => eventCenter.trigger(Current.router?.onShow ?? ''))
+        requestAnimationFrame(() => eventCenter.trigger(onShowEventKey))
       },
       hide () {
         if (this.__taroPendingShow) {

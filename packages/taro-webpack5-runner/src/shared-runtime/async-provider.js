@@ -142,11 +142,13 @@ function activate () {
     }
 
     // 延迟到同步核/异步核真身就绪后再执行异步 extraPackages，并把其导出挂进共享全局
-    var registrars = asyncExtraRegistrars
-    asyncExtraRegistrars = []
-    registrars.forEach(function (fn) {
-      fn(function (name, mod) { share(shared, name, mod) })
-    })
+    while (asyncExtraRegistrars.length) {
+      var registrars = asyncExtraRegistrars
+      asyncExtraRegistrars = []
+      registrars.forEach(function (fn) {
+        fn(function (name, mod) { share(shared, name, mod) })
+      })
+    }
 
     // 建真 appObj + flush 生命周期/mount 队列。
     // 用真身 framework 建 realAppObj,内部覆盖 Current.app = realAppObj。

@@ -182,6 +182,7 @@ describe('install 幂等（F2:多业务包不覆盖首包 Current.app）', () =>
     expect(shared.__pkgApps['pkg-b']).toBe(appB)
     expect(appA).not.toBe(appB)
     appB.mount({}, 'pages/b', () => mountLog.push('B'))
+    expect(shared.__appBootstraps.__default__.queue).toHaveLength(0)
 
     const realAppA = {
       name: 'realA',

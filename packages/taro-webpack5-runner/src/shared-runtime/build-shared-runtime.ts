@@ -5,8 +5,8 @@ import { fs, REG_SCRIPTS } from '@tarojs/helper'
 import webpack from 'webpack'
 import Chain from 'webpack-chain'
 
-import { getSharedRuntimeGlobalObject, RUNTIME_GLOBAL_VERSION, SHARED_ASYNC_PROVIDER_NAME, SHARED_ASYNC_ROOT, SHARED_GLOBAL_ASYNC, SHARED_SYNC_CORE_NAME } from './constants'
-import { planSyncCoreRuntimes, SYNC_REACT_MEMBERS } from './externals'
+import { getSharedRuntimeGlobalObject, RUNTIME_GLOBAL_VERSION, SHARED_ASYNC_PROVIDER_NAME, SHARED_ASYNC_ROOT, SHARED_GLOBAL_ASYNC, SHARED_SYNC_CORE_NAME, SYNC_CORE_REGISTERED_RUNTIMES } from './constants'
+import { planSyncCoreRuntimes, SHARED_EXTERNAL_ALIASES, SYNC_REACT_MEMBERS } from './externals'
 
 import type { MiniCombination } from '../webpack/MiniCombination'
 
@@ -42,6 +42,13 @@ async function runBuildSharedRuntime (combination: MiniCombination): Promise<voi
   const globalObject = getSharedRuntimeGlobalObject(config)
   const shimDir = path.resolve(__dirname) // dist/shared-runtime（运行时模板所在）
   const userNodeModules = path.resolve(appPath, 'node_modules')
+  const projectNodeModules: string[] = []
+  for (let dir = path.resolve(appPath); ;) {
+    projectNodeModules.push(path.join(dir, 'node_modules'))
+    const parent = path.dirname(dir)
+    if (parent === dir) break
+    dir = parent
+  }
 
   const asyncOnly =
     !!combination.subPackageIndiePlugin &&
@@ -101,18 +108,18 @@ async function runBuildSharedRuntime (combination: MiniCombination): Promise<voi
       if (beforePlatform.length > 0) {
         lines.push('shared.__syncCoreBeforePlatform = function (share) {')
         beforePlatform.forEach((pkg) => {
-          lines.push(`  share(${JSON.stringify(pkg)}, require(${JSON.stringify(pkg)}))`)
+          lines.push(`  if (!Object.prototype.hasOwnProperty.call(shared, ${JSON.stringify(pkg)})) share(${JSON.stringify(pkg)}, require(${JSON.stringify(pkg)}))`)
         })
         lines.push('}')
       }
       if (afterInstallList.length > 0) {
         lines.push('shared.__syncCoreAfterInstall = function (share) {')
         afterInstallList.forEach((pkg) => {
-          lines.push(`  share(${JSON.stringify(pkg)}, require(${JSON.stringify(pkg)}))`)
+          lines.push(`  if (!Object.prototype.hasOwnProperty.call(shared, ${JSON.stringify(pkg)})) share(${JSON.stringify(pkg)}, require(${JSON.stringify(pkg)}))`)
         })
         lines.push('}')
       }
-      lines.push(`require(${JSON.stringify(path.join(shimDir, 'entry.sync.js'))})`)
+      lines.push('require("taro-shared-entry:sync")')
       syncCoreEntry = path.join(ensureTempEntryDir(), 'sync-entry.js')
       fs.writeFileSync(syncCoreEntry, lines.join('\n') + '\n')
     }
@@ -120,7 +127,7 @@ async function runBuildSharedRuntime (combination: MiniCombination): Promise<voi
     let asyncProviderEntry = path.join(shimDir, 'async-provider.js')
     if (extraPackages.length > 0) {
       const asyncLines: string[] = [
-        `var provider = require(${JSON.stringify(path.join(shimDir, 'async-provider.js'))})`,
+        'var provider = require("taro-shared-entry:async")',
         'provider.registerAsyncExtras(function (share) {',
       ]
       extraPackages.forEach((pkg) => {
@@ -129,6 +136,22 @@ async function runBuildSharedRuntime (combination: MiniCombination): Promise<voi
       asyncLines.push('})')
       asyncProviderEntry = path.join(ensureTempEntryDir(), 'async-entry.js')
       fs.writeFileSync(asyncProviderEntry, asyncLines.join('\n') + '\n')
+    }
+
+    // 扩展可能由后加载的同步核执行；内部桥接复用已发布核心，首次加载才 require 真身。
+    const syncCoreAliases: Record<string, string> = {}
+    if (hasSyncExtras) {
+      for (const name of [...SYNC_CORE_REGISTERED_RUNTIMES, ...SYNC_REACT_MEMBERS]) {
+        const bridge = path.join(ensureTempEntryDir(), `core-${Object.keys(syncCoreAliases).length}.js`)
+        fs.writeFileSync(bridge, [
+          'var shared = (__TARO_GLOBAL_OBJECT__[__TARO_SHARED_GLOBAL__] = __TARO_GLOBAL_OBJECT__[__TARO_SHARED_GLOBAL__] || {})',
+          `module.exports = shared[${JSON.stringify(name)}] || (shared[${JSON.stringify(name)}] = require(${JSON.stringify(`taro-shared-core:${name}`)}))`,
+        ].join('\n') + '\n')
+        syncCoreAliases[`${name}$`] = bridge
+      }
+      for (const [alias, key] of Object.entries(SHARED_EXTERNAL_ALIASES)) {
+        if (syncCoreAliases[`${key}$`]) syncCoreAliases[`${alias}$`] = syncCoreAliases[`${key}$`]
+      }
     }
 
     /**
@@ -193,11 +216,12 @@ async function runBuildSharedRuntime (combination: MiniCombination): Promise<voi
         },
         optimization: { minimize: true, splitChunks: false as const, runtimeChunk: false as const },
         resolve: {
-          modules: [userNodeModules, 'node_modules'],
+          modules: [...projectNodeModules, 'node_modules'],
           alias: {
             // 与主构建 MiniBaseConfig 同源（require.resolve 不带 paths，从 runner 自身 node_modules
             // 解析 regenerator-runtime@0.11，不依赖业务项目依赖布局）
             'regenerator-runtime': require.resolve('regenerator-runtime'),
+            ...(name === SHARED_SYNC_CORE_NAME ? syncCoreAliases : {}),
           },
         },
         module: {
@@ -229,7 +253,7 @@ async function runBuildSharedRuntime (combination: MiniCombination): Promise<voi
         chain.externals({ [asyncRequest]: `var (function () { return require.async(${JSON.stringify(asyncRequest)}) })` })
       } else {
         // async-provider：凡同步核已提供的包都读共享运行时全局，不打副本，避免双实例。
-        chain.externals(reverseExternals(globalObject))
+        chain.externals(reverseExternals(globalObject, [...missingRuntimes, ...syncExtraPackages]))
       }
 
       // 接入方钩子：对两核的 chain 做最终定制（签名与主构建 webpackChain 同构）。
@@ -248,6 +272,24 @@ async function runBuildSharedRuntime (combination: MiniCombination): Promise<voi
         })
       }
 
+      if (hasSyncExtras || extraPackages.length) {
+        // 仅在 webpack 解析阶段转换内部请求；生成源码保留稳定请求名，不包含机器路径。
+        const aliases = Object.entries(chain.resolve.alias.entries() || {}).filter(([key, value]) => syncCoreAliases[key] !== value)
+          .map(([key, alias]) => ({ name: key.endsWith('$') ? key.slice(0, -1) : key, alias, onlyModule: key.endsWith('$') }))
+        chain.plugin('sharedRuntimeResolve').use(webpack.NormalModuleReplacementPlugin, [
+          /^taro-shared-(?:core|entry):/,
+          (data: any) => {
+            if (data.request.startsWith('taro-shared-entry:')) {
+              data.request = path.join(shimDir, data.request.endsWith(':sync') ? 'entry.sync.js' : 'async-provider.js')
+            } else {
+              // 复用最终的 browser/module/exports 和自定义 alias，仅跳过桥接自身的 alias。
+              data.request = data.request.slice('taro-shared-core:'.length)
+              data.context = appPath
+              data.resolveOptions = { ...data.resolveOptions, alias: aliases }
+            }
+          },
+        ])
+      }
       return chain
     }
 
@@ -415,7 +457,7 @@ function addPreloadRule (appConfig: any) {
  * react 全家桶部分（含开发模式 jsx-dev-runtime）与 entry.sync.js 同步注册的清单保持一致——
  * 单一真理源为 externals.ts 的 SYNC_REACT_MEMBERS，改动只需改那一处。
  */
-function reverseExternals (globalObject: string) {
+function reverseExternals (globalObject: string, syncExtensions: string[] = []) {
   const g = `${globalObject}.${SHARED_GLOBAL_ASYNC}`
   const ext = (key: string) => `var ${g}[${JSON.stringify(key)}]`
   const result: Record<string, string> = {
@@ -426,6 +468,10 @@ function reverseExternals (globalObject: string) {
   }
   // react 全家桶部分：从 externals.ts 单一清单展开
   for (const m of SYNC_REACT_MEMBERS) result[m] = ext(m)
+  for (const name of syncExtensions) result[name] = ext(name)
+  for (const [alias, key] of Object.entries(SHARED_EXTERNAL_ALIASES)) {
+    if (result[key]) result[alias] = result[key]
+  }
   return result
 }
 

@@ -12,25 +12,11 @@
  * 多业务包共享（共享运行时核心价值场景）：同一宿主小程序可集成多个独立编译的 Taro 业务包，
  * 各业务包 app.js 顶层都会 require 本文件（本文件在每包产物 outputDir 根各一份，模块 CJS
  * 缓存作用域仅限本包内，跨包不共享缓存）。首包 require 时完整执行装占位 + 触发异步核；
- * 后续包 require 时通过 shared.__syncCoreInstalled 幂等守卫**整体早退**，不重装占位、
- * 不主动重置 Current.app、不重复触发 require.async（webpack require.async 有内部缓存亦无副作用）。
+ * 后续包 require 时只安装缺失扩展，不重装核心和占位，也不主动重置 Current.app；
+ * 异步下载状态独立管理，下载失败后可重试。
  *
- * 架构约束——后加载业务包 App 胜出（last-writer）：
- * 后续业务包 app.js 顶层 `createReactApp(App_N, ...)` 仍会执行:
- *   - 若异步核尚未激活: fw.createReactApp 是占位版,`shared.__appBootstrap` 被覆盖为
- *     最后一包的 App+config,异步核激活时 __activateReal 用最后一包的 App 建 realAppObj。
- *   - 若异步核已激活: fw.createReactApp 已被 provider fill 为真身,后续调用直接进 framework
- *     的原生 createReactApp,内部 `Current.app = new_appObj` 无守卫覆盖(见
- *     packages/taro-framework-react/src/runtime/connect.ts:434)。
- * 此语义**与 Taro 单份 runtime 内 framework createReactApp 原生行为一致**——不是共享运行时
- * 引入的新约束,而是保持与非共享模式的语义连续。非共享模式下每包各自一份 Current 实例
- * (packages/taro-runtime/src/current.ts:20),跨包不交互;共享模式下多包塞进一份 Current
- * 时,按原生"就近赋值"语义,最后加载的包成为当前活跃 App。
- *
- * Caveat: mount 队列错位。app-shim 的 whenReal 队列缓存了页面 mount/lifecycle,若 A 页面已
- * 入队、B 后加载成为 last-writer,__activateReal 用 B 的 App 建 realAppObj,A 的页面挂到
- * B 的 AppWrapper 上。此矛盾根源是"多包共用一个 AppWrapper",无论 first/last 策略都存在,
- * 真正的解是多 App 隔离(按业务包路由分派 + 多 App 表),属于后续独立扩展。
+ * App 按 pkgId 隔离：占位启动记录与挂载队列各包独立，激活后分别写入 __pkgApps；
+ * page loader 在生命周期入口恢复所属 App。页面切换之外，Current.app 保留后启动者赋值语义。
  *
  * 全局对象 / 全局名 / 异步核请求路径由 DefinePlugin 注入的宏提供（单一来源为 constants.ts + globalObject 配置）：
  *   __TARO_GLOBAL_OBJECT__        全局对象标识符（标识符，非字符串），如 wx
@@ -42,6 +28,13 @@
  */
 var GLOBAL_KEY = __TARO_SHARED_GLOBAL__
 var shared = (__TARO_GLOBAL_OBJECT__[GLOBAL_KEY] = __TARO_GLOBAL_OBJECT__[GLOBAL_KEY] || {})
+var share = function (name, mod) { if (!shared[name]) shared[name] = mod }
+function installSyncExtras (key) {
+  if (typeof shared[key] !== 'function') return
+  var install = shared[key]
+  delete shared[key]
+  install(share)
+}
 
 // 幂等守卫：同步核对象与占位只安装一次；异步核下载与激活状态独立管理，允许下载失败后重试。
 if (!shared.__syncCoreInstalled) {
@@ -84,7 +77,6 @@ if (!shared.__syncCoreInstalled) {
   // 与 __pkgApps 平行(pages 与 native-comps 各自独立表,互不影响)。
   shared.__nativeComponentApps = shared.__nativeComponentApps || {}
 
-  var share = function (name, mod) { if (!shared[name]) shared[name] = mod }
 
   // ---- 1. 同步真身 ----
   var runtime = require('@tarojs/runtime')
@@ -92,11 +84,7 @@ if (!shared.__syncCoreInstalled) {
   share('@tarojs/shared', require('@tarojs/shared'))
 
   // 非 post 且位于平台 runtime 之前的运行时扩展（保留 runtimePath 相对顺序）
-  if (typeof shared.__syncCoreBeforePlatform === 'function') {
-    var beforePlatform = shared.__syncCoreBeforePlatform
-    delete shared.__syncCoreBeforePlatform
-    beforePlatform(share)
-  }
+  installSyncExtras('__syncCoreBeforePlatform')
 
   var platformRuntime = require('@tarojs/plugin-platform-weapp/dist/runtime')
   // 副作用：mergeReconciler / mergeInternalComponents
@@ -115,18 +103,12 @@ if (!shared.__syncCoreInstalled) {
 
   // ---- 3+4. framework-runtime / @tarojs/taro / react-dom 占位（带排队与未就位保护）----
   require('./app-shim.js').install(shared, Current)
-
-  // 平台 runtime 之后的普通扩展、syncExtraPackages 及 post: 扩展（保留相对执行序并登记导出）
-  if (typeof shared.__syncCoreAfterInstall === 'function') {
-    var afterInstall = shared.__syncCoreAfterInstall
-    delete shared.__syncCoreAfterInstall
-    afterInstall(share)
-  }
 } else {
-  // 后续业务包进入时，清理其包装入口可能挂上的同构 hook 闭包引用，避免残留。
-  delete shared.__syncCoreBeforePlatform
-  delete shared.__syncCoreAfterInstall
+  // 后加载包的扩展仍需安装，但不重新初始化核心。
+  installSyncExtras('__syncCoreBeforePlatform')
 }
+// 平台 runtime 之后的普通扩展、syncExtraPackages 及 post: 扩展。
+installSyncExtras('__syncCoreAfterInstall')
 
 // ---- 5. 触发异步核加载：require.async 拉 shared-async 子包，到达后激活真身 ----
 // 小程序只支持 require.async(注册过的分包路径)，不支持 import().then。
