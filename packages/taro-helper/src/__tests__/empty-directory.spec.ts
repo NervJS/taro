@@ -36,4 +36,19 @@ describe('emptyDirectory', () => {
 
     fs.rmSync(root, { recursive: true, force: true })
   })
+
+  it('does not mutate frozen non-global regexp excludes', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-empty-'))
+    fs.mkdirSync(path.join(root, 'cache'))
+    fs.writeFileSync(path.join(root, 'cache', 'keep.txt'), 'keep')
+    fs.writeFileSync(path.join(root, 'stale.txt'), 'stale')
+
+    const excludes = Object.freeze(/cache$/) as RegExp;
+    expect(() => emptyDirectory(root, { excludes })).not.toThrow()
+
+    expect(fs.existsSync(path.join(root, 'cache', 'keep.txt'))).toBe(true)
+    expect(fs.existsSync(path.join(root, 'stale.txt'))).toBe(false)
+
+    fs.rmSync(root, { recursive: true, force: true })
+  })
 })
