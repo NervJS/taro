@@ -48,8 +48,24 @@ async function runBuildSharedRuntime (combination: MiniCombination): Promise<voi
   if (fs.existsSync(existingEntry) && fs.readFileSync(existingEntry, 'utf8') !== providerEntry) {
     throw new Error(`[taro-shared] 共享运行时保留目录 "${SHARED_ASYNC_ROOT}" 已有业务 index.js，请修改分包 root。`)
   }
-  if (!sourceAppConfig && fs.existsSync(appConfigPath) && !fs.existsSync(existingEntry)) {
-    assertSharedRuntimeRootAvailable(fs.readJSONSync(appConfigPath))
+  if (!sourceAppConfig && fs.existsSync(appConfigPath)) {
+    const appConfig = fs.readJSONSync(appConfigPath)
+    let canReuseGeneratedDeclaration = fs.existsSync(existingEntry)
+    const keepBusinessDeclaration = (sub: { root: string, pages?: string[], independent?: boolean }) => {
+      // 只豁免一个与框架生成配置完全一致的声明，其余业务路径仍需检查。
+      if (canReuseGeneratedDeclaration && Object.keys(sub).length === 3 &&
+        sub.root === SHARED_ASYNC_ROOT && sub.independent === false &&
+        sub.pages?.length === 1 && sub.pages[0] === 'index') {
+        canReuseGeneratedDeclaration = false
+        return false
+      }
+      return true
+    }
+    assertSharedRuntimeRootAvailable({
+      ...appConfig,
+      subPackages: appConfig.subPackages?.filter(keepBusinessDeclaration),
+      subpackages: appConfig.subpackages?.filter(keepBusinessDeclaration),
+    })
   }
   const globalObject = getSharedRuntimeGlobalObject(config)
   const shimDir = path.resolve(__dirname) // dist/shared-runtime（运行时模板所在）

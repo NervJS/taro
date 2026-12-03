@@ -102,3 +102,68 @@ describe('shared runtime reserved output protection', () => {
     expect(compile).toHaveBeenCalledTimes(2)
   })
 })
+
+describe('direct shared runtime build disk config validation', () => {
+  const generatedDeclaration = { root: SHARED_ASYNC_ROOT, pages: ['index'], independent: false }
+  const declarations = [
+    { ...generatedDeclaration, pages: ['business'] },
+    { ...generatedDeclaration, pages: [] },
+    { ...generatedDeclaration, pages: ['index', 'business'] },
+    { root: SHARED_ASYNC_ROOT, pages: ['index'] },
+    { ...generatedDeclaration, independent: true },
+    { ...generatedDeclaration, name: 'business' },
+  ]
+
+  const setup = (appConfig: any) => {
+    const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-disk-config-'))
+    tempDirs.push(outputDir)
+    fs.outputJSONSync(path.join(outputDir, 'app.json'), appConfig)
+    fs.outputFileSync(path.join(outputDir, SHARED_ASYNC_ROOT, 'index.js'), "require('./async-provider.js');\n")
+    compile.mockImplementation((configs, callback) => {
+      configs.forEach(config => fs.ensureDirSync(config.output.path))
+      callback(null, { hasErrors: () => false })
+    })
+    return { appPath: outputDir, outputDir, config: {} } as any
+  }
+
+  for (const key of ['subPackages', 'subpackages']) {
+    it.each(declarations)('rejects non-generated declaration in ' + key + ': %j', async (declaration) => {
+      const combination = setup({ pages: [], [key]: [declaration] })
+      const appConfigPath = path.join(combination.outputDir, 'app.json')
+      const before = fs.readFileSync(appConfigPath, 'utf8')
+      await expect(buildSharedRuntime(combination)).rejects.toThrow(SHARED_ASYNC_ROOT)
+      expect(compile).not.toHaveBeenCalled()
+      expect(fs.readFileSync(appConfigPath, 'utf8')).toBe(before)
+      expect(fs.readFileSync(path.join(combination.outputDir, SHARED_ASYNC_ROOT, 'index.js'), 'utf8')).toBe("require('./async-provider.js');\n")
+    })
+
+    it('accepts only the generated declaration in ' + key + ' and preserves unrelated config', async () => {
+      const appConfig = {
+        pages: ['pages/home/index'],
+        components: ['components/card/index'],
+        [key]: [
+          { root: 'business', pages: ['index'] }, generatedDeclaration,
+        ]
+      }
+      const combination = setup(appConfig)
+      await buildSharedRuntime(combination)
+      await buildSharedRuntime(combination)
+      expect(compile).toHaveBeenCalledTimes(2)
+      const written = fs.readJSONSync(path.join(combination.outputDir, 'app.json'))
+      expect(written[key]).toEqual(appConfig[key])
+      expect(written.components).toEqual(appConfig.components)
+    })
+  }
+
+  it.each(['pages', 'components'])('still validates top-level %s with a generated entry and declaration', async (key) => {
+    const combination = setup({ [key]: [SHARED_ASYNC_ROOT + '/business'], subPackages: [generatedDeclaration] })
+    await expect(buildSharedRuntime(combination)).rejects.toThrow(SHARED_ASYNC_ROOT)
+    expect(compile).not.toHaveBeenCalled()
+  })
+
+  it('does not exempt a second reserved declaration', async () => {
+    const combination = setup({ subPackages: [generatedDeclaration], subpackages: [generatedDeclaration] })
+    await expect(buildSharedRuntime(combination)).rejects.toThrow(SHARED_ASYNC_ROOT)
+    expect(compile).not.toHaveBeenCalled()
+  })
+})

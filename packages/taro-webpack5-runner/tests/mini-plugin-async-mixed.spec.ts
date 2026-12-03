@@ -56,6 +56,18 @@ describe('reserved shared runtime root validation', () => {
     })).rejects.toThrow('shared-async-v1')
   })
 
+  test('rejects components added by a plugin under the reserved directory', async () => {
+    await expect(loadConfig(true, { pages: ['pages/index/index'] }, config => {
+      config.components = ['shared-async-v1/index']
+    })).rejects.toThrow('shared-async-v1')
+  })
+
+  test('allows unrelated components and does not reserve components when disabled', async () => {
+    await expect(loadConfig(true, { components: ['components/card/index'] })).resolves.toEqual({ components: ['components/card/index'] })
+    const content = { components: ['shared-async-v1/index'] }
+    await expect(loadConfig(false, content)).resolves.toBe(content)
+  })
+
   test('does not reserve the directory when shared runtime is disabled', async () => {
     const content = { pages: [], subPackages: [{ root: 'shared-async-v1', pages: ['index'] }] }
     await expect(loadConfig(false, content)).resolves.toBe(content)
