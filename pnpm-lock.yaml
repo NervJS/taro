@@ -962,6 +962,9 @@ importers:
       '@tarojs/taro':
         specifier: workspace:*
         version: link:../taro
+      identity-obj-proxy:
+        specifier: ^3.0.0
+        version: 3.0.0
       vue:
         specifier: 3.2.47
         version: 3.2.47

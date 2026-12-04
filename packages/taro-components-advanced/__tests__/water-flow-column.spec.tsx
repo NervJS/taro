@@ -78,6 +78,38 @@ function renderFlow(column: number, count = 6, autoColumn = false, onColumnChang
   return model.findSection('grid')!
 }
 
+test('updates H5 column spacing and preserves inline gap overrides', () => {
+  const render = (columnGap: number, style?: React.CSSProperties) => {
+    act(() => reactRoot.render(
+      <WaterFlow id='test' style={{ height: 300 }}>
+        <FlowSection id='grid' className='custom-section' column={2} columnGap={columnGap} rowGap={8} style={style}>
+          <FlowItem>item</FlowItem>
+        </FlowSection>
+      </WaterFlow>
+    ))
+    return mount.querySelector<HTMLElement>('#grid')!
+  }
+
+  let section = render(12)
+  expect(section.classList.contains('taro-water-flow-section')).toBe(true)
+  expect(section.classList.contains('custom-section')).toBe(true)
+  expect(section.style.getPropertyValue('--taro-water-flow-column-gap')).toBe('12px')
+  expect(section.style.gap).toBe('')
+  expect(section.querySelector<HTMLElement>('#col-0')!.style.gap).toBe('8px')
+
+  section = render(0)
+  expect(section.style.getPropertyValue('--taro-water-flow-column-gap')).toBe('0px')
+
+  section = render(12, { gap: '7px' })
+  expect(section.classList.contains('taro-water-flow-section')).toBe(false)
+  expect(section.style.getPropertyValue('--taro-water-flow-column-gap')).toBe('')
+  expect(section.style.gap).toBe('7px')
+
+  section = render(12, { columnGap: '5px' })
+  expect(section.classList.contains('taro-water-flow-section')).toBe(false)
+  expect(section.style.columnGap).toBe('5px')
+})
+
 test('reflows the same H5 section on column changes without remounting', () => {
   const section = renderFlow(2)
   expect(section.columnMap.map(nodes => nodes.map(node => node.childIndex))).toEqual([[0, 2, 4], [1, 3, 5]])

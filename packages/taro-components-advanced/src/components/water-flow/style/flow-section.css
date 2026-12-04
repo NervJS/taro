@@ -1,0 +1,5 @@
+.taro-water-flow-section {
+  display: flex;
+  flex-direction: row;
+  column-gap: var(--taro-water-flow-column-gap, 0px);
+}
