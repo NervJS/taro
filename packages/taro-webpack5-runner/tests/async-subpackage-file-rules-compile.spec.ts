@@ -53,16 +53,16 @@ function createRules () {
   ])
 }
 
-function compile (only1Root = 'pages/sub1-async', nestedPage = false, only2Root = 'pages/sub2-async'): Promise<{ assets: Record<string, string>, errors: string[], appJson: any }> {
+function compile (only1Root = 'pages/sub1-async', nestedPage = false, only2Root = 'pages/sub2-async', options: { mainPage?: boolean } = {}): Promise<{ assets: Record<string, string>, errors: string[], appJson: any }> {
   const fixtureDir = createFixture(nestedPage)
   const sub1Page = nestedPage ? 'pages/sub1/detail/index' : 'pages/sub1/index'
   const cacheGroups: any = {
     common: { chunks: 'all', minChunks: 2, name: 'common' },
   }
   const appConfig = {
-    pages: [],
+    pages: options.mainPage ? [sub1Page] : [],
     subPackages: [
-      { root: 'pages/sub1', pages: [nestedPage ? 'detail/index' : 'index'] },
+      ...(options.mainPage ? [] : [{ root: 'pages/sub1', pages: [nestedPage ? 'detail/index' : 'index'] }]),
       { root: 'pages/sub2', pages: ['index'] },
     ],
   }
@@ -174,6 +174,24 @@ describe('async subpackage file rules', () => {
     expect(assets['pages/sub1/index.js']).toBeUndefined()
     expect(assets['pages/sub1/detail/index.js']).toContain('webpackBootstrap')
     expect(appJson.subPackages.find((item: any) => item.root === 'pages/sub1').pages).toEqual(['detail/index'])
+  })
+
+  test.each(['pages/sub1', 'pages'])('rejects an async root containing a main package page: %s', async (root) => {
+    const { assets, errors, appJson } = await compile(root, true, 'pages/sub2-async', { mainPage: true })
+    const page = 'pages/sub1/detail/index'
+    expect(errors.some(error => error.includes(root) && error.includes(page) && error.includes('主包页面'))).toBe(true)
+    expect(appJson.pages).toEqual([page])
+    expect(appJson.subPackages.some((item: any) => item.root === root)).toBe(false)
+    expect(assets[`${root}/index.js`]).toBeUndefined()
+    expect(assets[`${page}.js`]).toContain('webpackBootstrap')
+  })
+
+  test.each(['pages/sub10', 'pages/sub1/lazy'])('allows an async root not containing the main package page: %s', async (root) => {
+    const { assets, errors, appJson } = await compile(root, true, 'pages/sub2-async', { mainPage: true })
+    expect(errors).toEqual([])
+    expect(appJson.pages).toEqual(['pages/sub1/detail/index'])
+    expect(appJson.subPackages.find((item: any) => item.root === root).pages).toEqual(['index'])
+    expect(assets[`${root}/index.js`]).toContain('require(')
   })
 
   test.each([

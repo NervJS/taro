@@ -63,9 +63,13 @@ function createAsyncSplitChunkName (asyncRoot: string, chunks: any[]): string {
   return createAsyncCommonChunkName(asyncRoot, chunkNames || 'common')
 }
 
+function normalizePackagePath (value: string): string {
+  return normalizePathForAsyncSubPackage(value).replace(/^\/+|\/+$/g, '')
+}
+
 function subPackageRootsOverlap (leftRoot: string, rightRoot: string): boolean {
-  const left = normalizePathForAsyncSubPackage(leftRoot).replace(/^\/+|\/+$/g, '')
-  const right = normalizePathForAsyncSubPackage(rightRoot).replace(/^\/+|\/+$/g, '')
+  const left = normalizePackagePath(leftRoot)
+  const right = normalizePackagePath(rightRoot)
   return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`)
 }
 
@@ -258,6 +262,7 @@ export default class AsyncSubPackagePlugin {
   asyncRules: NormalizedAsyncSubPackageRule[] = []
   private usedAsyncRoots = new Set<string>()
   private generatedAsyncSubPackages = new WeakSet<SubPackage>()
+  private blockedAsyncRootCompilations = new WeakSet<object>()
   private asyncChunkConsumers = new Map<string, string[]>()
   private asyncDependencyRuleCache = new WeakMap<any, NormalizedAsyncSubPackageRule | null | undefined>()
 
@@ -1026,7 +1031,7 @@ export default class AsyncSubPackagePlugin {
       compilation.hooks.processAssets.tapPromise(
         { name: PLUGIN_NAME, stage },
         async () => {
-          if (!this.isEnabled()) return
+          if (!this.isEnabled() || this.blockedAsyncRootCompilations.has(compilation)) return
           const { RawSource } = compilation.compiler.webpack.sources
           await this.moveAsyncRootStylesToConsumers(compilation, RawSource)
           this.moveAsyncRootTemplatesToConsumers(compilation)
@@ -1282,6 +1287,17 @@ export default class AsyncSubPackagePlugin {
       const asyncRoots = this.asyncRules.length > 0
         ? new Set(this.usedAsyncRoots)
         : new Set(this.asyncRootMap.values())
+      if (this.asyncRules.length > 0) {
+        for (const asyncRoot of asyncRoots) {
+          const rootPrefix = `${normalizePackagePath(asyncRoot)}/`
+          const page = appConfig.pages?.find(page => normalizePackagePath(page).startsWith(rootPrefix))
+          if (page) {
+            compilation.errors.push(new Error(`[${PLUGIN_NAME}] 异步分包目标 root "${asyncRoot}" 包含主包页面 "${page}"，请使用不包含主包页面的分包路径。`))
+            this.blockedAsyncRootCompilations.add(compilation)
+            return
+          }
+        }
+      }
       for (const asyncRoot of asyncRoots) {
         const subPackage: SubPackage = { root: asyncRoot, pages: [ASYNC_SUBPACKAGE_ENTRY], independent: false }
         // 仅豁免本插件生成的声明；业务重新声明相同 root 时仍需报错。
