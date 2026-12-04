@@ -82,9 +82,10 @@ export function resolveH5EntryLoaderConfig (
   const isApp = !isMultiRouterMode && pageName === entryFileName
   const bootstrap = Boolean(prebundle && !/\.boot$/.test(name))
 
+  const normalizedPageName = pageName.split(path.sep).join('/')
   const matched = isBuildNativeComp
-    ? appHelper.compsConfigList.has(pageName)
-    : (isApp || appHelper.pagesConfigList.has(pageName.split(path.sep).join('/')))
+    ? appHelper.compsConfigList.has(normalizedPageName)
+    : (isApp || appHelper.pagesConfigList.has(normalizedPageName))
 
   if (!matched) {
     return null

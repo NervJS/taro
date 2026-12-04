@@ -6,6 +6,8 @@ import detectPort from 'detect-port'
 import AppHelper from './app'
 import { addHtmlSuffix, addLeadingSlash, parsePublicPath, stripBasename, stripTrailingSlash } from './utils'
 
+import type { IBundlerAdapter } from './adapter'
+
 export interface BuildH5DevServerConfig {
   publicPath?: string
   outputRoot?: string
@@ -29,7 +31,7 @@ export interface BuildH5DevServerConfig {
 export async function getH5DevServerOptions<T = Record<string, any>> (
   appPath: string,
   config: BuildH5DevServerConfig,
-  normalizeLegacyHttps = false
+  httpsOption: IBundlerAdapter['devServerHttpsOption']
 ): Promise<T> {
   const publicPath = parsePublicPath(config.publicPath)
   const outputPath = path.join(appPath, config.outputRoot || 'dist')
@@ -136,7 +138,7 @@ export async function getH5DevServerOptions<T = Record<string, any>> (
     },
     proxy
   }
-  if (!normalizeLegacyHttps) {
+  if (httpsOption === 'https') {
     baseDefaults.https = legacyHttps ?? false
   }
 
@@ -150,7 +152,8 @@ export async function getH5DevServerOptions<T = Record<string, any>> (
     }
   )
 
-  if (normalizeLegacyHttps) {
+  if (httpsOption === 'server') {
+    // dev server 只认 `server` 选项时，把用户的 legacy `devServer.https` 转成 `server`
     if (legacyHttps && !devServerOptions.server) {
       devServerOptions.server = typeof legacyHttps === 'object'
         ? { type: 'https', options: legacyHttps }

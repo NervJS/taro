@@ -3,21 +3,15 @@ import { REG_STYLE } from '@tarojs/helper'
 import { normalizeCopyPatterns } from '../utils'
 
 import type { ICopyOptions } from '@tarojs/taro/types/compile'
+import type { IBundlerPluginAdapter } from '../adapter'
 
 export type PluginArgs = Record<string, any>[]
 export type PluginDefinition = { plugin: any, args: PluginArgs }
 
-export interface IBundlerPluginOptions {
-  bundler?: any
-  loadModule?: (id: string) => any
-  webpackBarPluginClass?: any
-}
-
-export function createBundlerPlugin ({
-  bundler,
-  loadModule = id => require(id),
-  webpackBarPluginClass
-}: IBundlerPluginOptions = {}) {
+/** 插件工厂。bundler 差异全部来自 adapter，见 `../adapter.ts` */
+export function createBundlerPlugin (adapter: IBundlerPluginAdapter) {
+  const { bundler } = adapter
+  const loadModule = (id: string) => adapter.loadModule(id)
   const getPlugin = (plugin, args: PluginArgs = []) => ({
     plugin,
     args
@@ -27,11 +21,9 @@ export function createBundlerPlugin ({
     static getPlugin = getPlugin
 
     static getCopyWebpackPlugin = (appPath: string, copy: ICopyOptions) => {
-      /** @doc https://webpack.js.org/plugins/copy-webpack-plugin */
-      const CopyWebpackPlugin = loadModule('copy-webpack-plugin')
       const patterns = normalizeCopyPatterns(appPath, copy)
       const args = { patterns }
-      return getPlugin(CopyWebpackPlugin, [args])
+      return getPlugin(adapter.CopyPlugin, [args])
     }
 
     static getProviderPlugin = (args: Record<string, string | string[]>) => {
@@ -44,8 +36,7 @@ export function createBundlerPlugin ({
     }
 
     static getMiniCssExtractPlugin = (args: Record<string, any>) => {
-      const MiniCssExtractPlugin = loadModule('mini-css-extract-plugin')
-      return getPlugin(MiniCssExtractPlugin, [args])
+      return getPlugin(adapter.cssExtract.Plugin, [args])
     }
 
     static getTerserPlugin = (terserOptions) => {
@@ -84,9 +75,12 @@ export function createBundlerPlugin ({
     }
 
     static getWebpackBarPlugin = (webpackBarOptions = {}) => {
-      return getPlugin(webpackBarPluginClass, [webpackBarOptions])
+      if (!adapter.ProgressBarPlugin) {
+        throw new Error('当前 bundler 未提供 ProgressBarPlugin，请在 runner 的 BaseConfig 中覆写 getProgressPlugins')
+      }
+      return getPlugin(adapter.ProgressBarPlugin, [webpackBarOptions])
     }
   }
 }
 
-export class BundlerPlugin extends createBundlerPlugin() {}
+export type BundlerPlugin = ReturnType<typeof createBundlerPlugin>

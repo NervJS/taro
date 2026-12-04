@@ -33,7 +33,7 @@ export abstract class BaseMiniModule<TCombination extends Record<string, any> = 
     this.combination = combination
   }
 
-  protected abstract getModuleClass (): typeof BundlerModule
+  protected abstract getModuleClass (): BundlerModule
 
   protected getTemplateLoaderPath (): string {
     return '@tarojs/runner-utils/bundler/loaders/miniTemplateLoader'
@@ -77,7 +77,8 @@ export abstract class BaseMiniModule<TCombination extends Record<string, any> = 
       designWidth,
       deviceRatio,
       postcssOption: this.getEffectivePostcssOption(postcssOption) as any,
-      alias: config.alias
+      alias: config.alias,
+      platform: process.env.TARO_ENV || buildAdapter
     })
 
     const postcssPlugins = getPostcssPlugins(appPath, this.__postcssOption)

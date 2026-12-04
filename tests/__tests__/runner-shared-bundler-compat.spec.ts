@@ -73,6 +73,9 @@ describe('shared bundler compatibility', () => {
       fs.copyFileSync(path.join(runnerUtilsRoot, 'package.json'), path.join(pkgDir, 'package.json'))
       fs.cpSync(path.join(runnerUtilsRoot, 'dist'), path.join(pkgDir, 'dist'), { recursive: true })
 
+      // 模板由各 runner 自带（getTemplateDir 为抽象方法），共享层不发布模板
+      expect(fs.existsSync(path.join(pkgDir, 'dist', 'template'))).toBe(false)
+
       const env = { ...process.env }
       delete env.NODE_PATH
       const nodeRes = spawnSync(process.execPath, ['-e', [

@@ -15,7 +15,7 @@ export abstract class BaseMiniPluginConfig<TCombination extends Record<string, a
     this.combination = combination
   }
 
-  protected abstract getPluginHelper (): typeof BundlerPlugin
+  protected abstract getPluginHelper (): BundlerPlugin
   protected abstract getMiniSplitChunksPlugin (): { plugin: any, args: PluginArgs } | undefined
   protected abstract getMiniPluginClass (isBuildNativeComp: boolean): any
 

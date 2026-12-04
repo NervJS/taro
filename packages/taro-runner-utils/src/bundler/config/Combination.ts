@@ -82,6 +82,7 @@ export class BaseCombination<T extends CommonBuildConfig<any> = CommonBuildConfi
 
   getDevtool (sourceMapType: string): any {
     /** @docs https://webpack.js.org/configuration/devtool/ */
-    return this.enableSourceMap && sourceMapType
+    // [rspack-compat] Rspack 的 devtool 只接受 string | false，不接受 ''/undefined；webpack5 行为不变
+    return (this.enableSourceMap && sourceMapType) || false
   }
 }

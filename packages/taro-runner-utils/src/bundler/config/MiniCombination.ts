@@ -25,7 +25,11 @@ export function getMiniOutputConfig (opts: {
 
 export function getMiniOptimizationConfig (opts: {
   extraCacheGroups?: Record<string, any>
+  /** 不参与 vendors / taro 分组的目录（绝对路径），例如 runner 自带的模板目录 */
+  excludeDirs?: string[]
 } = {}) {
+  const excludeDirs = opts.excludeDirs || []
+  const isExcluded = (p: string) => excludeDirs.some(dir => p.startsWith(dir))
   return {
     usedExports: true,
     runtimeChunk: { name: 'runtime' },
@@ -41,14 +45,21 @@ export function getMiniOptimizationConfig (opts: {
           name: 'vendors',
           minChunks: 2,
           test: (module: any) => {
+            // [rspack-compat] Rspack 的部分模块（如 runtime / 虚拟模块）没有 resource / context
+            const res = module?.resource
+            if (!res || isExcluded(res)) return false
             const nodeModulesDirRegx = new RegExp(REG_NODE_MODULES_DIR)
-            return nodeModulesDirRegx.test(module.resource)
+            return nodeModulesDirRegx.test(res)
           },
           priority: 10
         },
         taro: {
           name: 'taro',
-          test: (module: any) => REG_TARO_SCOPED_PACKAGE.test(module.context),
+          test: (module: any) => {
+            const ctx = module?.context
+            if (!ctx || isExcluded(ctx)) return false
+            return REG_TARO_SCOPED_PACKAGE.test(ctx)
+          },
           priority: 100
         },
         ...opts.extraCacheGroups
@@ -65,8 +76,16 @@ export function getMiniAliasConfig (config: Record<string, any>): Record<string,
   }
 }
 
+/** 各 runner 的 MiniCombination 必须实现的方法，共享层不提供默认实现 */
+export interface IMiniCombinationMethods {
+  getEntry (entry: any): any
+  getOutput (opts: { publicPath: string, globalObject: string, isBuildPlugin: boolean, output: Record<string, any> }): Record<string, any>
+  getAlias (): Record<string, any>
+  getOptimization (miniPlugin: any): Record<string, any>
+}
+
 export function applyMiniCombinationProcess (opts: {
-  combination: any
+  combination: IMiniCombinationMethods & Record<string, any>
   config: Record<string, any>
   baseConfig: { chain: any }
   createBuildNativePlugin: () => any

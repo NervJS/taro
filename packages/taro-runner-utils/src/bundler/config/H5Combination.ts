@@ -35,6 +35,8 @@ export function getH5OptimizationConfig (opts: {
       name: isProd ? false : 'vendors',
       minChunks: 2,
       test: (module: any) => {
+        // [rspack-compat] Rspack 的部分模块（如 runtime / 虚拟模块）没有 resource / context
+        if (!module?.resource) return false
         const nodeModulesDirRegx = new RegExp(REG_NODE_MODULES_DIR)
         return nodeModulesDirRegx.test(module.resource)
       },
@@ -42,7 +44,7 @@ export function getH5OptimizationConfig (opts: {
     },
     taro: {
       name: isProd ? false : 'taro',
-      test: (module: any) => REG_TARO_SCOPED_PACKAGE.test(module.context),
+      test: (module: any) => Boolean(module?.context && REG_TARO_SCOPED_PACKAGE.test(module.context)),
       priority: 100
     }
   }
@@ -70,8 +72,14 @@ export function getH5OptimizationConfig (opts: {
   return optimization
 }
 
+/** 各 runner 的 H5Combination 必须实现的方法，共享层不提供默认实现 */
+export interface IH5CombinationMethods {
+  getOutput (opts: { publicPath: string, chunkDirectory: string, customOutput: Record<string, any>, entryFileName: string }): Record<string, any>
+  getOptimization (nodeEnv: string): Record<string, any>
+}
+
 export function applyH5CombinationProcess (opts: {
-  combination: any
+  combination: IH5CombinationMethods & Record<string, any>
   config: Record<string, any>
   baseConfig: { chain: any }
   bundlerPlugin: any
@@ -103,10 +111,14 @@ export function applyH5CombinationProcess (opts: {
   if (combination.isBuildNativeComp) {
     delete entry[entryFileName]
     appHelper.compsConfigList.forEach((comp, index) => {
+      let resolved: string | null = null
       try {
-        resolveSync(comp, { extensions: ['.js', '.ts'] })
+        resolved = resolveSync(comp, { extensions: ['.js', '.ts'] })
       } catch {
-        // 报错证明没有入口文件，通过虚拟模块补全入口文件
+        resolved = null
+      }
+      if (!resolved) {
+        // 没有入口配置文件，通过虚拟模块补全入口文件
         isVirtualEntry = true
         // 添加后缀，否则 module.resource 解析出来的 name 是不带后缀的，导致 h5-loader 无法加入编译流程
         comp += '.js'
