@@ -118,16 +118,17 @@ export async function runH5Build<TStats = any, TConfig extends Record<string, an
   }
 }
 
-export interface IRunMiniBuildOptions<TConfig = any> {
+export interface IRunMiniBuildOptions<TConfig = any, TStats = any> {
   config: Record<string, any>
   bundlerConfig: TConfig
   createCompiler: (bundlerConfig: TConfig) => any
+  beforeFinish?: (context: { config: Record<string, any>, stats: TStats }) => void | Promise<void>
 }
 
 export function runMiniBuild<TStats = any, TConfig = any> (
-  opts: IRunMiniBuildOptions<TConfig>
+  opts: IRunMiniBuildOptions<TConfig, TStats>
 ): Promise<TStats | void> {
-  const { config, bundlerConfig, createCompiler } = opts
+  const { config, bundlerConfig, createCompiler, beforeFinish } = opts
 
   return new Promise<TStats | void>((resolve, reject) => {
     if (config.withoutBuild) { return }
@@ -153,6 +154,14 @@ export function runMiniBuild<TStats = any, TConfig = any> (
         onFinish(error, null)
         reject(error)
         errorHandling(errorLevel, stats as any)
+        return
+      }
+
+      try {
+        await beforeFinish?.({ config, stats })
+      } catch (error) {
+        onFinish(error as Error, null)
+        reject(error)
         return
       }
 

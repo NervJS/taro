@@ -20,9 +20,12 @@ import {
 import { urlToRequest } from 'loader-utils'
 import { SyncHook, SyncWaterfallHook } from 'tapable'
 
+import { normalizeAsyncSubPackageRules } from './asyncSubPackageConfig'
 import AsyncSubPackagePlugin from './asyncSubPackagePlugin'
 import { validatePrerenderPages } from './prerender'
+import { assertSharedRuntimeRootAvailable, SHARED_ASYNC_ROOT } from './sharedRuntimeConstants'
 import SubPackageIndiePlugin, { subPackageIndieCustomWrapperRootsKey } from './subPackageIndiePlugin'
+import { assertDeclaredPages } from './subpackagePageHelpers'
 import {
   computeForceCustomWrapperForIndependentPackage,
   isWeappSubPackageIndieEnabled,
@@ -142,6 +145,8 @@ export abstract class BaseMiniPlugin<
   loadChunksPlugin: any
   subPackageIndiePlugin: SubPackageIndiePlugin | null = null
   asyncSubPackagePlugin: AsyncSubPackagePlugin | null = null
+  private warnedIgnoredAsyncSubPackages = false
+  private warnedDeprecatedMainPackageRoot = false
   protected currentCompiler: any
 
   constructor (options: IBaseMiniPluginOptions<TCombination>) {
@@ -222,15 +227,56 @@ export abstract class BaseMiniPlugin<
   }
 
   applyAsyncSubPackagePlugin (compiler: any) {
-    if (!this.subPackageIndiePlugin) { return }
-    const asyncRootMap = this.subPackageIndiePlugin.getAsyncSubPackageRootMap()
-    if (asyncRootMap.size === 0 && !this.asyncSubPackagePlugin) { return }
+    const asyncRootMap = new Map<string, string>()
+    if (this.subPackageIndiePlugin) {
+      for (const [sourceRoot, asyncRoot] of this.subPackageIndiePlugin.getAsyncSubPackageRootMap()) {
+        asyncRootMap.set(sourceRoot, asyncRoot)
+      }
+    }
 
+    const rawRules: unknown = (this.appConfig as any)?.asyncSubPackages
+    const asyncRules = rawRules === undefined
+      ? []
+      : normalizeAsyncSubPackageRules(rawRules as any, { reservedRoots: [SHARED_ASYNC_ROOT] })
+
+    if (asyncRootMap.size > 0 && asyncRules.length > 0) {
+      throw new Error('[taro asyncSubPackage] 不允许同时使用旧的 subPackageIndie 异步配置与顶层 asyncSubPackages，请统一使用顶层 asyncSubPackages。')
+    }
+
+    const deprecatedMainRoots = this.subPackageIndiePlugin?.getAllMainPackageRoots() || []
+    if (deprecatedMainRoots.length > 0 && asyncRules.length > 0) {
+      throw new Error('[taro asyncSubPackage] mainPackageRoot 已废弃且不与顶层 asyncSubPackages 兼容，请移除 mainPackageRoot 并统一使用顶层 asyncSubPackages。')
+    }
+    if (deprecatedMainRoots.length > 0 && !this.warnedDeprecatedMainPackageRoot) {
+      this.warnedDeprecatedMainPackageRoot = true
+      printLog(
+        processTypeEnum.WARNING,
+        'subPackageIndie',
+        'mainPackageRoot 已废弃，不鼓励继续使用；新的异步分包需求请使用顶层 asyncSubPackages，并移除 mainPackageRoot。'
+      )
+    }
+
+    if (asyncRootMap.size === 0 && asyncRules.length === 0 && !this.asyncSubPackagePlugin) { return }
     if (!this.asyncSubPackagePlugin) {
       this.asyncSubPackagePlugin = new AsyncSubPackagePlugin(this)
     }
     this.asyncSubPackagePlugin.updateAsyncRootMap(asyncRootMap)
-    this.asyncSubPackagePlugin.updateAsyncRuntimeRoots(this.subPackageIndiePlugin.getAsyncSubPackageRuntimeRoots())
+    this.asyncSubPackagePlugin.updateAsyncRules(asyncRules)
+
+    const legacyRuntimeRoots = this.subPackageIndiePlugin
+      ? this.subPackageIndiePlugin.getAsyncSubPackageRuntimeRoots()
+      : []
+    if (asyncRules.length > 0) {
+      // 新文件规则没有 subPackageIndie 布局时，以业务输出根为 require.async 锚点。
+      const known = new Set(legacyRuntimeRoots.map(item => item.asyncRoot))
+      const added = Array.from(new Set(asyncRules.flatMap(rule => rule.roots)))
+        .filter(root => !known.has(root))
+        .map(root => ({ sourceRoot: '', asyncRoot: root }))
+      this.asyncSubPackagePlugin.updateAsyncRuntimeRoots([...legacyRuntimeRoots, ...added])
+    } else {
+      this.asyncSubPackagePlugin.updateAsyncRuntimeRoots(legacyRuntimeRoots)
+    }
+
     this.asyncSubPackagePlugin.apply(compiler)
   }
 
@@ -654,9 +700,16 @@ export abstract class BaseMiniPlugin<
     if (typeof modifyAppConfig === 'function') {
       await modifyAppConfig(appConfig)
     }
+    if (this.options.combination.config.sharedRuntime) assertSharedRuntimeRootAvailable(appConfig)
     if (!this.isWeappSubPackageIndieEnabled()) {
+      const ignored = Array.isArray((appConfig as any).asyncSubPackages) && (appConfig as any).asyncSubPackages.length > 0
+      if (ignored && !this.warnedIgnoredAsyncSubPackages) {
+        this.warnedIgnoredAsyncSubPackages = true
+        printLog(processTypeEnum.WARNING, 'asyncSubPackages', '当前平台或构建模式不支持 asyncSubPackages，配置将被忽略。请使用微信小程序 weapp + --new-blended。')
+      }
       delete appConfig.forceCustomWrapper
       delete appConfig.subPackageIndie
+      delete (appConfig as any).asyncSubPackages
     }
     return appConfig as AppConfig
   }
@@ -666,10 +719,10 @@ export abstract class BaseMiniPlugin<
       throw new Error('缺少 app 全局配置文件，请检查！')
     }
 
-    const appPages = this.appConfig.pages
-    if (!appPages || !appPages.length) {
-      throw new Error('全局配置缺少 pages 字段，请检查！')
-    }
+    const appPages = this.appConfig.pages || []
+    assertDeclaredPages(this.appConfig, {
+      allowEmptyMainPages: this.isWeappSubPackageIndieEnabled(),
+    })
 
     if (!this.isWatch && this.options.logger?.quiet === false) {
       printLog(processTypeEnum.COMPILE, '发现入口', this.getShowPath(this.appEntry))
@@ -1172,7 +1225,7 @@ export abstract class BaseMiniPlugin<
 
     config = this.hooks.modifyConfig.call(config, componentName)
 
-    const unofficialConfigs = ['enableShareAppMessage', 'enableShareTimeline', 'enablePageMeta', 'components', 'forceCustomWrapper', 'subPackageIndie']
+    const unofficialConfigs = ['enableShareAppMessage', 'enableShareTimeline', 'enablePageMeta', 'components', 'forceCustomWrapper', 'subPackageIndie', 'asyncSubPackages']
     unofficialConfigs.forEach(item => {
       delete config[item]
     })
