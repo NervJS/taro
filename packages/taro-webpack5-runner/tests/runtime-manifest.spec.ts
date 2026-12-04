@@ -8,7 +8,7 @@ import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 
 import { buildSharedRuntime } from '../src/shared-runtime/build-shared-runtime'
-import { SHARED_ASYNC_ROOT } from '../src/shared-runtime/constants'
+import { SHARED_ASYNC_ROOT, SHARED_SYNC_CORE_NAME } from '../src/shared-runtime/constants'
 
 const compile = vi.hoisted(() => vi.fn())
 vi.mock('webpack', () => ({
@@ -215,5 +215,59 @@ describe('split runtime polyfill configuration', () => {
       })
       expect(installer).toHaveBeenCalledTimes(support === '"Array.includes"' ? 1 : 0)
     }
+  })
+})
+
+describe('sync core business output protection', () => {
+  function setup (appConfig: any) {
+    const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-sync-conflict-'))
+    tempDirs.push(outputDir)
+    fs.writeJSONSync(path.join(outputDir, 'app.json'), appConfig)
+    compile.mockImplementation((configs, callback) => {
+      configs.forEach(config => fs.ensureDirSync(config.output.path))
+      fs.writeFileSync(path.join(outputDir, `${SHARED_SYNC_CORE_NAME}.js`), `framework build ${compile.mock.calls.length}`)
+      callback(null, { hasErrors: () => false })
+    })
+    return { appPath: outputDir, outputDir, config: {} } as any
+  }
+
+  it.each(['pages', 'components'])('rejects a disk %s declaration without replacing its business script', async (key) => {
+    const combination = setup({ [key]: [SHARED_SYNC_CORE_NAME] })
+    const file = path.join(combination.outputDir, `${SHARED_SYNC_CORE_NAME}.js`)
+    const original = 'Page({ onLoad() {} });'
+    fs.writeFileSync(file, original)
+    await expect(buildSharedRuntime(combination)).rejects.toThrow(`${SHARED_SYNC_CORE_NAME}.js`)
+    expect(compile).not.toHaveBeenCalled()
+    expect(fs.readFileSync(file, 'utf8')).toBe(original)
+  })
+
+  it('protects the sync copy inside a mainPackageRoot using the source declaration', async () => {
+    const combination = setup({ pages: [] })
+    const relative = `pages/business/${SHARED_SYNC_CORE_NAME}`
+    combination.miniPlugin = { appConfig: { pages: [relative] } }
+    combination.subPackageIndiePlugin = { getAllMainPackageRoots: () => ['pages/business'] }
+    const file = path.join(combination.outputDir, `${relative}.js`)
+    fs.outputFileSync(file, 'Page({})')
+    await expect(buildSharedRuntime(combination)).rejects.toThrow(`${relative}.js`)
+    expect(compile).not.toHaveBeenCalled()
+    expect(fs.readFileSync(file, 'utf8')).toBe('Page({})')
+  })
+
+  it('rejects an undeclared target emitted by the current main compilation', async () => {
+    const combination = setup({ pages: [] })
+    const name = `${SHARED_SYNC_CORE_NAME}.js`
+    fs.writeFileSync(path.join(combination.outputDir, name), 'business entry')
+    await expect(buildSharedRuntime(combination, [name])).rejects.toThrow(name)
+    expect(compile).not.toHaveBeenCalled()
+    expect(fs.readFileSync(path.join(combination.outputDir, name), 'utf8')).toBe('business entry')
+  })
+
+  it('updates its own sync output on repeated builds without confusing a similar business name', async () => {
+    const combination = setup({ pages: [`${SHARED_SYNC_CORE_NAME}-extra`] })
+    const assets = [`${SHARED_SYNC_CORE_NAME}-extra.js`]
+    await buildSharedRuntime(combination, assets)
+    await buildSharedRuntime(combination, assets)
+    expect(compile).toHaveBeenCalledTimes(2)
+    expect(fs.readFileSync(path.join(combination.outputDir, `${SHARED_SYNC_CORE_NAME}.js`), 'utf8')).toBe('framework build 2')
   })
 })

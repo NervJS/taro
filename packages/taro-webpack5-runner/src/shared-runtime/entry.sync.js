@@ -28,6 +28,34 @@
  */
 var GLOBAL_KEY = __TARO_SHARED_GLOBAL__
 var shared = (__TARO_GLOBAL_OBJECT__[GLOBAL_KEY] = __TARO_GLOBAL_OBJECT__[GLOBAL_KEY] || {})
+// 外置模块会被业务 webpack 缓存；异步扩展用稳定引用读取后到达的真实导出。
+if (!shared.__getAsyncExternal) {
+  var asyncExternalReferences = Object.create(null)
+  shared.__getAsyncExternal = function (name) {
+    if (!asyncExternalReferences[name]) {
+      // bound function 没有不可配置的 prototype/caller 属性，允许转发对象和函数导出。
+      var target = function () {}
+      asyncExternalReferences[name] = new Proxy(target.bind(null), {
+        get: function (_, key) {
+          var real = shared[name]
+          // 保持默认导入的判定稳定，真实 default 到达后再读取。
+          if (key === '__esModule') return true
+          if (key === 'default') return real && real.__esModule ? real.default : real
+          return real == null ? undefined : Reflect.get(Object(real), key, real)
+        },
+        apply: function (_, self, args) { return Reflect.apply(shared[name], self, args) },
+        construct: function (_, args, newTarget) { return Reflect.construct(shared[name], args, newTarget) },
+        ownKeys: function () { return shared[name] == null ? [] : Reflect.ownKeys(Object(shared[name])) },
+        getOwnPropertyDescriptor: function (_, key) {
+          var real = shared[name]
+          var descriptor = real == null ? undefined : Object.getOwnPropertyDescriptor(Object(real), key)
+          return descriptor && Object.assign({}, descriptor, { configurable: true })
+        },
+      })
+    }
+    return asyncExternalReferences[name]
+  }
+}
 var share = function (name, mod) { if (!shared[name]) shared[name] = mod }
 function installSyncExtras (key) {
   if (typeof shared[key] !== 'function') return

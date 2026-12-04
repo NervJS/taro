@@ -19,12 +19,13 @@ const buildQueueByOutputDir = new Map<string, Promise<void>>()
  *
  * 按 outputDir 串行排队，避免 watch 模式下并发重编译时较早启动的子构建回写覆盖较新产物。
  */
-export function buildSharedRuntime (combination: MiniCombination): Promise<void> {
+export function buildSharedRuntime (combination: MiniCombination, businessAssetNames?: Iterable<string>): Promise<void> {
   const key = path.resolve(combination.outputDir)
+  const businessAssets = new Set(Array.from(businessAssetNames || [], name => name.replace(/\\/g, '/')))
   const previous = buildQueueByOutputDir.get(key) || Promise.resolve()
   const current = previous
     .catch(() => {})
-    .then(() => runBuildSharedRuntime(combination))
+    .then(() => runBuildSharedRuntime(combination, businessAssets))
 
   buildQueueByOutputDir.set(key, current)
   current.finally(() => {
@@ -36,7 +37,7 @@ export function buildSharedRuntime (combination: MiniCombination): Promise<void>
   return current
 }
 
-async function runBuildSharedRuntime (combination: MiniCombination): Promise<void> {
+async function runBuildSharedRuntime (combination: MiniCombination, businessAssets: ReadonlySet<string>): Promise<void> {
   const { appPath, outputDir } = combination
   const config = combination.config
   const providerEntry = `require('./${SHARED_ASYNC_PROVIDER_NAME}.js');\n`
@@ -48,8 +49,9 @@ async function runBuildSharedRuntime (combination: MiniCombination): Promise<voi
   if (fs.existsSync(existingEntry) && fs.readFileSync(existingEntry, 'utf8') !== providerEntry) {
     throw new Error(`[taro-shared] 共享运行时保留目录 "${SHARED_ASYNC_ROOT}" 已有业务 index.js，请修改分包 root。`)
   }
-  if (!sourceAppConfig && fs.existsSync(appConfigPath)) {
-    const appConfig = fs.readJSONSync(appConfigPath)
+  const diskAppConfig = !sourceAppConfig && fs.existsSync(appConfigPath) ? fs.readJSONSync(appConfigPath) : undefined
+  if (diskAppConfig) {
+    const appConfig = diskAppConfig
     let canReuseGeneratedDeclaration = fs.existsSync(existingEntry)
     const keepBusinessDeclaration = (sub: { root: string, pages?: string[], independent?: boolean }) => {
       // 只豁免一个与框架生成配置完全一致的声明，其余业务路径仍需检查。
@@ -66,6 +68,21 @@ async function runBuildSharedRuntime (combination: MiniCombination): Promise<voi
       subPackages: appConfig.subPackages?.filter(keepBusinessDeclaration),
       subpackages: appConfig.subpackages?.filter(keepBusinessDeclaration),
     })
+  }
+  const mainPackageRoots = combination.subPackageIndiePlugin?.getAllMainPackageRoots?.() || []
+  const appConfig = sourceAppConfig || diskAppConfig || {}
+  const pagePaths: string[] = [
+    ...(appConfig.pages || []), ...(appConfig.components || []),
+    ...(appConfig.subPackages || appConfig.subpackages || []).flatMap(sub =>
+      (sub.pages || []).map(page => `${sub.root}/${page}`)),
+  ]
+  const declaredScripts = new Set(pagePaths.map(name => `${name.replace(/\\/g, '/').replace(/^\.\//, '')}.js`))
+  for (const root of ['', ...mainPackageRoots]) {
+    const target = path.posix.join(root.replace(/\\/g, '/'), `${SHARED_SYNC_CORE_NAME}.js`)
+    // 只看本轮业务产物/声明，不把磁盘上上一轮的框架同步核当作冲突。
+    if (businessAssets.has(target) || declaredScripts.has(target)) {
+      throw new Error(`[taro-shared] 同步核目标文件 "${target}" 已被业务产物占用，请修改业务入口路径。`)
+    }
   }
   const globalObject = getSharedRuntimeGlobalObject(config)
   const shimDir = path.resolve(__dirname) // dist/shared-runtime（运行时模板所在）
@@ -333,7 +350,6 @@ async function runBuildSharedRuntime (combination: MiniCombination): Promise<voi
   }
 
   // subPackageIndie 自包含：把刚产出的同步核 taro-shared-sync.js 拷进每个 mainPackageRoot。
-  const mainPackageRoots = combination.subPackageIndiePlugin?.getAllMainPackageRoots?.() || []
   const hasRootNativeComponents = Array.from((combination as any).miniPlugin?.nativeComponents?.keys?.() || [])
     .some((name: any) => {
       const indieRoot = combination.subPackageIndiePlugin?.isInSubPackageIndieRoot?.(name)

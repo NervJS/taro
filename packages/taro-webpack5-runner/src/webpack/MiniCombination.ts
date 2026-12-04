@@ -9,7 +9,7 @@ import {
 } from '@tarojs/runner-utils/bundler/config/MiniCombination'
 
 import { getSharedRuntimeGlobalObject, SHARED_GLOBAL_ASYNC } from '../shared-runtime/constants'
-import { computeMissingRuntimes, REG_SHARED_REACT, resolveSharedExternalKey } from '../shared-runtime/externals'
+import { BUILTIN_SHARED_EXTERNAL_KEYS, computeMissingRuntimes, REG_SHARED_REACT, resolveSharedExternalKey } from '../shared-runtime/externals'
 import { componentConfig } from '../utils/component'
 import { BuildNativePlugin } from './BuildNativePlugin'
 import { Combination } from './Combination'
@@ -51,6 +51,8 @@ export class MiniCombination extends Combination<IMiniBuildConfig> {
         const globalObject = getSharedRuntimeGlobalObject(config)
         // 两类 extraPackages 都属于共享 external 清单，执行时机差异只体现在同步核/异步核 entry 归属。
         const allExtraPackages = [...sharedRuntimeExtraPackages, ...sharedRuntimeSyncExtraPackages]
+        const asyncExtraKeys = new Set(sharedRuntimeExtraPackages.filter(key =>
+          !BUILTIN_SHARED_EXTERNAL_KEYS.has(key) && !sharedRuntimeSyncExtraPackages.includes(key)))
         const missingRuntimes = sharedRuntime
           ? computeMissingRuntimes(config.runtimePath, sharedRuntimeExtraPackages, sharedRuntimeSyncExtraPackages)
           : []
@@ -60,7 +62,11 @@ export class MiniCombination extends Combination<IMiniBuildConfig> {
           ? [({ request }, cb) => {
             const externalKey = resolveSharedExternalKey(request, allExtraPackages, missingRuntimes)
             if (externalKey) {
-              return cb(null, `${globalObject}.${SHARED_GLOBAL_ASYNC}[${JSON.stringify(externalKey)}]`)
+              const shared = `${globalObject}.${SHARED_GLOBAL_ASYNC}`
+              const expression = asyncExtraKeys.has(externalKey)
+                ? `${shared}.__getAsyncExternal(${JSON.stringify(externalKey)})`
+                : `${shared}[${JSON.stringify(externalKey)}]`
+              return cb(null, expression)
             }
             cb()
           }]

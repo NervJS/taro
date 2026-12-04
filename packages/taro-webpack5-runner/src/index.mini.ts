@@ -40,12 +40,12 @@ export default async function build (appPath: string, rawConfig: IMiniBuildConfi
     config,
     bundlerConfig: combination.chain.toConfig(),
     createCompiler: cfg => webpack(cfg),
-    beforeFinish: async () => {
+    beforeFinish: async ({ stats }) => {
       if (!config.sharedRuntime) return
       // 编译期扫描业务源码顶层命令式 API 同步调用，告警不阻断
       warnTopLevelImperativeApi(combination.sourceDir)
       // 主构建成功后产出同步核 + 异步子包到 dist
-      await buildSharedRuntime(combination)
+      await buildSharedRuntime(combination, stats.compilation.getAssets().map(asset => asset.name))
     }
   })
 }

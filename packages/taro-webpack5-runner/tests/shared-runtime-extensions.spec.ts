@@ -3,10 +3,15 @@ import path from 'node:path'
 import vm from 'node:vm'
 
 import { fs } from '@tarojs/helper'
-import { afterEach, describe, expect, it } from 'vitest'
+import * as miniConfig from '@tarojs/runner-utils/bundler/config/MiniCombination'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import webpack from 'webpack'
 
 import { buildSharedRuntime } from '../src/shared-runtime/build-shared-runtime'
 import { SHARED_ASYNC_ROOT, SHARED_GLOBAL_ASYNC } from '../src/shared-runtime/constants'
+import { MiniCombination } from '../src/webpack/MiniCombination'
+
+vi.mock('../src/webpack/MiniBaseConfig', () => ({ MiniBaseConfig: class {} }))
 
 const dirs: string[] = []
 afterEach(() => {
@@ -40,6 +45,8 @@ describe('shared runtime extensions', () => {
       'sync-extra-a': 'var r=require("@tarojs/runtime");r.hooks.extraLoads=(r.hooks.extraLoads||0)+1;module.exports={runtime:r,react:require("react")};',
       'sync-extra-b': 'module.exports={runtime:require("@tarojs/runtime"),react:require("react")};',
       'async-extra': 'module.exports={sync:require("sync-extra-a")};',
+      'async-extra-function': 'module.exports=function Extra(value){if(new.target)this.value=value;return value+1};',
+      'async-extra-esm': 'exports.__esModule=true;exports.default=function(value){return value+2};',
     }
     for (const [request, source] of Object.entries(fixtures)) {
       const parts = request.split('/')
@@ -73,7 +80,7 @@ describe('shared runtime extensions', () => {
         outputDir,
         config: {
           sharedRuntimeSyncExtraPackages: syncExtras,
-          sharedRuntimeExtraPackages: ['async-extra'],
+          sharedRuntimeExtraPackages: ['async-extra', 'async-extra-function', 'async-extra-esm'],
           sharedRuntimeWebpackChain (chain: any) {
             chain.optimization.minimize(false)
             chain.devtool('source-map')
@@ -97,6 +104,47 @@ describe('shared runtime extensions', () => {
       expect(generated.length).toBeGreaterThan(0)
       expect.soft(generated.every((item: any) => !/require\(["'](?:\/|[A-Za-z]:[\\/])/.test(item.content))).toBe(true)
     }
+    const businessEntry = path.join(appPath, 'business.js')
+    fs.writeFileSync(businessEntry, `
+      import { sync } from 'async-extra'
+      import * as namespace from 'async-extra'
+      import increment from 'async-extra-function'
+      import esmIncrement from 'async-extra-esm'
+      const cjsIncrement = require('async-extra-function')
+      globalThis.readExtras = () => ({
+        sync, namespaceSync: namespace.sync, keys: Object.keys(namespace),
+        value: increment(1), esmValue: esmIncrement(1), cjsValue: cjsIncrement(1),
+        constructed: new cjsIncrement(3).value,
+      })
+    `)
+    let externals: any[] = []
+    // Capture the actual business external callback; skip unrelated chain assembly.
+    const assembly = vi.spyOn(miniConfig, 'applyMiniCombinationProcess').mockImplementation((opts: any) => {
+      opts.mergeChain({ merge: (config: any) => { externals = config.externals } }, {})
+    })
+    try {
+      MiniCombination.prototype.process.call({ appPath } as any, {
+        sharedRuntime: true,
+        sharedRuntimeExtraPackages: ['async-extra', 'async-extra-function', 'async-extra-esm'],
+        sharedRuntimeSyncExtraPackages: ['sync-extra-a'],
+      })
+    } finally {
+      assembly.mockRestore()
+    }
+    await new Promise<void>((resolve, reject) => {
+      const compiler = webpack({
+        context: appPath,
+        mode: 'development',
+        devtool: false,
+        entry: businessEntry,
+        externals,
+        output: { path: a, filename: 'business-entry.js' },
+      })
+      compiler.run((error, stats) => {
+        const failure = error || (stats?.hasErrors() ? new Error(stats.toString({ all: false, errors: true })) : null)
+        compiler.close(closeError => failure || closeError ? reject(failure || closeError) : resolve())
+      })
+    })
     const b = await build('dist-b', ['sync-extra-a', 'sync-extra-b'])
     const wx: any = {}
     const context = vm.createContext({ wx, Promise, console, require: { async: () => new Promise(() => {}) } })
@@ -110,7 +158,21 @@ describe('shared runtime extensions', () => {
     const firstReact = shared.react
     if (entryField !== 'main') expect.soft(firstReact.browserEntry).toBe(true)
     const syncA = shared['sync-extra-a']
+    execute(path.join(a, 'business-entry.js'))
     expect(shared.__activateAsync()).toBe(true)
+    const cold = context.readExtras()
+    expect(cold.sync).toBe(syncA)
+    expect(cold.namespaceSync).toBe(syncA)
+    expect(cold.keys).toEqual(['sync'])
+    expect([cold.value, cold.esmValue, cold.cjsValue, cold.constructed]).toEqual([2, 3, 2, 3])
+    const warmWx: any = {}
+    const warm = vm.createContext({ wx: warmWx, Promise, console, require: { async: () => new Promise(() => {}) } })
+    for (const file of ['taro-shared-sync.js', `${SHARED_ASYNC_ROOT}/async-provider.js`]) {
+      vm.runInContext(fs.readFileSync(path.join(a, file), 'utf8'), warm)
+    }
+    expect(warmWx[SHARED_GLOBAL_ASYNC].__activateAsync()).toBe(true)
+    vm.runInContext(fs.readFileSync(path.join(a, 'business-entry.js'), 'utf8'), warm)
+    expect(warm.readExtras().sync).toBe(warmWx[SHARED_GLOBAL_ASYNC]['async-extra'].sync)
     expect.soft(shared['async-extra'].sync).toBe(syncA)
     execute(path.join(b, 'taro-shared-sync.js'))
     expect.soft(shared['sync-extra-b']?.runtime).toBe(firstRuntime)
