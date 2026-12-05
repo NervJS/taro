@@ -863,7 +863,7 @@ interface ZeptoCollection {
     map(fn: (index: number, item: any) => any): ZeptoCollection;
 
     /**
-     * Get the next sibling—optinally filtered by selector—of each element in the collection.
+     * Get the next sibling—optionally filtered by selector—of each element in the collection.
      * @param selector
      * @return
      */
@@ -1167,7 +1167,7 @@ interface ZeptoCollection {
     unwrap(): ZeptoCollection;
 
     /**
-     * Get or set the value of form controls. When no value is given, return the value of the first element. For <select multiple>, an array of values is returend. When a value is given, set all elements to this value.
+     * Get or set the value of form controls. When no value is given, return the value of the first element. For <select multiple>, an array of values is returned. When a value is given, set all elements to this value.
      * @return
      */
     val(): string;
@@ -1536,7 +1536,7 @@ interface ZeptoCollection {
     /**
      * Smoothly transition CSS properties of elements in the current collection.
      * @param properties object that holds CSS values to animate to; or CSS keyframe animation name.
-     *    Zepto also supports the following CSS transform porperties:
+     *    Zepto also supports the following CSS transform properties:
      *        translate(X|Y|Z|3d)
      *        rotate(X|Y|Z|3d)
      *        scale(X|Y|Z)
