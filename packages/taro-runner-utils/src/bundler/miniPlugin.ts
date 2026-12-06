@@ -6,7 +6,7 @@ import {
   isAliasPath,
   isEmptyObject,
   META_TYPE,
-  NODE_MODULES,
+  normalizePath,
   printLog,
   processTypeEnum,
   promoteRelativePath,
@@ -1040,10 +1040,14 @@ export abstract class BaseMiniPlugin<
 
     for (const [key, value] of Object.entries(usingComponents)) {
       const compPath = value instanceof Array ? value[0] : value
-      if (!compPath.includes(NODE_MODULES)) { return }
+      // 插件引用（如 `plugin://vendor/node_modules`）不是文件路径，保持原样
+      if (/^plugin(-private)?:\/\//.test(compPath)) continue
 
-      const match = compPath.replace(NODE_MODULES, 'npm').match(/npm.*/)
-      usingComponents[key] = match ? `${path.sep}${match[0]}` : compPath
+      // 只有完整的 `node_modules` 目录段才表示 npm 组件
+      const match = compPath.match(/(?:^|[\\/])node_modules([\\/].*)$/)
+      if (!match) continue
+
+      usingComponents[key] = `/npm${normalizePath(match[1])}`
     }
   }
 
