@@ -8,6 +8,9 @@ import TaroMiniAssetReusePlugin from '../../packages/taro-service/src/platform-p
 
 import type { Compiler, Stats } from 'webpack'
 
+// Use the real Webpack filesystem to check files emitted to disk.
+jest.unmock('webpack')
+
 function compile (compiler: Compiler): Promise<Stats> {
   return new Promise((resolve, reject) => {
     compiler.run((error, stats) => {
