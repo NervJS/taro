@@ -87,10 +87,6 @@ if (!shared.__getAsyncExternal) {
             if (namespace) return true
             if (real != null) return real.__esModule
             var types = shared.__asyncExternalEsModules
-            // 内置 react-reconciler / scheduler 为 CommonJS 导出；已有编译期类型记录时仍优先使用。
-            if ((name === 'react-reconciler' || name === 'scheduler') && !(types && Object.prototype.hasOwnProperty.call(types, name))) {
-              return false
-            }
             if (!types || typeof types[name] !== 'boolean') {
               throw new Error('[taro-shared] Cannot determine __esModule for async package "' + name + '" before activation; use sharedRuntimeSyncExtraPackages or require it after the provider is ready')
             }

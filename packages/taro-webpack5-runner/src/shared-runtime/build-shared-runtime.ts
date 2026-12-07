@@ -396,7 +396,7 @@ function appendAsyncExternalEsModuleTypes (
   const types = new Map<string, boolean | null>()
   for (const dependency of entryModule.dependencies) {
     const request = (dependency as any).request
-    if (!extraPackages.includes(request)) continue
+    if (!extraPackages.includes(request) || ASYNC_REACT_MEMBERS.includes(request)) continue
     const module = compilation.moduleGraph.getModule(dependency)
     if (module) {
       const type = module.getExportsType(compilation.moduleGraph, false)
@@ -404,8 +404,9 @@ function appendAsyncExternalEsModuleTypes (
       types.set(request, type === 'namespace' ? true : type === 'dynamic' ? null : false)
     }
   }
-  // 内置异步 React 包（react-reconciler / scheduler）在被 alias 到 ESM 或静态 CJS 时记录类型；
-  // 真实的 NODE_ENV 条件转发入口会被判为 dynamic，留空以回落到 entry.sync.js 的内置 CJS 兜底。
+  // 内置异步 React 包（react-reconciler / scheduler）：ESM/静态 CJS 直接记录类型；
+  // webpack 判为 dynamic 时，仅对已确认的官方 NODE_ENV -> ./cjs/* 转发入口记为 false，
+  // 其余自定义动态 alias（如 esbuild CJS）显式记 null 以保留冷启动报错与激活后重读路径。
   const providerDependency = extraPackages.length > 0
     ? entryModule.dependencies.find(dep => (dep as any).request === 'taro-shared-entry:async')
     : undefined
@@ -419,8 +420,12 @@ function appendAsyncExternalEsModuleTypes (
       const module = compilation.moduleGraph.getModule(dependency)
       if (module) {
         const type = module.getExportsType(compilation.moduleGraph, false)
-        if (type !== 'dynamic') {
-          types.set(request, type === 'namespace')
+        if (type === 'namespace') {
+          types.set(request, true)
+        } else if (type !== 'dynamic' || isOfficialBuiltinReactCjsEntry(request, module)) {
+          types.set(request, false)
+        } else {
+          types.set(request, null)
         }
       }
     }
@@ -438,6 +443,25 @@ function appendAsyncExternalEsModuleTypes (
     ]
     fs.appendFileSync(path.join(outputDir, `${SHARED_SYNC_CORE_NAME}.js`), '\n' + lines.join('\n') + '\n')
   }
+}
+
+function isOfficialBuiltinReactCjsEntry (request: string, module: any): boolean {
+  const resolveData = module?.resourceResolveData
+  const pkg = resolveData?.descriptionFileData
+  const root = resolveData?.descriptionFileRoot
+  const resource = module?.resource
+  if (!pkg || !root || !resource) return false
+  if (pkg.name !== request || pkg.type === 'module') return false
+  const mainEntry = path.resolve(root, typeof pkg.main === 'string' && pkg.main ? pkg.main : 'index.js')
+  try {
+    if (fs.realpathSync(resource) !== fs.realpathSync(mainEntry)) return false
+  } catch {
+    return false
+  }
+  const depRequests = (module.dependencies || [])
+    .map((dep: any) => dep?.request)
+    .filter((req: unknown): req is string => typeof req === 'string')
+  return depRequests.length > 0 && depRequests.every(req => req.startsWith('./cjs/'))
 }
 
 /**

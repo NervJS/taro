@@ -275,7 +275,7 @@ describe('shared runtime extensions', () => {
     expect(tempEntries.every(file => !fs.existsSync(path.dirname(file)))).toBe(true)
   }, 30000)
 
-  it.each(['cjs-wrapper', 'esm-alias'] as const)('allows Babel interop registration of builtin async React members before activation (%s)', async (mode) => {
+  it.each(['cjs-wrapper', 'cjs-symlink', 'esm-alias', 'esbuild-alias'] as const)('handles cold Babel interop for builtin async React members (%s)', async (mode) => {
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-reconciler-cold-test-'))
     dirs.push(workspace)
     const appPath = path.join(workspace, 'apps/business')
@@ -296,6 +296,7 @@ describe('shared runtime extensions', () => {
       'react-reconciler/cjs/prod': 'module.exports=function(){return {createContainer:function(){return "cjs-container"}}};',
       'react-reconciler/cjs/dev': 'module.exports=function(){return {createContainer:function(){return "dev-container"}}};',
       'aliased-reconciler': 'export default function(){return {createContainer:function(){return "esm-container"}}};',
+      'esbuild-reconciler': transformSync('export default function(){return {createContainer:function(){return "esbuild-container"}}}', { format: 'cjs' }).code,
       scheduler: 'if(process.env.NODE_ENV==="production"){module.exports=require("./cjs/prod.js");}else{module.exports=require("./cjs/dev.js");}',
       'scheduler/cjs/prod': 'exports.unstable_now=function(){return 42};',
       'scheduler/cjs/dev': 'exports.unstable_now=function(){return 24};',
@@ -309,6 +310,12 @@ describe('shared runtime extensions', () => {
       fs.outputJSONSync(path.join(packageDir, 'package.json'), { name: packageName, version: '1.0.0', main: 'index.js' })
       fs.outputFileSync(path.join(packageDir, subpath ? subpath + '.js' : 'index.js'), source)
     }
+    if (mode === 'cjs-symlink') {
+      const reconcilerDir = path.join(nodeModules, 'react-reconciler')
+      const storeDir = path.join(workspace, '.store/react-reconciler')
+      fs.moveSync(reconcilerDir, storeDir)
+      fs.symlinkSync(storeDir, reconcilerDir, 'dir')
+    }
 
     const outputDir = path.join(appPath, 'dist')
     await buildSharedRuntime({
@@ -319,6 +326,8 @@ describe('shared runtime extensions', () => {
           chain.optimization.minimize(false)
           if (mode === 'esm-alias') {
             chain.resolve.alias.set('react-reconciler', path.join(nodeModules, 'aliased-reconciler'))
+          } else if (mode === 'esbuild-alias') {
+            chain.resolve.alias.set('react-reconciler', path.join(nodeModules, 'esbuild-reconciler'))
           }
         },
       },
@@ -362,16 +371,27 @@ describe('shared runtime extensions', () => {
     const wx: any = {}
     const context = vm.createContext({ wx, Promise, console, require: { async: () => new Promise(() => {}) } })
     const execute = (file: string) => vm.runInContext(fs.readFileSync(file, 'utf8'), context)
-    // Register business entry before async provider activates.
     execute(path.join(outputDir, 'taro-shared-sync.js'))
-    execute(path.join(outputDir, 'business-entry.js'))
-    expect(context.registered).toBe(true)
-
-    execute(path.join(outputDir, SHARED_ASYNC_ROOT, 'async-provider.js'))
-    expect(wx[SHARED_GLOBAL_ASYNC].__activateAsync()).toBe(true)
-    expect(context.invokeAfterActivation()).toEqual({
-      container: mode === 'esm-alias' ? 'esm-container' : 'cjs-container',
-      now: 42,
-    })
+    const shared = wx[SHARED_GLOBAL_ASYNC]
+    if (mode === 'esbuild-alias') {
+      expect(shared.__asyncExternalEsModules['react-reconciler']).toBeNull()
+      expect(() => execute(path.join(outputDir, 'business-entry.js')))
+        .toThrow(/react-reconciler.*sharedRuntimeSyncExtraPackages/)
+      execute(path.join(outputDir, SHARED_ASYNC_ROOT, 'async-provider.js'))
+      expect(shared.__activateAsync()).toBe(true)
+      execute(path.join(outputDir, 'business-entry.js'))
+      expect(context.registered).toBe(true)
+      expect(context.invokeAfterActivation()).toEqual({ container: 'esbuild-container', now: 42 })
+    } else {
+      expect(shared.__asyncExternalEsModules['react-reconciler']).toBe(mode === 'esm-alias')
+      execute(path.join(outputDir, 'business-entry.js'))
+      expect(context.registered).toBe(true)
+      execute(path.join(outputDir, SHARED_ASYNC_ROOT, 'async-provider.js'))
+      expect(shared.__activateAsync()).toBe(true)
+      expect(context.invokeAfterActivation()).toEqual({
+        container: mode === 'esm-alias' ? 'esm-container' : 'cjs-container',
+        now: 42,
+      })
+    }
   }, 30000)
 })

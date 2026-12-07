@@ -257,15 +257,15 @@ describe('async external object compatibility', () => {
     expect(shared.__getAsyncExternal('dynamic', true).__esModule).toBe(true)
   })
 
-  it('defaults builtin async React members to CommonJS before activation while honoring recorded types', () => {
+  it('rejects unrecorded builtin async React members before activation while honoring recorded types', () => {
     const shared = loadAsyncExternal()
-    expect(shared.__getAsyncExternal('react-reconciler', false).__esModule).toBe(false)
-    expect(shared.__getAsyncExternal('scheduler', false).__esModule).toBe(false)
+    expect(() => shared.__getAsyncExternal('react-reconciler', false).__esModule).toThrow(/react-reconciler/)
+    expect(() => shared.__getAsyncExternal('scheduler', false).__esModule).toThrow(/scheduler/)
 
-    const overridden = loadAsyncExternal()
-    overridden.__asyncExternalEsModules = { 'react-reconciler': true, scheduler: null }
-    expect(overridden.__getAsyncExternal('react-reconciler', false).__esModule).toBe(true)
-    expect(() => overridden.__getAsyncExternal('scheduler', false).__esModule).toThrow(/scheduler/)
+    const recorded = loadAsyncExternal()
+    recorded.__asyncExternalEsModules = { 'react-reconciler': false, scheduler: true }
+    expect(recorded.__getAsyncExternal('react-reconciler', false).__esModule).toBe(false)
+    expect(recorded.__getAsyncExternal('scheduler', false).__esModule).toBe(true)
   })
 
   it.each(['freeze', 'seal', 'preventExtensions'] as const)('rejects Object.%s without poisoning the reference', (operation) => {
