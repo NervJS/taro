@@ -271,3 +271,48 @@ describe('sync core business output protection', () => {
     expect(fs.readFileSync(path.join(combination.outputDir, `${SHARED_SYNC_CORE_NAME}.js`), 'utf8')).toBe('framework build 2')
   })
 })
+
+describe('async provider business output protection', () => {
+  function setup () {
+    const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-async-conflict-'))
+    tempDirs.push(outputDir)
+    fs.writeJSONSync(path.join(outputDir, 'app.json'), { pages: [] })
+    return { appPath: outputDir, outputDir, config: {} } as any
+  }
+
+  it.each([
+    `${SHARED_ASYNC_ROOT}/async-provider.js`,
+    `./${SHARED_ASYNC_ROOT}/async-provider.js`,
+    `business/../${SHARED_ASYNC_ROOT}/async-provider.js`,
+    `${SHARED_ASYNC_ROOT}/runtime-manifest.json`,
+    `${SHARED_ASYNC_ROOT}/chunks/extra.js`,
+    `${SHARED_ASYNC_ROOT}\\async-provider.js`,
+  ])('rejects a current business asset without replacing its contents: %s', async (asset) => {
+    const combination = setup()
+    const file = path.join(combination.outputDir, asset.replace(/\\/g, '/'))
+    const original = 'business output'
+    fs.outputFileSync(file, original)
+    compile.mockImplementation((configs, callback) => {
+      configs.forEach(config => fs.ensureDirSync(config.output.path))
+      fs.writeFileSync(file, 'framework output')
+      callback(null, { hasErrors: () => false })
+    })
+    await expect(buildSharedRuntime(combination, [asset])).rejects.toThrow(asset.replace(/\\/g, '/'))
+    expect(compile).not.toHaveBeenCalled()
+    expect(fs.readFileSync(file, 'utf8')).toBe(original)
+  })
+
+  it('updates its own provider on repeated builds and permits a similarly named business directory', async () => {
+    const combination = setup()
+    const file = path.join(combination.outputDir, SHARED_ASYNC_ROOT, 'async-provider.js')
+    compile.mockImplementation((configs, callback) => {
+      configs.forEach(config => fs.ensureDirSync(config.output.path))
+      fs.writeFileSync(file, `framework build ${compile.mock.calls.length}`)
+      callback(null, { hasErrors: () => false })
+    })
+    const assets = [`${SHARED_ASYNC_ROOT}-extra/business.js`]
+    await buildSharedRuntime(combination, assets)
+    await buildSharedRuntime(combination, assets)
+    expect(fs.readFileSync(file, 'utf8')).toBe('framework build 2')
+  })
+})

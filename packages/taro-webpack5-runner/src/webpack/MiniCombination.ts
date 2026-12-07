@@ -9,7 +9,7 @@ import {
 } from '@tarojs/runner-utils/bundler/config/MiniCombination'
 
 import { getSharedRuntimeGlobalObject, SHARED_GLOBAL_ASYNC } from '../shared-runtime/constants'
-import { BUILTIN_SHARED_EXTERNAL_KEYS, computeMissingRuntimes, REG_SHARED_REACT, resolveSharedExternalKey } from '../shared-runtime/externals'
+import { ASYNC_REACT_MEMBERS, BUILTIN_SHARED_EXTERNAL_KEYS, computeMissingRuntimes, REG_SHARED_REACT, resolveSharedExternalKey } from '../shared-runtime/externals'
 import { componentConfig } from '../utils/component'
 import { BuildNativePlugin } from './BuildNativePlugin'
 import { Combination } from './Combination'
@@ -63,7 +63,8 @@ export class MiniCombination extends Combination<IMiniBuildConfig> {
             const externalKey = resolveSharedExternalKey(request, allExtraPackages, missingRuntimes)
             if (externalKey) {
               const shared = `${globalObject}.${SHARED_GLOBAL_ASYNC}`
-              const expression = asyncExtraKeys.has(externalKey)
+              const useAsyncReference = asyncExtraKeys.has(externalKey) || ASYNC_REACT_MEMBERS.includes(externalKey)
+              const expression = useAsyncReference
                 ? `${shared}.__getAsyncExternal(${JSON.stringify(externalKey)}, ${dependencyType !== 'commonjs'})`
                 : `${shared}[${JSON.stringify(externalKey)}]`
               return cb(null, expression)

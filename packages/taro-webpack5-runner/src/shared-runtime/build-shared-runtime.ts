@@ -84,6 +84,11 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
       throw new Error(`[taro-shared] 同步核目标文件 "${target}" 已被业务产物占用，请修改业务入口路径。`)
     }
   }
+  // 仅检查本轮业务产物，允许 watch 重建更新磁盘上的旧框架产物。
+  const asyncConflict = Array.from(businessAssets).find(asset => path.posix.normalize(asset).startsWith(`${SHARED_ASYNC_ROOT}/`))
+  if (asyncConflict) {
+    throw new Error(`[taro-shared] 业务产物 "${asyncConflict}" 占用了共享运行时保留目录 "${SHARED_ASYNC_ROOT}"。`)
+  }
   const globalObject = getSharedRuntimeGlobalObject(config)
   const shimDir = path.resolve(__dirname) // dist/shared-runtime（运行时模板所在）
   const userNodeModules = path.resolve(appPath, 'node_modules')

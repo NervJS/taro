@@ -46,8 +46,8 @@ describe('shared runtime extensions', () => {
       '@tarojs/react': 'module.exports={};',
       '@tarojs/plugin-framework-react/dist/runtime': 'module.exports={createReactApp:function(){return {}}};',
       '@tarojs/taro': 'module.exports={showToast:function(){},initPxTransform:function(){}};',
-      'react-reconciler': 'module.exports={};',
-      scheduler: 'module.exports={};',
+      'react-reconciler': 'module.exports=function(){return "reconciler"};',
+      scheduler: 'exports.unstable_now=function(){return 42};',
       'sync-extra-a': 'var r=require("@tarojs/runtime");r.hooks.extraLoads=(r.hooks.extraLoads||0)+1;module.exports={runtime:r,react:require("react")};',
       'sync-extra-b': 'module.exports={runtime:require("@tarojs/runtime"),react:require("react")};',
       'async-extra': 'var state=new WeakMap();var extra={sync:require("sync-extra-a"),count:0,increment:function(){this.count++;return this.count},getPrivateCount:function(){return state.get(this)},default:function(){return 7}};state.set(extra,42);Object.defineProperty(extra,"readBinding",{value:require("async-extra-bind")});require("async-extra-bind").register(extra,42);module.exports=extra;',
@@ -120,6 +120,10 @@ describe('shared runtime extensions', () => {
     }
     const businessEntry = path.join(appPath, 'business.js')
     fs.writeFileSync(businessEntry, `
+      import { unstable_now } from 'scheduler'
+      import Reconciler from 'react-reconciler'
+      const schedulerReference = require('scheduler')
+      const reconcilerReference = require('react-reconciler')
       import { sync } from 'async-extra'
       import * as namespace from 'async-extra'
       import defaultObject from 'async-extra'
@@ -158,6 +162,8 @@ describe('shared runtime extensions', () => {
         namespace.defined = 8
         delete namespace.temporary
         return ({
+        schedulerNow: unstable_now(), schedulerRequiredNow: schedulerReference.unstable_now(),
+        reconcilerValue: Reconciler(), reconcilerRequiredValue: reconcilerReference(),
         sync, namespaceSync: namespace.sync, keys: Object.keys(namespace),
         value: increment(1), esmValue: esmIncrement(1), cjsValue: cjsIncrement(1),
         constructed: new cjsIncrement(3).value,
@@ -225,6 +231,8 @@ describe('shared runtime extensions', () => {
       expect(shared.__activateAsync()).toBe(true)
     }
     const cold = context.readExtras()
+    expect([cold.schedulerNow, cold.schedulerRequiredNow]).toEqual([42, 42])
+    expect([cold.reconcilerValue, cold.reconcilerRequiredValue]).toEqual(['reconciler', 'reconciler'])
     expect(cold.sync).toBe(syncA)
     expect(cold.namespaceSync).toBe(syncA)
     expect(cold.keys).toEqual(['sync', 'count', 'increment', 'getPrivateCount', 'default', 'defined'])
@@ -251,6 +259,8 @@ describe('shared runtime extensions', () => {
     expect(warm.checkCallableBinding()).toEqual({ raw: 42, managed: 42, call: 42, apply: 42, bound: 42, cjs: 42, nativeCall: 42 })
     expect(warm.checkMixedMethods()).toEqual({ same: true, removed: true })
     expect(warm.checkDefaultMethods()).toEqual({ same: true, removed: true })
+    expect([hot.schedulerNow, hot.schedulerRequiredNow]).toEqual([42, 42])
+    expect([hot.reconcilerValue, hot.reconcilerRequiredValue]).toEqual(['reconciler', 'reconciler'])
     expect(hot.sync).toBe(warmWx[SHARED_GLOBAL_ASYNC]['async-extra'].sync)
     expect([hot.compiledValue, hot.compiledObject, hot.compiledNative, hot.compiledCjsDefault]).toEqual([3, 4, 5, 7])
     expect([hot.privateCount, hot.stableMethod, hot.explicitReceiver]).toEqual([42, true, 21])
