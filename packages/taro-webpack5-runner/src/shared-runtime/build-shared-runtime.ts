@@ -6,7 +6,7 @@ import webpack from 'webpack'
 import Chain from 'webpack-chain'
 
 import { assertSharedRuntimeRootAvailable, getSharedRuntimeGlobalObject, RUNTIME_GLOBAL_VERSION, SHARED_ASYNC_PROVIDER_NAME, SHARED_ASYNC_ROOT, SHARED_GLOBAL_ASYNC, SHARED_SYNC_CORE_NAME, SYNC_CORE_REGISTERED_RUNTIMES } from './constants'
-import { planSyncCoreRuntimes, SHARED_EXTERNAL_ALIASES, SYNC_REACT_MEMBERS } from './externals'
+import { ASYNC_REACT_MEMBERS, planSyncCoreRuntimes, SHARED_EXTERNAL_ALIASES, SYNC_REACT_MEMBERS } from './externals'
 
 import type { MiniCombination } from '../webpack/MiniCombination'
 
@@ -350,36 +350,7 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
     const asyncChain = base(SHARED_ASYNC_PROVIDER_NAME, asyncProviderEntry, SHARED_ASYNC_ROOT)
 
     const stats = await runWebpack([syncCoreChain.toConfig(), asyncChain.toConfig()])
-    // 冷启动的 CJS interop 会立即读取 __esModule；从实际异步编译取类型，不提前执行扩展。
-    const compilation = stats?.stats?.find(item => item.compilation.name === SHARED_ASYNC_PROVIDER_NAME)?.compilation
-    const entryDependency = compilation?.entries.get(SHARED_ASYNC_PROVIDER_NAME)?.dependencies[0]
-    const entryModule = entryDependency && compilation?.moduleGraph.getModule(entryDependency)
-    if (entryModule && compilation) {
-      const types = new Map<string, boolean | null>()
-      for (const dependency of entryModule.dependencies) {
-        const request = (dependency as any).request
-        if (!extraPackages.includes(request)) continue
-        const module = compilation.moduleGraph.getModule(dependency)
-        if (module) {
-          const type = module.getExportsType(compilation.moduleGraph, false)
-          // dynamic 表示标志不可静态确定，不能把 esbuild 等动态 CJS 包误记为 false。
-          types.set(request, type === 'namespace' ? true : type === 'dynamic' ? null : false)
-        }
-      }
-      if (types.size > 0) {
-        // 追加而非前插，保持已有 source-map 行号；后加载包不改写首包的类型约定。
-        const lines = [
-          ';(function (shared) {',
-          'var types = shared.__asyncExternalEsModules || (shared.__asyncExternalEsModules = Object.create(null));',
-          ...Array.from(types, ([request, isEsModule]) => {
-            const key = JSON.stringify(request)
-            return `if (!Object.prototype.hasOwnProperty.call(types, ${key})) types[${key}] = ${isEsModule};`
-          }),
-          `})(${globalObject}[${JSON.stringify(SHARED_GLOBAL_ASYNC)}]);`,
-        ]
-        fs.appendFileSync(path.join(outputDir, `${SHARED_SYNC_CORE_NAME}.js`), '\n' + lines.join('\n') + '\n')
-      }
-    }
+    appendAsyncExternalEsModuleTypes(stats, extraPackages, globalObject, outputDir)
   } finally {
     if (tempEntryDir) fs.removeSync(tempEntryDir)
   }
@@ -406,6 +377,67 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
 
   // dist 自带运行时：把 shared-async 注册进本项目 dist/app.json + 配 preloadRule，使 dist 可直接被开发者工具打开。
   registerAsyncSubPackage(outputDir, fileType.config || '.json')
+}
+
+/**
+ * 冷启动的 CJS interop 会立即读取 __esModule；从实际异步编译取类型，不提前执行扩展。
+ */
+function appendAsyncExternalEsModuleTypes (
+  stats: webpack.MultiStats | undefined,
+  extraPackages: string[],
+  globalObject: string,
+  outputDir: string
+) {
+  const compilation = stats?.stats?.find(item => item.compilation.name === SHARED_ASYNC_PROVIDER_NAME)?.compilation
+  const entryDependency = compilation?.entries.get(SHARED_ASYNC_PROVIDER_NAME)?.dependencies[0]
+  const entryModule = entryDependency && compilation?.moduleGraph.getModule(entryDependency)
+  if (!entryModule || !compilation) return
+
+  const types = new Map<string, boolean | null>()
+  for (const dependency of entryModule.dependencies) {
+    const request = (dependency as any).request
+    if (!extraPackages.includes(request)) continue
+    const module = compilation.moduleGraph.getModule(dependency)
+    if (module) {
+      const type = module.getExportsType(compilation.moduleGraph, false)
+      // dynamic 表示标志不可静态确定，不能把 esbuild 等动态 CJS 包误记为 false。
+      types.set(request, type === 'namespace' ? true : type === 'dynamic' ? null : false)
+    }
+  }
+  // 内置异步 React 包（react-reconciler / scheduler）在被 alias 到 ESM 或静态 CJS 时记录类型；
+  // 真实的 NODE_ENV 条件转发入口会被判为 dynamic，留空以回落到 entry.sync.js 的内置 CJS 兜底。
+  const providerDependency = extraPackages.length > 0
+    ? entryModule.dependencies.find(dep => (dep as any).request === 'taro-shared-entry:async')
+    : undefined
+  const providerModule = extraPackages.length > 0
+    ? (providerDependency && compilation.moduleGraph.getModule(providerDependency))
+    : entryModule
+  if (providerModule) {
+    for (const dependency of providerModule.dependencies) {
+      const request = (dependency as any).request
+      if (!ASYNC_REACT_MEMBERS.includes(request) || types.has(request)) continue
+      const module = compilation.moduleGraph.getModule(dependency)
+      if (module) {
+        const type = module.getExportsType(compilation.moduleGraph, false)
+        if (type !== 'dynamic') {
+          types.set(request, type === 'namespace')
+        }
+      }
+    }
+  }
+  if (types.size > 0) {
+    // 追加而非前插，保持已有 source-map 行号；后加载包不改写首包的类型约定。
+    const lines = [
+      ';(function (shared) {',
+      'var types = shared.__asyncExternalEsModules || (shared.__asyncExternalEsModules = Object.create(null));',
+      ...Array.from(types, ([request, isEsModule]) => {
+        const key = JSON.stringify(request)
+        return `if (!Object.prototype.hasOwnProperty.call(types, ${key})) types[${key}] = ${isEsModule};`
+      }),
+      `})(${globalObject}[${JSON.stringify(SHARED_GLOBAL_ASYNC)}]);`,
+    ]
+    fs.appendFileSync(path.join(outputDir, `${SHARED_SYNC_CORE_NAME}.js`), '\n' + lines.join('\n') + '\n')
+  }
 }
 
 /**

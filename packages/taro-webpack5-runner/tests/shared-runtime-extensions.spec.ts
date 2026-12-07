@@ -274,4 +274,104 @@ describe('shared runtime extensions', () => {
     expect(tempEntries).toHaveLength(4)
     expect(tempEntries.every(file => !fs.existsSync(path.dirname(file)))).toBe(true)
   }, 30000)
+
+  it.each(['cjs-wrapper', 'esm-alias'] as const)('allows Babel interop registration of builtin async React members before activation (%s)', async (mode) => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-reconciler-cold-test-'))
+    dirs.push(workspace)
+    const appPath = path.join(workspace, 'apps/business')
+    fs.ensureDirSync(appPath)
+    fs.writeFileSync(path.join(appPath, 'babel.config.js'), 'module.exports = {}')
+    const nodeModules = path.join(appPath, 'node_modules')
+    const fixtures: Record<string, string> = {
+      '@tarojs/shared': 'module.exports={hooks:{count:0,isExist:function(){return false}}};',
+      '@tarojs/runtime': 'var s=require("@tarojs/shared");module.exports={Current:{},hooks:s.hooks};',
+      '@tarojs/plugin-platform-weapp/dist/runtime': 'module.exports={};',
+      react: 'module.exports={Component:function(){}};',
+      'react/jsx-runtime': 'module.exports={jsx:function(){}};',
+      'react/jsx-dev-runtime': 'module.exports={jsxDEV:function(){}};',
+      '@tarojs/react': 'module.exports={};',
+      '@tarojs/plugin-framework-react/dist/runtime': 'module.exports={createReactApp:function(){return {}}};',
+      '@tarojs/taro': 'module.exports={showToast:function(){},initPxTransform:function(){}};',
+      'react-reconciler': 'if(process.env.NODE_ENV==="production"){module.exports=require("./cjs/prod.js");}else{module.exports=require("./cjs/dev.js");}',
+      'react-reconciler/cjs/prod': 'module.exports=function(){return {createContainer:function(){return "cjs-container"}}};',
+      'react-reconciler/cjs/dev': 'module.exports=function(){return {createContainer:function(){return "dev-container"}}};',
+      'aliased-reconciler': 'export default function(){return {createContainer:function(){return "esm-container"}}};',
+      scheduler: 'if(process.env.NODE_ENV==="production"){module.exports=require("./cjs/prod.js");}else{module.exports=require("./cjs/dev.js");}',
+      'scheduler/cjs/prod': 'exports.unstable_now=function(){return 42};',
+      'scheduler/cjs/dev': 'exports.unstable_now=function(){return 24};',
+    }
+    for (const [request, source] of Object.entries(fixtures)) {
+      const parts = request.split('/')
+      const count = request.startsWith('@') ? 2 : 1
+      const packageName = parts.slice(0, count).join('/')
+      const subpath = parts.slice(count).join('/')
+      const packageDir = path.join(nodeModules, packageName)
+      fs.outputJSONSync(path.join(packageDir, 'package.json'), { name: packageName, version: '1.0.0', main: 'index.js' })
+      fs.outputFileSync(path.join(packageDir, subpath ? subpath + '.js' : 'index.js'), source)
+    }
+
+    const outputDir = path.join(appPath, 'dist')
+    await buildSharedRuntime({
+      appPath,
+      outputDir,
+      config: {
+        sharedRuntimeWebpackChain (chain: any) {
+          chain.optimization.minimize(false)
+          if (mode === 'esm-alias') {
+            chain.resolve.alias.set('react-reconciler', path.join(nodeModules, 'aliased-reconciler'))
+          }
+        },
+      },
+    } as any)
+
+    const businessEntry = path.join(appPath, 'business.js')
+    fs.writeFileSync(businessEntry, `
+      function interopRequireDefault(mod) { return mod && mod.__esModule ? mod : { default: mod } }
+      const reconciler = interopRequireDefault(require('react-reconciler'))
+      const scheduler = interopRequireDefault(require('scheduler'))
+      globalThis.registered = true
+      globalThis.invokeAfterActivation = () => ({
+        container: reconciler.default({}).createContainer(),
+        now: scheduler.default.unstable_now(),
+      })
+    `)
+    let externals: any[] = []
+    const assembly = vi.spyOn(miniConfig, 'applyMiniCombinationProcess').mockImplementation((opts: any) => {
+      opts.mergeChain({ merge: (config: any) => { externals = config.externals } }, {})
+    })
+    try {
+      MiniCombination.prototype.process.call({ appPath } as any, { sharedRuntime: true })
+    } finally {
+      assembly.mockRestore()
+    }
+    await new Promise<void>((resolve, reject) => {
+      const compiler = webpack({
+        context: appPath,
+        mode: 'development',
+        devtool: false,
+        entry: businessEntry,
+        externals,
+        output: { path: outputDir, filename: 'business-entry.js' },
+      })
+      compiler.run((error, stats) => {
+        const failure = error || (stats?.hasErrors() ? new Error(stats.toString({ all: false, errors: true })) : null)
+        compiler.close(closeError => failure || closeError ? reject(failure || closeError) : resolve())
+      })
+    })
+
+    const wx: any = {}
+    const context = vm.createContext({ wx, Promise, console, require: { async: () => new Promise(() => {}) } })
+    const execute = (file: string) => vm.runInContext(fs.readFileSync(file, 'utf8'), context)
+    // Register business entry before async provider activates.
+    execute(path.join(outputDir, 'taro-shared-sync.js'))
+    execute(path.join(outputDir, 'business-entry.js'))
+    expect(context.registered).toBe(true)
+
+    execute(path.join(outputDir, SHARED_ASYNC_ROOT, 'async-provider.js'))
+    expect(wx[SHARED_GLOBAL_ASYNC].__activateAsync()).toBe(true)
+    expect(context.invokeAfterActivation()).toEqual({
+      container: mode === 'esm-alias' ? 'esm-container' : 'cjs-container',
+      now: 42,
+    })
+  }, 30000)
 })

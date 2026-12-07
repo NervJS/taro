@@ -257,6 +257,17 @@ describe('async external object compatibility', () => {
     expect(shared.__getAsyncExternal('dynamic', true).__esModule).toBe(true)
   })
 
+  it('defaults builtin async React members to CommonJS before activation while honoring recorded types', () => {
+    const shared = loadAsyncExternal()
+    expect(shared.__getAsyncExternal('react-reconciler', false).__esModule).toBe(false)
+    expect(shared.__getAsyncExternal('scheduler', false).__esModule).toBe(false)
+
+    const overridden = loadAsyncExternal()
+    overridden.__asyncExternalEsModules = { 'react-reconciler': true, scheduler: null }
+    expect(overridden.__getAsyncExternal('react-reconciler', false).__esModule).toBe(true)
+    expect(() => overridden.__getAsyncExternal('scheduler', false).__esModule).toThrow(/scheduler/)
+  })
+
   it.each(['freeze', 'seal', 'preventExtensions'] as const)('rejects Object.%s without poisoning the reference', (operation) => {
     const shared = loadAsyncExternal()
     shared.service = { count: 1 }
