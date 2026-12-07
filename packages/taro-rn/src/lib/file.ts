@@ -229,9 +229,11 @@ async function getSavedFileList (opts: Taro.getSavedFileList.Option = {}): Promi
   const fileList = <any>[]
   try {
     const fileNameList = await FileSystem.readDirectoryAsync(FileSystem.documentDirectory as string)
-    fileNameList.forEach(async (fileName) => {
-      const fileInfo = await FileSystem.getInfoAsync(FileSystem.documentDirectory + fileName)
-      if (fileInfo.isDirectory) {
+    const fileInfoList = await Promise.all(
+      fileNameList.map(fileName => FileSystem.getInfoAsync(FileSystem.documentDirectory + fileName))
+    )
+    fileInfoList.forEach(fileInfo => {
+      if (fileInfo.exists && !fileInfo.isDirectory) {
         fileList.push({
           filePath: fileInfo.uri,
           size: fileInfo.size,
