@@ -66,6 +66,10 @@ export abstract class TaroPlatformBase<T extends TConfig = TConfig> extends Taro
           this.ctx.modifyWebpackChain(({ chain }) => {
             chain.plugin('TaroMiniHMRPlugin')
               .use(require(path.join(__dirname, './webpack/hmr-plugin.js')).default)
+            if (this.platform === 'weapp') {
+              chain.plugin('TaroMiniAssetReusePlugin')
+                .use(require(path.join(__dirname, './webpack/mini-asset-reuse-plugin.js')).default)
+            }
           })
         }
       } catch (e) {} // eslint-disable-line no-empty
