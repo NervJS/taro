@@ -136,6 +136,7 @@ export function runMiniBuild<TStats = any, TConfig = any> (
     const compiler = createCompiler(bundlerConfig)
     const onBuildFinish = config.onBuildFinish
     let prerender: Prerender
+    let pendingBeforeFinish: Promise<void> = Promise.resolve()
 
     const onFinish = function (error: Error | null, stats: TStats | null) {
       if (typeof onBuildFinish !== 'function') { return }
@@ -158,7 +159,10 @@ export function runMiniBuild<TStats = any, TConfig = any> (
       }
 
       try {
-        await beforeFinish?.({ config, stats })
+        const finishing = Promise.resolve(beforeFinish?.({ config, stats }))
+        // watchRun 等待实际子构建；失败仍交给本轮报告，但不能阻塞后续修复后的构建。
+        pendingBeforeFinish = finishing.catch(() => {})
+        await finishing
       } catch (error) {
         onFinish(error as Error, null)
         reject(error)
@@ -175,6 +179,9 @@ export function runMiniBuild<TStats = any, TConfig = any> (
     }
 
     if (config.isWatch) {
+      if (beforeFinish && compiler.hooks?.watchRun) {
+        compiler.hooks.watchRun.tapPromise({ name: 'taroBeforeFinish', stage: Number.NEGATIVE_INFINITY }, () => pendingBeforeFinish)
+      }
       compiler.watch({
         aggregateTimeout: 300,
         poll: undefined

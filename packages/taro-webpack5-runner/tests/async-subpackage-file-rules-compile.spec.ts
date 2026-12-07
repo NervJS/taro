@@ -21,7 +21,7 @@ afterAll(() => {
   for (const dir of tempDirs) fs.rmSync(dir, { recursive: true, force: true })
 })
 
-function createFixture (nestedPage = false) {
+function createFixture (nestedPage = false, devOnlyHelperImport = false) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-async-file-'))
   tempDirs.push(dir)
   const write = (relative: string, content: string) => {
@@ -37,7 +37,8 @@ function createFixture (nestedPage = false) {
   write('pages/sub2/index.js', `export function load () { return Promise.all([import('./only2'), import('../../components/heavy/index')]) }\n`)
   write('pages/sub1/only1.js', `import './only1.css'\nexport const MARK = 'only1'\nexport default 'only1'\n`)
   write('pages/sub1/only1.css', '.only1 { color: red; }\n')
-  write('pages/sub2/only2.js', `import './only2.css'\nexport const MARK = 'only2'\nexport default 'only2'\n`)
+  const devImport = devOnlyHelperImport ? `import { helperValue } from '../../components/heavy/helper'\nif (process.env.NODE_ENV !== 'production') console.log(helperValue)\n` : ''
+  write('pages/sub2/only2.js', `${devImport}import './only2.css'\nexport const MARK = 'only2'\nexport default 'only2'\n`)
   write('pages/sub2/only2.css', '.only2 { color: green; }\n')
   write('components/heavy/index.js', `import { helperValue } from './helper'\nimport './index.css'\nexport const MARK = 'heavy'\nexport const HELPER = helperValue\nexport default 'heavy'\n`)
   write('components/heavy/helper.js', `export const helperValue = 'heavy-helper'\n`)
@@ -53,8 +54,8 @@ function createRules () {
   ])
 }
 
-function compile (only1Root = 'pages/sub1-async', nestedPage = false, only2Root = 'pages/sub2-async', options: { mainPage?: boolean } = {}): Promise<{ assets: Record<string, string>, errors: string[], appJson: any }> {
-  const fixtureDir = createFixture(nestedPage)
+function compile (only1Root = 'pages/sub1-async', nestedPage = false, only2Root = 'pages/sub2-async', options: { mainPage?: boolean, devOnlyHelperImport?: boolean } = {}): Promise<{ assets: Record<string, string>, errors: string[], appJson: any }> {
+  const fixtureDir = createFixture(nestedPage, options.devOnlyHelperImport)
   const sub1Page = nestedPage ? 'pages/sub1/detail/index' : 'pages/sub1/index'
   const cacheGroups: any = {
     common: { chunks: 'all', minChunks: 2, name: 'common' },
@@ -70,7 +71,7 @@ function compile (only1Root = 'pages/sub1-async', nestedPage = false, only2Root 
   return new Promise((resolve, reject) => {
     const compiler = webpack({
       context: fixtureDir,
-      mode: 'development',
+      mode: options.devOnlyHelperImport ? 'production' : 'development',
       target: 'web',
       cache: false,
       devtool: false,
@@ -84,6 +85,7 @@ function compile (only1Root = 'pages/sub1-async', nestedPage = false, only2Root 
         chunkFilename: '[name].js',
       },
       optimization: {
+        emitOnErrors: true,
         minimize: false,
         splitChunks: {
           chunks: 'all',
@@ -288,6 +290,14 @@ describe('async subpackage file rules', () => {
     expect(compilation.errors[0]?.message).toContain(occupiedPath)
     expect(compilation.assets[occupiedPath]).toBe(original)
     expect(compilation.assets['async-a/index.js']).toBeUndefined()
+  })
+
+  test('ignores the fallback issuer of an import removed from the production build', async () => {
+    const { assets, errors } = await compile('pages/sub1-async', false, 'pages/sub2-async', { devOnlyHelperImport: true })
+    expect(errors).toEqual([])
+    const helper = jsAssets(assets, 'heavy-helper')
+    expect(helper.length).toBeGreaterThan(0)
+    expect(helper.every(name => name.startsWith('pages/shared-async/'))).toBe(true)
   })
 
   test('routes each file rule to its own asyncRoot', async () => {

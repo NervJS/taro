@@ -344,7 +344,37 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
     // async-provider：放 shared-async-v1/。extraPackages 通过 registerAsyncExtras 延迟到 activate() 执行。
     const asyncChain = base(SHARED_ASYNC_PROVIDER_NAME, asyncProviderEntry, SHARED_ASYNC_ROOT)
 
-    await runWebpack([syncCoreChain.toConfig(), asyncChain.toConfig()])
+    const stats = await runWebpack([syncCoreChain.toConfig(), asyncChain.toConfig()])
+    // 冷启动的 CJS interop 会立即读取 __esModule；从实际异步编译取类型，不提前执行扩展。
+    const compilation = stats?.stats?.find(item => item.compilation.name === SHARED_ASYNC_PROVIDER_NAME)?.compilation
+    const entryDependency = compilation?.entries.get(SHARED_ASYNC_PROVIDER_NAME)?.dependencies[0]
+    const entryModule = entryDependency && compilation?.moduleGraph.getModule(entryDependency)
+    if (entryModule && compilation) {
+      const types = new Map<string, boolean | null>()
+      for (const dependency of entryModule.dependencies) {
+        const request = (dependency as any).request
+        if (!extraPackages.includes(request)) continue
+        const module = compilation.moduleGraph.getModule(dependency)
+        if (module) {
+          const type = module.getExportsType(compilation.moduleGraph, false)
+          // dynamic 表示标志不可静态确定，不能把 esbuild 等动态 CJS 包误记为 false。
+          types.set(request, type === 'namespace' ? true : type === 'dynamic' ? null : false)
+        }
+      }
+      if (types.size > 0) {
+        // 追加而非前插，保持已有 source-map 行号；后加载包不改写首包的类型约定。
+        const lines = [
+          ';(function (shared) {',
+          'var types = shared.__asyncExternalEsModules || (shared.__asyncExternalEsModules = Object.create(null));',
+          ...Array.from(types, ([request, isEsModule]) => {
+            const key = JSON.stringify(request)
+            return `if (!Object.prototype.hasOwnProperty.call(types, ${key})) types[${key}] = ${isEsModule};`
+          }),
+          `})(${globalObject}[${JSON.stringify(SHARED_GLOBAL_ASYNC)}]);`,
+        ]
+        fs.appendFileSync(path.join(outputDir, `${SHARED_SYNC_CORE_NAME}.js`), '\n' + lines.join('\n') + '\n')
+      }
+    }
   } finally {
     if (tempEntryDir) fs.removeSync(tempEntryDir)
   }
@@ -593,12 +623,12 @@ function buildDefineConstants (config: any): Record<string, any> {
   }
 }
 
-function runWebpack (configs: any[]): Promise<void> {
+function runWebpack (configs: any[]): Promise<webpack.MultiStats | undefined> {
   return new Promise((resolve, reject) => {
     webpack(configs, (err, stats) => {
       if (err) return reject(err)
       if (stats?.hasErrors()) return reject(new Error(stats.toString({ errors: true } as any)))
-      resolve()
+      resolve(stats)
     })
   })
 }

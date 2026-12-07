@@ -504,14 +504,21 @@ export default class AsyncSubPackagePlugin {
 
   private getModuleIssuers (module: any, moduleGraph: any): Set<any> {
     const issuers = new Set<any>()
+    const issuer = moduleGraph?.getIssuer?.(module)
+    let hasInactiveIssuerConnection = false
     const incoming = moduleGraph?.getIncomingConnections?.(module)
     if (incoming) {
       for (const connection of incoming) {
-        if (connection?.originModule && connection.isActive?.(undefined) !== false) issuers.add(connection.originModule)
+        if (!connection?.originModule) continue
+        if (connection.isActive?.(undefined) !== false) {
+          issuers.add(connection.originModule)
+        } else if (connection.originModule === issuer) {
+          hasInactiveIssuerConnection = true
+        }
       }
     }
-    const issuer = moduleGraph?.getIssuer?.(module)
-    if (issuer) issuers.add(issuer)
+    // getIssuer 不区分连接是否已被 tree-shaking 移除，不能重新加入已知失活来源。
+    if (issuer && !hasInactiveIssuerConnection) issuers.add(issuer)
     return issuers
   }
 

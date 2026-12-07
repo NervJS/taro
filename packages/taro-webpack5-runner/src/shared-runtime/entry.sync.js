@@ -31,29 +31,129 @@ var shared = (__TARO_GLOBAL_OBJECT__[GLOBAL_KEY] = __TARO_GLOBAL_OBJECT__[GLOBAL
 // 外置模块会被业务 webpack 缓存；异步扩展用稳定引用读取后到达的真实导出。
 if (!shared.__getAsyncExternal) {
   var asyncExternalReferences = Object.create(null)
-  shared.__getAsyncExternal = function (name) {
-    if (!asyncExternalReferences[name]) {
+  var methodReferences = new WeakMap()
+  var referenceReceivers = new WeakMap()
+  var getMethodReference = function (method) {
+    if (!methodReferences.has(method)) {
+      // Function 原生 helpers 必须保留 proxy 作为调用目标，不能提前换成真实函数。
+      var nativeHelper = false
+      try {
+        var prototype = Object.getPrototypeOf(method)
+        var constructor = prototype && prototype.constructor
+        nativeHelper = typeof prototype === 'function' && typeof constructor === 'function' &&
+          constructor.prototype === prototype &&
+          (method === prototype.call || method === prototype.apply || method === prototype.bind)
+      } catch (_) {
+        // 自定义 callable proxy 可以拒绝原型检查，仍按普通方法处理。
+      }
+      if (nativeHelper) {
+        methodReferences.set(method, method)
+        return method
+      }
+      methodReferences.set(method, new Proxy(method, {
+        apply: function (fn, self, args) {
+          var receiverName = referenceReceivers.get(self)
+          var receiver = receiverName === undefined ? self : shared[receiverName]
+          var result = Reflect.apply(fn, receiver, args)
+          // fluent API 返回 this 时保留调用方视图，避免再次泄漏未包装的方法引用。
+          if (receiverName !== undefined && result === receiver) return self
+          return typeof result === 'function' ? getMethodReference(result) : result
+        },
+        construct: function (fn, args, newTarget) {
+          return Reflect.construct(fn, args, newTarget === methodReferences.get(fn) ? fn : newTarget)
+        },
+      }))
+    }
+    return methodReferences.get(method)
+  }
+  var getReference = function (name, mode) {
+    var namespace = mode === 'esm'
+    var referenceKey = name + ':' + mode
+    if (!asyncExternalReferences[referenceKey]) {
       // bound function 没有不可配置的 prototype/caller 属性，允许转发对象和函数导出。
       var target = function () {}
-      asyncExternalReferences[name] = new Proxy(target.bind(null), {
+      if (mode === 'default') {
+        // 默认对象保留 typeof、原型和数组形态，不复用可调用的 CJS facade target。
+        var prototype = Object.getPrototypeOf(shared[name])
+        target = Array.isArray(shared[name]) ? Object.setPrototypeOf([], prototype) : Object.create(prototype)
+      } else {
+        target = target.bind(null)
+      }
+      var reference = new Proxy(target, {
         get: function (_, key) {
           var real = shared[name]
           // 保持默认导入的判定稳定，真实 default 到达后再读取。
-          if (key === '__esModule') return true
-          if (key === 'default') return real && real.__esModule ? real.default : real
-          return real == null ? undefined : Reflect.get(Object(real), key, real)
+          if (key === '__esModule') {
+            if (namespace) return true
+            if (real != null) return real.__esModule
+            var types = shared.__asyncExternalEsModules
+            if (!types || typeof types[name] !== 'boolean') {
+              throw new Error('[taro-shared] Cannot determine __esModule for async package "' + name + '" before activation; use sharedRuntimeSyncExtraPackages or require it after the provider is ready')
+            }
+            return types[name]
+          }
+          if (namespace && key === 'default') {
+            if (real == null || real.__esModule) return real && real.__esModule ? real.default : real
+            var type = typeof real
+            return type === 'object' || type === 'function' ? getReference(name, type === 'object' ? 'default' : 'cjs') : real
+          }
+          var value = real == null ? undefined : Reflect.get(Object(real), key, real)
+          if (value === real && (typeof real === 'object' || typeof real === 'function') && real != null && !real.__esModule) {
+            return namespace ? getReference(name, typeof real === 'object' ? 'default' : 'cjs') : reference
+          }
+          if (typeof value !== 'function' || real.__esModule) return value
+          if (key === 'constructor' && !Object.prototype.hasOwnProperty.call(real, key)) return value
+          // 跨 facade/包共用方法引用，只对 facade receiver 恢复真实 CJS 对象。
+          return getMethodReference(value)
         },
-        apply: function (_, self, args) { return Reflect.apply(shared[name], self, args) },
-        construct: function (_, args, newTarget) { return Reflect.construct(shared[name], args, newTarget) },
+        set: function (_, key, value) {
+          var real = shared[name]
+          return real != null && Reflect.set(Object(real), key, value, real)
+        },
+        // 不模拟描述符/冻结等反射写入，避免写到代理目标后出现静默失效或 invariant 错误。
+        preventExtensions: function () { return false },
+        defineProperty: function () {
+          throw new TypeError('[taro-shared] Object.defineProperty is not supported on async external references')
+        },
+        has: function (_, key) { return shared[name] != null && key in Object(shared[name]) },
+        deleteProperty: function (_, key) { return shared[name] != null && Reflect.deleteProperty(Object(shared[name]), key) },
+        apply: function (_, self, args) {
+          var receiverName = referenceReceivers.get(self)
+          var receiver = receiverName === undefined ? self : shared[receiverName]
+          var result = Reflect.apply(shared[name], receiver, args)
+          if (receiverName !== undefined && result === receiver) return self
+          if (result === shared[name]) return reference
+          return typeof result === 'function' ? getMethodReference(result) : result
+        },
+        construct: function (_, args, newTarget) { return Reflect.construct(shared[name], args, newTarget === reference ? shared[name] : newTarget) },
         ownKeys: function () { return shared[name] == null ? [] : Reflect.ownKeys(Object(shared[name])) },
-        getOwnPropertyDescriptor: function (_, key) {
+        getOwnPropertyDescriptor: function (target, key) {
           var real = shared[name]
           var descriptor = real == null ? undefined : Object.getOwnPropertyDescriptor(Object(real), key)
-          return descriptor && Object.assign({}, descriptor, { configurable: true })
+          var own = Object.getOwnPropertyDescriptor(target, key)
+          if (descriptor && own && !own.configurable) {
+            // 数组 target 自带不可配置的 length，需同步其描述符以满足 Proxy invariant。
+            Reflect.defineProperty(target, key, descriptor)
+            return descriptor
+          }
+          if (!descriptor) return descriptor
+          descriptor = Object.assign({}, descriptor, { configurable: true })
+          if (!real.__esModule) {
+            // 描述符中的函数也属于同一视图，不能绕开方法缓存或丢失 getter/setter receiver。
+            ['value', 'get', 'set'].forEach(function (field) {
+              if (typeof descriptor[field] === 'function') descriptor[field] = getMethodReference(descriptor[field])
+            })
+          }
+          return descriptor
         },
       })
+      referenceReceivers.set(reference, name)
+      asyncExternalReferences[referenceKey] = reference
     }
-    return asyncExternalReferences[name]
+    return asyncExternalReferences[referenceKey]
+  }
+  shared.__getAsyncExternal = function (name, asNamespace) {
+    return getReference(name, asNamespace !== false ? 'esm' : 'cjs')
   }
 }
 var share = function (name, mod) { if (!shared[name]) shared[name] = mod }

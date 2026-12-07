@@ -364,3 +364,20 @@ describe('shared runtime package identity', () => {
     }
   })
 })
+
+describe('inactive issuer fallback', () => {
+  it('does not reinsert an inactive fallback but retains fallback-only graph compatibility', () => {
+    const plugin = new AsyncSubPackagePlugin({ options: { sourceDir: '/src' } } as any)
+    const inactive = {}; const active = {}
+    const graph = {
+      getIncomingConnections: () => [
+        { originModule: inactive, isActive: () => false },
+        { originModule: active, isActive: () => true },
+      ],
+      getIssuer: () => inactive,
+    }
+    expect(Array.from((plugin as any).getModuleIssuers({}, graph))).toEqual([active])
+    expect(Array.from((plugin as any).getModuleIssuers({}, { getIssuer: () => inactive }))).toEqual([inactive])
+    expect(Array.from((plugin as any).getModuleIssuers({}, { getIncomingConnections: () => [], getIssuer: () => inactive }))).toEqual([inactive])
+  })
+})

@@ -4,6 +4,7 @@ import vm from 'node:vm'
 
 import { fs } from '@tarojs/helper'
 import * as miniConfig from '@tarojs/runner-utils/bundler/config/MiniCombination'
+import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import webpack from 'webpack'
 
@@ -20,7 +21,12 @@ afterEach(() => {
 })
 
 describe('shared runtime extensions', () => {
-  it.each([[false, false, 'main'], [true, false, 'main'], [false, true, 'main'], [false, false, 'browser'], [false, false, 'module'], [true, false, 'exports']])('shares sync extensions and core instances across packages (hoisted=%s, alias=%s, entry=%s)', async (hoisted, customAlias, entryField) => {
+  it.each([
+    [false, false, 'main', 'babel'], [true, false, 'main', 'babel'],
+    [false, true, 'main', 'babel'], [false, false, 'browser', 'babel'],
+    [false, false, 'module', 'babel'], [true, false, 'exports', 'babel'],
+    [false, false, 'main', 'esbuild'], [true, false, 'main', 'esbuild'],
+  ])('shares extensions and guards cold interop (hoisted=%s, alias=%s, entry=%s, interop=%s)', async (hoisted, customAlias, entryField, interop) => {
     const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-extra-test-'))
     dirs.push(workspace)
     const appPath = path.join(workspace, 'apps/business')
@@ -44,9 +50,17 @@ describe('shared runtime extensions', () => {
       scheduler: 'module.exports={};',
       'sync-extra-a': 'var r=require("@tarojs/runtime");r.hooks.extraLoads=(r.hooks.extraLoads||0)+1;module.exports={runtime:r,react:require("react")};',
       'sync-extra-b': 'module.exports={runtime:require("@tarojs/runtime"),react:require("react")};',
-      'async-extra': 'module.exports={sync:require("sync-extra-a")};',
+      'async-extra': 'var state=new WeakMap();var extra={sync:require("sync-extra-a"),count:0,increment:function(){this.count++;return this.count},getPrivateCount:function(){return state.get(this)},default:function(){return 7}};state.set(extra,42);Object.defineProperty(extra,"readBinding",{value:require("async-extra-bind")});require("async-extra-bind").register(extra,42);module.exports=extra;',
       'async-extra-function': 'module.exports=function Extra(value){if(new.target)this.value=value;return value+1};',
-      'async-extra-esm': 'exports.__esModule=true;exports.default=function(value){return value+2};',
+      'async-extra-esm': 'Object.defineProperty(exports,"__esModule",{value:true});exports.default=function(value){return value+2};',
+      'async-extra-esm-object': 'exports.__esModule=true;exports.default={value:4};',
+      'async-extra-native-esm': 'export default {value:5};',
+      'async-extra-cjs-static': 'exports.default=function(){return 7};',
+      'async-extra-bind': 'var values=new WeakMap();function read(){return values.get(this)};read.register=function(object,value){values.set(object,value)};module.exports=read;',
+    }
+    if (interop === 'esbuild') {
+      fixtures['async-extra-esm'] = transformSync('export default function(value){return value+2}', { format: 'cjs' }).code
+      fixtures['async-extra-esm-object'] = transformSync('export default {value:4}', { format: 'cjs' }).code
     }
     for (const [request, source] of Object.entries(fixtures)) {
       const parts = request.split('/')
@@ -80,7 +94,7 @@ describe('shared runtime extensions', () => {
         outputDir,
         config: {
           sharedRuntimeSyncExtraPackages: syncExtras,
-          sharedRuntimeExtraPackages: ['async-extra', 'async-extra-function', 'async-extra-esm'],
+          sharedRuntimeExtraPackages: ['async-extra', 'async-extra-function', 'async-extra-esm', 'async-extra-esm-object', 'async-extra-native-esm', 'async-extra-cjs-static', 'async-extra-bind'],
           sharedRuntimeWebpackChain (chain: any) {
             chain.optimization.minimize(false)
             chain.devtool('source-map')
@@ -108,14 +122,55 @@ describe('shared runtime extensions', () => {
     fs.writeFileSync(businessEntry, `
       import { sync } from 'async-extra'
       import * as namespace from 'async-extra'
+      import defaultObject from 'async-extra'
+      import readBinding from 'async-extra-bind'
       import increment from 'async-extra-function'
       import esmIncrement from 'async-extra-esm'
       const cjsIncrement = require('async-extra-function')
-      globalThis.readExtras = () => ({
+      const cjsObject = require('async-extra')
+      const cjsBinding = require('async-extra-bind')
+      // Published dependencies may already contain Babel's CommonJS interop helper.
+      const compiledDefault = interopRequireDefault(require('async-extra-esm'))
+      const compiledObject = interopRequireDefault(require('async-extra-esm-object'))
+      const compiledNative = interopRequireDefault(require('async-extra-native-esm'))
+      const compiledCjs = interopRequireDefault(require('async-extra-cjs-static'))
+      function interopRequireDefault(mod) { return mod && mod.__esModule ? mod : { default: mod } }
+      globalThis.checkMixedMethods = () => {
+        const listeners = new Set()
+        listeners.add(namespace.increment)
+        return { same: namespace.increment === cjsObject.increment, removed: listeners.delete(cjsObject.increment) }
+      }
+      globalThis.checkDefaultMethods = () => {
+        const listeners = new Set([defaultObject.increment])
+        return { same: defaultObject.increment === cjsObject.increment, removed: listeners.delete(cjsObject.increment) }
+      }
+      globalThis.checkCallableBinding = () => ({
+        raw: readBinding.call(wx.__TARO_RT_ASYNC_V1__['async-extra']),
+        managed: defaultObject.readBinding.call(defaultObject),
+        call: readBinding.call(defaultObject), apply: readBinding.apply(defaultObject, []),
+        bound: readBinding.bind(defaultObject)(), cjs: cjsBinding.call(defaultObject),
+        nativeCall: Function.prototype.call.call(readBinding, defaultObject),
+      })
+      globalThis.readExtras = () => {
+        namespace.count = 10
+        const count = namespace.increment()
+        namespace.temporary = true
+        namespace.defined = 8
+        delete namespace.temporary
+        return ({
         sync, namespaceSync: namespace.sync, keys: Object.keys(namespace),
         value: increment(1), esmValue: esmIncrement(1), cjsValue: cjsIncrement(1),
         constructed: new cjsIncrement(3).value,
+        count, defaultObject, cjsDefault: cjsObject.default(),
+        compiledValue: compiledDefault.default(1), compiledObject: compiledObject.default.value, compiledNative: compiledNative.default.value,
+        compiledCjsDefault: compiledCjs.default.default(),
+        privateCount: cjsObject.getPrivateCount(),
+        stableMethod: cjsObject.getPrivateCount === cjsObject.getPrivateCount,
+        explicitReceiver: cjsObject.increment.call({ count: 20 }),
+        defined: defaultObject.defined, removed: defaultObject.temporary === undefined,
+        hasSync: 'sync' in namespace,
       })
+      }
     `)
     let externals: any[] = []
     // Capture the actual business external callback; skip unrelated chain assembly.
@@ -125,7 +180,7 @@ describe('shared runtime extensions', () => {
     try {
       MiniCombination.prototype.process.call({ appPath } as any, {
         sharedRuntime: true,
-        sharedRuntimeExtraPackages: ['async-extra', 'async-extra-function', 'async-extra-esm'],
+        sharedRuntimeExtraPackages: ['async-extra', 'async-extra-function', 'async-extra-esm', 'async-extra-esm-object', 'async-extra-native-esm', 'async-extra-cjs-static', 'async-extra-bind'],
         sharedRuntimeSyncExtraPackages: ['sync-extra-a'],
       })
     } finally {
@@ -158,12 +213,32 @@ describe('shared runtime extensions', () => {
     const firstReact = shared.react
     if (entryField !== 'main') expect.soft(firstReact.browserEntry).toBe(true)
     const syncA = shared['sync-extra-a']
-    execute(path.join(a, 'business-entry.js'))
-    expect(shared.__activateAsync()).toBe(true)
+    if (interop === 'esbuild') {
+      expect(shared.__asyncExternalEsModules['async-extra-esm']).toBeNull()
+      expect(shared.__asyncExternalEsModules['async-extra-esm-object']).toBeNull()
+      expect(() => execute(path.join(a, 'business-entry.js')))
+        .toThrow(/async-extra-esm.*sharedRuntimeSyncExtraPackages/)
+      expect(shared.__activateAsync()).toBe(true)
+      execute(path.join(a, 'business-entry.js'))
+    } else {
+      execute(path.join(a, 'business-entry.js'))
+      expect(shared.__activateAsync()).toBe(true)
+    }
     const cold = context.readExtras()
     expect(cold.sync).toBe(syncA)
     expect(cold.namespaceSync).toBe(syncA)
-    expect(cold.keys).toEqual(['sync'])
+    expect(cold.keys).toEqual(['sync', 'count', 'increment', 'getPrivateCount', 'default', 'defined'])
+    expect(cold.count).toBe(11)
+    expect(context.checkCallableBinding()).toEqual({ raw: 42, managed: 42, call: 42, apply: 42, bound: 42, cjs: 42, nativeCall: 42 })
+    expect(context.checkMixedMethods()).toEqual({ same: true, removed: true })
+    expect(context.checkDefaultMethods()).toEqual({ same: true, removed: true })
+    expect([cold.compiledValue, cold.compiledObject, cold.compiledNative, cold.compiledCjsDefault]).toEqual([3, 4, 5, 7])
+    expect([cold.privateCount, cold.stableMethod, cold.explicitReceiver]).toEqual([42, true, 21])
+    expect(shared['async-extra'].count).toBe(11)
+    expect(cold.defaultObject).toBe(shared.__getAsyncExternal('async-extra', true).default)
+    expect(typeof cold.defaultObject).toBe('object')
+    expect(cold.defaultObject.sync).toBe(syncA)
+    expect([cold.cjsDefault, cold.defined, cold.removed, cold.hasSync]).toEqual([7, 8, true, true])
     expect([cold.value, cold.esmValue, cold.cjsValue, cold.constructed]).toEqual([2, 3, 2, 3])
     const warmWx: any = {}
     const warm = vm.createContext({ wx: warmWx, Promise, console, require: { async: () => new Promise(() => {}) } })
@@ -172,7 +247,13 @@ describe('shared runtime extensions', () => {
     }
     expect(warmWx[SHARED_GLOBAL_ASYNC].__activateAsync()).toBe(true)
     vm.runInContext(fs.readFileSync(path.join(a, 'business-entry.js'), 'utf8'), warm)
-    expect(warm.readExtras().sync).toBe(warmWx[SHARED_GLOBAL_ASYNC]['async-extra'].sync)
+    const hot = warm.readExtras()
+    expect(warm.checkCallableBinding()).toEqual({ raw: 42, managed: 42, call: 42, apply: 42, bound: 42, cjs: 42, nativeCall: 42 })
+    expect(warm.checkMixedMethods()).toEqual({ same: true, removed: true })
+    expect(warm.checkDefaultMethods()).toEqual({ same: true, removed: true })
+    expect(hot.sync).toBe(warmWx[SHARED_GLOBAL_ASYNC]['async-extra'].sync)
+    expect([hot.compiledValue, hot.compiledObject, hot.compiledNative, hot.compiledCjsDefault]).toEqual([3, 4, 5, 7])
+    expect([hot.privateCount, hot.stableMethod, hot.explicitReceiver]).toEqual([42, true, 21])
     expect.soft(shared['async-extra'].sync).toBe(syncA)
     execute(path.join(b, 'taro-shared-sync.js'))
     expect.soft(shared['sync-extra-b']?.runtime).toBe(firstRuntime)

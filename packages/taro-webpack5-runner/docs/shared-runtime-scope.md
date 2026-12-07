@@ -178,6 +178,12 @@ native-components 包**没有 app.js**,从不调 `createReactApp`。因此:
 - **用 `sharedRuntimeSyncExtraPackages`(同步核)**:该包顶层副作用必须在首屏 `window.on(CONTEXT_ACTIONS.INIT)` 广播、或业务 app.js 顶层其它同步调用之前完成——如根字号 INIT 回调注册、`hooks.tap` 注册某个必须首屏就位的处理器、往全局挂必须首屏可读的状态等。**代价**:每业务包各自打包一份,不共享(损失共享运行时"多业务包共享"的核心价值);同步核体积会增加,应严格控制这份清单的最小化,只放"必须首屏就位"的极小内容(如根字号相关约 3~8KB)。
 - **用 `sharedRuntimeExtraPackages`(异步核)**:命令式 API 定义、异步初始化、页面级 API、任何不参与首屏时序的功能。**收益**:多业务包共享同一份,不重复打包。
 
+异步扩展的导入与引用边界：
+- 可以先保留原生 ESM `import` 或普通 `require` 的模块引用，在 provider 就绪后读取或调用；不要在就绪前解构 `require` 的返回值或缓存其属性。
+- CommonJS 默认导入使用稳定视图：对象/数组保留其形态，函数默认导出复用 CJS facade；默认导入、namespace 和 `require` 的方法引用共用缓存，状态仍读写同一份真实导出。视图不等同于共享表中的裸对象，也不递归代理任意返回对象或整个原型图；真实 ESM 默认值不变。
+- 预编译的 CommonJS 默认导入可能在加载时读取 `__esModule`。若 webpack 无法静态确定该标志（例如 esbuild 的动态 CommonJS 包装），就绪前的读取会明确报错。此时应把该包移到 `sharedRuntimeSyncExtraPackages`，或在 provider 就绪后再 `require`；不会提前执行模块来猜测类型。
+- 稳定引用不支持 `Object.defineProperty`、`Object.freeze`、`Object.seal` 和 `Object.preventExtensions`，这些操作会明确报错；需要设置属性描述符或冻结对象时，应在扩展模块内部完成。
+
 **实操建议**:业务方(或其私有插件维护者)通常需要**新增一个"薄入口文件"**,把时机敏感的最小副作用拆出来单独暴露(如某私有插件若想适配共享运行时,可新增 `runtime-mini-sync-critical` 子入口,内容只有根字号 INIT 回调注册那几行,包体积小到可控);业务 config 里 `sharedRuntimeSyncExtraPackages` 指向这个薄入口,原 `runtime-mini` 继续放 `sharedRuntimeExtraPackages`。
 
 **为何不能靠 taro 主仓兜底(如异步核激活后补发一次 INIT)**:`taroWindowProvider` 的 INIT 处理器会连带触发 `_location.trigger(INIT)`/`_history` 重建上下文,补发有副作用(重复注册、重置状态等),且 `Events` 基类不支持"注册时立即用最后一次事件数据触发一次"的语义。让业务方按需拆分同步/异步职责,是侵入面最小、副作用最可控的方案。

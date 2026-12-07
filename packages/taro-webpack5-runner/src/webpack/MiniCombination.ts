@@ -59,12 +59,12 @@ export class MiniCombination extends Combination<IMiniBuildConfig> {
         // 共享运行时（split 模式）：把 Taro/React 运行时 external 到全局，产物里不再含这些包，
         // 由运行时核（同步核 + 异步核）在加载时挂到平台全局对象供业务包读取。
         const sharedExternals: any[] = sharedRuntime
-          ? [({ request }, cb) => {
+          ? [({ request, dependencyType }, cb) => {
             const externalKey = resolveSharedExternalKey(request, allExtraPackages, missingRuntimes)
             if (externalKey) {
               const shared = `${globalObject}.${SHARED_GLOBAL_ASYNC}`
               const expression = asyncExtraKeys.has(externalKey)
-                ? `${shared}.__getAsyncExternal(${JSON.stringify(externalKey)})`
+                ? `${shared}.__getAsyncExternal(${JSON.stringify(externalKey)}, ${dependencyType !== 'commonjs'})`
                 : `${shared}[${JSON.stringify(externalKey)}]`
               return cb(null, expression)
             }
