@@ -21,6 +21,7 @@ import { sources } from 'webpack'
 import EntryDependency from 'webpack/lib/dependencies/EntryDependency'
 
 import TaroSingleEntryDependency from '../dependencies/TaroSingleEntryDependency'
+import { SHARED_GLOBAL_ASYNC } from '../shared-runtime/constants'
 import { componentConfig } from '../utils/component'
 import { getChunkEntryModule, getChunkIdOrName } from '../utils/webpack'
 import TaroLoadChunksPlugin from './TaroLoadChunksPlugin'
@@ -50,6 +51,17 @@ function isLoaderExist (loaders: any[], loaderName: string) {
   return loaders.some(item => item.loader === loaderName)
 }
 
+/**
+ * chunk 是否包含可执行的 JS 模块。
+ * 纯样式 chunk 不会 emit JS 文件，不能作为 require 依赖注入到入口。
+ */
+export function chunkHasScriptModules (chunk: any): boolean {
+  const modules = typeof chunk?.getModules === 'function' ? chunk.getModules() : []
+  // 0 模块：可能是 runtime chunk（RuntimeModule 在 render 阶段才装配），保守保留。
+  if (modules.length === 0) return true
+  return modules.some((module: any) => !String(module?.type || '').startsWith('css'))
+}
+
 export default class TaroMiniPlugin extends BaseMiniPlugin<MiniCombination, IOptions> {
   dependencies = new Map<string, TaroSingleEntryDependency>()
 
@@ -59,6 +71,15 @@ export default class TaroMiniPlugin extends BaseMiniPlugin<MiniCombination, IOpt
 
   public getComponentConfig () {
     return componentConfig
+  }
+
+  applySubPackageIndiePlugin () {
+    this.options.combination.miniPlugin = this
+    super.applySubPackageIndiePlugin()
+    if (this.options.newBlended && this.subPackageIndiePlugin) {
+      // 供主构建结束后的 buildSharedRuntime 读取 mainPackageRoots，把同步核拷进各自包含分包。
+      this.options.combination.subPackageIndiePlugin = this.subPackageIndiePlugin
+    }
   }
 
   protected getTemplateDir () {
@@ -111,6 +132,26 @@ export default class TaroMiniPlugin extends BaseMiniPlugin<MiniCombination, IOpt
     })
   }
 
+  getEntryLoaderConfig (
+    miniType: META_TYPE,
+    entryName: string,
+    resourcePath: string
+  ): { loaderName: string, options: Record<string, any> } | null {
+    const resolved = super.getEntryLoaderConfig(miniType, entryName, resourcePath)
+    if (!resolved || !this.options.combination.config.sharedRuntime) return resolved
+    if (miniType !== META_TYPE.ENTRY && miniType !== META_TYPE.PAGE) return resolved
+
+    // 共享运行时（split 模式）：透传业务包身份和共享全局键名，供 app/page loader 注入多包 App 隔离。
+    const sharedRuntimePkgId = this.currentCompiler?.options.output?.chunkLoadingGlobal || 'webpackJsonp'
+    resolved.options = {
+      ...resolved.options,
+      sharedRuntime: true,
+      sharedRuntimePkgId,
+      sharedRuntimeGlobalKey: SHARED_GLOBAL_ASYNC
+    }
+    return resolved
+  }
+
   protected async onProcessAssetsAdditional (compilation: Compilation, compiler: Compiler) {
     if ((compilation as any).__tag === CHILD_COMPILER_TAG) {
       await this.generateIndependentMiniFiles(compilation, compiler)
@@ -138,6 +179,8 @@ export default class TaroMiniPlugin extends BaseMiniPlugin<MiniCombination, IOpt
             group.chunks.forEach(chunk => {
               const currentChunkId = getChunkIdOrName(chunk)
               if (id === currentChunkId) return
+              // 纯样式 chunk 不会产出 JS 文件，注入 require 会在运行时报 "module is not defined"。
+              if (!chunkHasScriptModules(chunk)) return
               deps.push({
                 name: currentChunkId
               })

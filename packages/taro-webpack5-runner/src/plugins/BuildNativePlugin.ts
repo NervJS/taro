@@ -5,7 +5,7 @@ import {
 } from '@tarojs/runner-utils/bundler/miniPlugin'
 
 import { getChunkEntryModule, getChunkIdOrName } from '../utils/webpack'
-import MiniPlugin from './MiniPlugin'
+import MiniPlugin, { chunkHasScriptModules } from './MiniPlugin'
 
 import type { Config } from '@tarojs/taro'
 import type { Compilation, Compiler } from 'webpack'
@@ -47,6 +47,10 @@ export default class BuildNativePlugin extends MiniPlugin {
 
   addLoadChunksPlugin (compiler: Compiler) {
     const fileChunks = new Map<string, { name: string }[]>()
+    // 共享运行时下 taro chunk 已被 externals 关闭(见 MiniCombination getOptimization),
+    // 不再产出 taro.js;若仍在每 native-component chunk 顶部 require('../../taro'),运行时会崩。
+    // 过滤掉 taro chunk 的 require 引用即可(runtime/vendors/common 仍保留)。
+    const sharedRuntime = !!this.options.combination.config.sharedRuntime
 
     compiler.hooks.thisCompilation.tap(PLUGIN_NAME, compilation => {
       compilation.hooks.afterOptimizeChunks.tap(PLUGIN_NAME, chunks => {
@@ -60,6 +64,10 @@ export default class BuildNativePlugin extends MiniPlugin {
             group.chunks.forEach(chunk => {
               const currentChunkId = getChunkIdOrName(chunk)
               if (id === currentChunkId) return
+              // 共享运行时下不 require 已被 externals 关闭的 taro chunk
+              if (sharedRuntime && currentChunkId === 'taro') return
+              // 纯样式 chunk 不会产出 JS 文件，避免注入无效 require
+              if (!chunkHasScriptModules(chunk)) return
               deps.push({
                 name: currentChunkId
               })
