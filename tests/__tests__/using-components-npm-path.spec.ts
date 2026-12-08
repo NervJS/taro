@@ -51,7 +51,7 @@ describe.each([
 describe.each([
   ['MiniPlugin', MiniPlugin],
   ['HarmonyPlugin', HarmonyPlugin],
-])('%s compileFile', (_name, Plugin: any) => {
+])('%s compileFile', (name, Plugin: any) => {
   let root: string
 
   function write (file: string, content: string) {
@@ -59,10 +59,11 @@ describe.each([
     fs.writeFileSync(path.join(root, file), content)
   }
 
-  function createPlugin () {
+  function createPlugin (options: Record<string, unknown> = {}) {
     const plugin = Object.create(Plugin.prototype)
     plugin.context = root
     plugin.options = {
+      ...options,
       sourceDir: path.join(root, 'src'),
       combination: { config: {}, chain: { toConfig: () => ({ resolve: { alias: {} } }) } },
       fileType: { templ: '.wxml', style: '.wxss', config: '.json', script: '.js' },
@@ -103,5 +104,16 @@ describe.each([
       plugin.adjustConfigContent(config)
       expect(config.usingComponents.btn).toBe(`/${emitted[0]}`)
     }
+  })
+
+  // HarmonyPlugin has no skipProcessUsingComponents option
+  ;(name === 'MiniPlugin' ? test : test.skip)('should keep the reference when skipProcessUsingComponents is on', () => {
+    const plugin = createPlugin({ skipProcessUsingComponents: true })
+    const page = 'pages/home/index'
+    plugin.compileFile({ name: page, path: path.join(root, 'src', `${page}.js`), isNative: true })
+
+    const config = plugin.filesConfig[plugin.getConfigFilePath(page)].content
+    plugin.adjustConfigContent(config)
+    expect(config.usingComponents.btn).toBe('../../../node_modules_backup/button/index')
   })
 })

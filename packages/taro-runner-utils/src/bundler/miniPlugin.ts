@@ -918,6 +918,7 @@ export abstract class BaseMiniPlugin<
         // 但组件产物路径来自 getComponentName()，其中 `node_modules` 被替换成了 `npm`，
         // 所以把引用改成实际的产物路径，否则页面找不到组件
         if (
+          !this.options.skipProcessUsingComponents &&
           (path.isAbsolute(item.path) || /^\.{1,2}[\\/]/.test(item.path)) &&
           REG_NODE_MODULES.test(item.path) &&
           !/(?:^|[\\/])node_modules(?:[\\/]|$)/.test(item.path) &&
