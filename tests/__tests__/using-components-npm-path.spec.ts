@@ -59,7 +59,19 @@ describe.each([
     fs.writeFileSync(path.join(root, file), content)
   }
 
-  function createPlugin (options: Record<string, unknown> = {}) {
+  function addComponent (dir: string) {
+    write(`${dir}/index.js`, '')
+    write(`${dir}/index.json`, '{"component": true}')
+    write(`${dir}/index.wxml`, '')
+  }
+
+  function addPage (page: string, usingComponents: Record<string, string>) {
+    write(`src/pages/${page}/index.js`, '')
+    write(`src/pages/${page}/index.json`, JSON.stringify({ usingComponents }))
+  }
+
+  // Runs compileFile on the pages, then writes every page and component config as the build does
+  function build (pages: string[], options: Record<string, unknown> = {}) {
     const plugin = Object.create(Plugin.prototype)
     plugin.context = root
     plugin.options = {
@@ -71,49 +83,63 @@ describe.each([
     plugin.components = new Set()
     plugin.nativeComponents = new Map()
     plugin.filesConfig = {}
+    plugin.hooks = { modifyConfig: { call: (config: unknown) => config } }
     plugin.getComponentConfig = () => ({ thirdPartyComponents: new Map() })
-    return plugin
+
+    const compilation = { assets: {} as Record<string, { source: () => string | Buffer }> }
+    class RawSource {
+      content: string
+      constructor (content: string) { this.content = content }
+      source () { return this.content }
+    }
+    const compiler = { webpack: { sources: { RawSource } } }
+    const pageFiles = pages.map(page => {
+      const file = { name: `pages/${page}/index`, path: path.join(root, 'src', `pages/${page}/index.js`), isNative: true }
+      plugin.compileFile(file)
+      return file
+    })
+    for (const component of plugin.components) {
+      plugin.generateConfigFile(compilation, compiler, component.path, JSON.parse(fs.readFileSync(component.path.replace(/\.js$/, '.json'), 'utf8')))
+    }
+    for (const file of pageFiles) {
+      plugin.generateConfigFile(compilation, compiler, file.path, plugin.filesConfig[plugin.getConfigFilePath(file.name)].content)
+    }
+    const pageConfigs = Object.fromEntries(pages.map(page => [page, JSON.parse(compilation.assets[`pages/${page}/index.json`].source().toString())]))
+    return { assets: compilation.assets, pageConfigs }
   }
 
   beforeEach(() => {
     root = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-using-components-'))
-    write('node_modules_backup/button/index.js', '')
-    write('node_modules_backup/button/index.json', '{"component": true}')
-    write('node_modules_backup/button/index.wxml', '')
-    for (const page of ['home', 'about']) {
-      write(`src/pages/${page}/index.js`, '')
-      write(`src/pages/${page}/index.json`, '{"usingComponents": {"btn": "../../../node_modules_backup/button/index"}}')
-    }
   })
 
   afterEach(() => {
     fs.rmSync(root, { recursive: true, force: true })
   })
 
-  test('should point a folder named like node_modules to the component it emits', () => {
-    const plugin = createPlugin()
-    for (const page of ['home', 'about']) {
-      const name = `pages/${page}/index`
-      plugin.compileFile({ name, path: path.join(root, 'src', `${name}.js`), isNative: true })
-    }
+  test.each([
+    ['a folder named like node_modules', 'node_modules_backup/button', '/npm_backup/button/index'],
+    ['node_modules below another folder', 'npm-packages/node_modules/pkg/button', '/npm-packages/npm/pkg/button/index'],
+    ['node_modules at the project root', 'node_modules/pkg/button', '/npm/pkg/button/index'],
+  ])('should point the pages at the config emitted for a component in %s', (_case, dir, expected) => {
+    addComponent(dir)
+    addPage('home', { btn: `../../../${dir}/index` })
+    addPage('about', { btn: `../../../${dir}/index` })
 
-    const emitted = Array.from(plugin.components as Set<{ name: string }>).map(c => c.name)
-    expect(emitted).toEqual(['npm_backup/button/index'])
-    for (const page of ['home', 'about']) {
-      const config = plugin.filesConfig[plugin.getConfigFilePath(`pages/${page}/index`)].content
-      plugin.adjustConfigContent(config)
-      expect(config.usingComponents.btn).toBe(`/${emitted[0]}`)
+    const { assets, pageConfigs } = build(['home', 'about'])
+
+    for (const config of Object.values(pageConfigs)) {
+      expect(config.usingComponents.btn).toBe(expected)
+      expect(assets).toHaveProperty([`${config.usingComponents.btn.slice(1)}.json`])
     }
   })
 
   // HarmonyPlugin has no skipProcessUsingComponents option
   ;(name === 'MiniPlugin' ? test : test.skip)('should keep the reference when skipProcessUsingComponents is on', () => {
-    const plugin = createPlugin({ skipProcessUsingComponents: true })
-    const page = 'pages/home/index'
-    plugin.compileFile({ name: page, path: path.join(root, 'src', `${page}.js`), isNative: true })
+    addComponent('node_modules_backup/button')
+    addPage('home', { btn: '../../../node_modules_backup/button/index' })
 
-    const config = plugin.filesConfig[plugin.getConfigFilePath(page)].content
-    plugin.adjustConfigContent(config)
-    expect(config.usingComponents.btn).toBe('../../../node_modules_backup/button/index')
+    const { pageConfigs } = build(['home'], { skipProcessUsingComponents: true })
+
+    expect(pageConfigs.home.usingComponents.btn).toBe('../../../node_modules_backup/button/index')
   })
 })
