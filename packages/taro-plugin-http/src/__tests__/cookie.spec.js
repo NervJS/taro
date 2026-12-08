@@ -85,4 +85,23 @@ describe('cookie', () => {
     expect(cookie.getCookie(url1)).toBe('aaa=bbb; abc=cba; ggg=hhh; kkk=lll; ooo=ppp')
     expect(cookie.getCookie(url4)).toBe('aaa=bbb; abc=cba; ggg=hhh; kkk=lll; mmm=nnn')
   })
+
+  it('domain 匹配时忽略端口', () => {
+    const portCookie = new runtime.Cookie()
+    const localUrl = 'http://localhost:10086/p/a/t/h'
+    const subUrl = 'http://sub.taro.com:8080/p/a/t/h'
+
+    portCookie.setCookie('aaa=bbb; domain=localhost', localUrl)
+    expect(portCookie.getCookie(localUrl)).toBe('aaa=bbb')
+    expect(portCookie.getCookie('http://localhost:8080/p/a/t/h')).toBe('aaa=bbb')
+
+    portCookie.setCookie('ccc=ddd; domain=taro.com', subUrl)
+    expect(portCookie.getCookie(subUrl)).toBe('ccc=ddd')
+    expect(portCookie.getCookie('http://sub.taro.com/p/a/t/h')).toBe('ccc=ddd')
+
+    // 不带 domain 时仍按 host（含端口）存储
+    portCookie.setCookie('eee=fff', localUrl)
+    expect(portCookie.getCookie(localUrl)).toBe('aaa=bbb; eee=fff')
+    expect(portCookie.getCookie('http://localhost:8080/p/a/t/h')).toBe('aaa=bbb')
+  })
 })

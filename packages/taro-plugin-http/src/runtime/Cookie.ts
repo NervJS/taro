@@ -101,9 +101,13 @@ export class Cookie {
   $_checkDomain (host, cookieDomain) {
     if (host === cookieDomain) return true
 
-    const index = host.indexOf(`.${cookieDomain}`)
+    // 与浏览器一致，Domain 属性只匹配主机名，不包含端口
+    const hostname = host.replace(/:\d+$/, '')
+    if (hostname === cookieDomain) return true
 
-    return index > 0 && cookieDomain.length + index + 1 === host.length
+    const index = hostname.indexOf(`.${cookieDomain}`)
+
+    return index > 0 && cookieDomain.length + index + 1 === hostname.length
   }
 
   /**
