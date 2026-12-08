@@ -1,9 +1,10 @@
 import { fromByteArray, toByteArray } from 'base64-js'
 
 import { integer } from './codec'
+import { FILE_SYSTEM_STORAGE_KEY } from './storage-key'
 
 export const USER_DATA_PATH = 'taro-file://usr'
-export const STORAGE_KEY = '__taro_h5_files_v1__'
+export const STORAGE_KEY = FILE_SYSTEM_STORAGE_KEY
 // Base64 and JSON consume additional browser storage. Keep allocations bounded.
 export const MAX_FILE_SIZE = 4 * 1024 * 1024
 export interface FileEntry {
@@ -89,10 +90,38 @@ export function makeUrl (data: Uint8Array, mime: string) {
   return `data:${mime || 'application/octet-stream'};base64,${fromByteArray(data)}#taro-saved-${id}`
 }
 
+function hexValue (byte: number) {
+  if (byte >= 48 && byte <= 57) return byte - 48
+  const lower = byte | 32
+  return lower >= 97 && lower <= 102 ? lower - 87 : -1
+}
+
+function decodeDataBody (body: string) {
+  const bytes = new TextEncoder().encode(body)
+  let size = 0
+  for (let i = 0; i < bytes.length; i++) {
+    const byte = bytes[i]
+    if (byte === 37 && i + 2 < bytes.length) {
+      const high = hexValue(bytes[i + 1])
+      const low = hexValue(bytes[i + 2])
+      if (high >= 0 && low >= 0) {
+        bytes[size++] = high * 16 + low
+        i += 2
+        continue
+      }
+    }
+    bytes[size++] = byte
+  }
+  return bytes.subarray(0, size)
+}
+
 export function fromDataUrl (path: string) {
   const match = /^data:([^,]*?),(.*)$/s.exec(path.split('#')[0])
   if (!match) throw new Error('invalid data URL')
-  const data = /;base64$/i.test(match[1]) ? toByteArray(match[2]) : new TextEncoder().encode(decodeURIComponent(match[2]))
+  const body = decodeDataBody(match[2])
+  const data = /;base64$/i.test(match[1])
+    ? Uint8Array.from(atob(new TextDecoder('iso-8859-1').decode(body)), char => char.charCodeAt(0))
+    : body
   if (data.length > MAX_FILE_SIZE) throw new Error('file exceeds H5 size limit (4 MiB)')
   return { data, mime: match[1].split(';')[0] || 'text/plain' }
 }

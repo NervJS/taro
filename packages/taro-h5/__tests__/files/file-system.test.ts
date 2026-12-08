@@ -6,6 +6,7 @@ import { zipSync } from 'fflate'
 import { decode, digest, encode } from '../../src/api/files/codec'
 import { H5FileSystemManager } from '../../src/api/files/FileSystemManager'
 import { MAX_FILE_SIZE, STORAGE_KEY } from '../../src/api/files/store'
+import { clearStorage, clearStorageSync, getStorageSync, setStorageSync } from '../../src/api/storage'
 
 Object.assign(global, { TextEncoder, TextDecoder })
 
@@ -217,4 +218,26 @@ it('rejects external read errors, timeouts and cross-origin paths', async () => 
   requests[1].ontimeout()
   await expect(timedOut).rejects.toMatchObject({ errMsg: expect.stringContaining('timed out') })
   await expect(call(fs, 'readFile', { filePath: 'https://other.example/file' })).rejects.toMatchObject({ errMsg: expect.stringContaining('same-origin') })
+})
+
+it.each(['sync', 'async'])('clears ordinary cache but keeps saved files (%s)', async kind => {
+  const path = fs.saveFileSync('data:text/plain,draft')
+  setStorageSync('ordinary', 'cache')
+  localStorage.setItem('non-taro-cache', 'cache')
+
+  if (kind === 'sync') clearStorageSync()
+  else await clearStorage()
+
+  expect(getStorageSync('ordinary')).toBe('')
+  expect(localStorage.getItem('non-taro-cache')).toBeNull()
+  expect(new H5FileSystemManager().readFileSync(path, 'utf8')).toBe('draft')
+})
+
+it.each([
+  ['data:application/octet-stream,%FF', [255]],
+  ['data:text/plain;base64,YQ', [97]],
+  ['data:text/plain;base64,YQ%3D%3D', [97]],
+  ['data:text/plain,é%20%2B', [195, 169, 32, 43]]
+])('reads data URL bytes from %s', (url, expected) => {
+  expect(Array.from(new Uint8Array(fs.readFileSync(url) as ArrayBuffer))).toEqual(expected)
 })
