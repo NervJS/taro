@@ -394,4 +394,202 @@ describe('shared runtime extensions', () => {
       })
     }
   }, 30000)
+
+  it('reuses sync extension singleton across business packages when a second package depends on it', async () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-sync-extra-singleton-test-'))
+    dirs.push(workspace)
+    const appPath = path.join(workspace, 'apps/business')
+    fs.ensureDirSync(appPath)
+    fs.writeFileSync(path.join(appPath, 'babel.config.js'), 'module.exports = {}')
+    const nodeModules = path.join(appPath, 'node_modules')
+    const fixtures: Record<string, string> = {
+      '@tarojs/shared': 'module.exports={hooks:{count:0,isExist:function(){return false}}};',
+      '@tarojs/runtime': 'var s=require("@tarojs/shared");module.exports={Current:{},hooks:s.hooks};',
+      '@tarojs/plugin-platform-weapp/dist/runtime': 'module.exports={};',
+      react: 'module.exports={Component:function(){}};',
+      'react/jsx-runtime': 'module.exports={jsx:function(){}};',
+      'react/jsx-dev-runtime': 'module.exports={jsxDEV:function(){}};',
+      '@tarojs/react': 'module.exports={};',
+      '@tarojs/plugin-framework-react/dist/runtime': 'module.exports={createReactApp:function(){return {}}};',
+      '@tarojs/taro': 'module.exports={showToast:function(){},initPxTransform:function(){}};',
+      'react-reconciler': 'module.exports=function(){return "reconciler"};',
+      scheduler: 'exports.unstable_now=function(){return 42};',
+      'sync-extra-a': 'var r=require("@tarojs/runtime");r.hooks.extraLoads=(r.hooks.extraLoads||0)+1;module.exports={id:"a",loads:r.hooks.extraLoads};',
+      'sync-extra-b': 'module.exports={extraA:require("sync-extra-a")};',
+    }
+    for (const [request, source] of Object.entries(fixtures)) {
+      const parts = request.split('/')
+      const count = request.startsWith('@') ? 2 : 1
+      const packageName = parts.slice(0, count).join('/')
+      const subpath = parts.slice(count).join('/')
+      const packageDir = path.join(nodeModules, packageName)
+      fs.outputJSONSync(path.join(packageDir, 'package.json'), { name: packageName, version: '1.0.0', main: 'index.js' })
+      fs.outputFileSync(path.join(packageDir, subpath ? subpath + '.js' : 'index.js'), source)
+    }
+
+    const build = async (name: string, syncExtras: string[]) => {
+      const outputDir = path.join(appPath, name)
+      await buildSharedRuntime({
+        appPath,
+        outputDir,
+        config: {
+          sharedRuntimeSyncExtraPackages: syncExtras,
+          sharedRuntimeWebpackChain (chain: any) {
+            chain.optimization.minimize(false)
+          },
+        },
+      } as any)
+      return outputDir
+    }
+
+    const distA = await build('dist-a', ['sync-extra-a'])
+    const distB = await build('dist-b', ['sync-extra-a', 'sync-extra-b'])
+
+    const wx: any = {}
+    const context = vm.createContext({ wx, Promise, console, require: { async: () => new Promise(() => {}) } })
+    const execute = (file: string) => vm.runInContext(fs.readFileSync(file, 'utf8'), context)
+    execute(path.join(distA, 'taro-shared-sync.js'))
+    const shared = wx[SHARED_GLOBAL_ASYNC]
+    const firstSyncA = shared['sync-extra-a']
+    execute(path.join(distB, 'taro-shared-sync.js'))
+
+    expect(shared['sync-extra-a']).toBe(firstSyncA)
+    expect(shared['sync-extra-b'].extraA).toBe(firstSyncA)
+    expect(shared['@tarojs/runtime'].hooks.extraLoads).toBe(1)
+  }, 30000)
+
+  it('reuses the first package React instance in second package sync extras when react$ exact alias is configured', async () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-react-exact-alias-test-'))
+    dirs.push(workspace)
+    const appPath = path.join(workspace, 'apps/business')
+    fs.ensureDirSync(appPath)
+    fs.writeFileSync(path.join(appPath, 'babel.config.js'), 'module.exports = {}')
+    const nodeModules = path.join(appPath, 'node_modules')
+    const fixtures: Record<string, string> = {
+      '@tarojs/shared': 'module.exports={hooks:{count:0,isExist:function(){return false}}};',
+      '@tarojs/runtime': 'var s=require("@tarojs/shared");module.exports={Current:{},hooks:s.hooks};',
+      '@tarojs/plugin-platform-weapp/dist/runtime': 'module.exports={};',
+      react: 'module.exports={Component:function(){}};',
+      'aliased-react': 'module.exports={Component:function(){},aliased:true};',
+      'react/jsx-runtime': 'module.exports={jsx:function(){}};',
+      'react/jsx-dev-runtime': 'module.exports={jsxDEV:function(){}};',
+      '@tarojs/react': 'module.exports={};',
+      '@tarojs/plugin-framework-react/dist/runtime': 'module.exports={createReactApp:function(){return {}}};',
+      '@tarojs/taro': 'module.exports={showToast:function(){},initPxTransform:function(){}};',
+      'react-reconciler': 'module.exports=function(){return "reconciler"};',
+      scheduler: 'exports.unstable_now=function(){return 42};',
+      'sync-extra-a': 'module.exports={react:require("react")};',
+      'sync-extra-b': 'module.exports={react:require("react")};',
+    }
+    for (const [request, source] of Object.entries(fixtures)) {
+      const parts = request.split('/')
+      const count = request.startsWith('@') ? 2 : 1
+      const packageName = parts.slice(0, count).join('/')
+      const subpath = parts.slice(count).join('/')
+      const packageDir = path.join(nodeModules, packageName)
+      fs.outputJSONSync(path.join(packageDir, 'package.json'), { name: packageName, version: '1.0.0', main: 'index.js' })
+      fs.outputFileSync(path.join(packageDir, subpath ? subpath + '.js' : 'index.js'), source)
+    }
+
+    const build = async (name: string, syncExtras: string[]) => {
+      const outputDir = path.join(appPath, name)
+      await buildSharedRuntime({
+        appPath,
+        outputDir,
+        config: {
+          sharedRuntimeSyncExtraPackages: syncExtras,
+          sharedRuntimeWebpackChain (chain: any) {
+            chain.optimization.minimize(false)
+            chain.resolve.alias.set('react$', path.join(nodeModules, 'aliased-react'))
+          },
+        },
+      } as any)
+      return outputDir
+    }
+
+    const distA = await build('dist-a', ['sync-extra-a'])
+    const distB = await build('dist-b', ['sync-extra-a', 'sync-extra-b'])
+
+    const wx: any = {}
+    const context = vm.createContext({ wx, Promise, console, require: { async: () => new Promise(() => {}) } })
+    const execute = (file: string) => vm.runInContext(fs.readFileSync(file, 'utf8'), context)
+    execute(path.join(distA, 'taro-shared-sync.js'))
+    const shared = wx[SHARED_GLOBAL_ASYNC]
+    const firstReact = shared.react
+    execute(path.join(distB, 'taro-shared-sync.js'))
+
+    expect(firstReact.aliased).toBe(true)
+    expect(shared['sync-extra-a'].react).toBe(firstReact)
+    expect(shared['sync-extra-b'].react).toBe(firstReact)
+  }, 30000)
+
+  it('preserves CommonJS circular dependencies between sync extensions while keeping cross-package singletons', async () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-sync-extra-circular-test-'))
+    dirs.push(workspace)
+    const appPath = path.join(workspace, 'apps/business')
+    fs.ensureDirSync(appPath)
+    fs.writeFileSync(path.join(appPath, 'babel.config.js'), 'module.exports = {}')
+    const nodeModules = path.join(appPath, 'node_modules')
+    const fixtures: Record<string, string> = {
+      '@tarojs/shared': 'module.exports={hooks:{count:0,isExist:function(){return false}}};',
+      '@tarojs/runtime': 'var s=require("@tarojs/shared");module.exports={Current:{},hooks:s.hooks};',
+      '@tarojs/plugin-platform-weapp/dist/runtime': 'module.exports={};',
+      react: 'module.exports={Component:function(){}};',
+      'react/jsx-runtime': 'module.exports={jsx:function(){}};',
+      'react/jsx-dev-runtime': 'module.exports={jsxDEV:function(){}};',
+      '@tarojs/react': 'module.exports={};',
+      '@tarojs/plugin-framework-react/dist/runtime': 'module.exports={createReactApp:function(){return {}}};',
+      '@tarojs/taro': 'module.exports={showToast:function(){},initPxTransform:function(){}};',
+      'react-reconciler': 'module.exports=function(){return "reconciler"};',
+      scheduler: 'exports.unstable_now=function(){return 42};',
+      'sync-extra-a': 'var r=require("@tarojs/runtime");r.hooks.extraLoads=(r.hooks.extraLoads||0)+1;exports.id="a";exports.b=require("sync-extra-b");exports.after="done";',
+      'sync-extra-b': 'var a=require("sync-extra-a");exports.a=a;exports.readAId=function(){return a.id};exports.readAfter=function(){return a.after};',
+      'sync-extra-c': 'module.exports={a:require("sync-extra-a"),b:require("sync-extra-b")};',
+    }
+    for (const [request, source] of Object.entries(fixtures)) {
+      const parts = request.split('/')
+      const count = request.startsWith('@') ? 2 : 1
+      const packageName = parts.slice(0, count).join('/')
+      const subpath = parts.slice(count).join('/')
+      const packageDir = path.join(nodeModules, packageName)
+      fs.outputJSONSync(path.join(packageDir, 'package.json'), { name: packageName, version: '1.0.0', main: 'index.js' })
+      fs.outputFileSync(path.join(packageDir, subpath ? subpath + '.js' : 'index.js'), source)
+    }
+
+    const build = async (name: string, syncExtras: string[]) => {
+      const outputDir = path.join(appPath, name)
+      await buildSharedRuntime({
+        appPath,
+        outputDir,
+        config: {
+          sharedRuntimeSyncExtraPackages: syncExtras,
+          sharedRuntimeWebpackChain (chain: any) {
+            chain.optimization.minimize(false)
+          },
+        },
+      } as any)
+      return outputDir
+    }
+
+    const distA = await build('dist-a', ['sync-extra-a', 'sync-extra-b'])
+    const distB = await build('dist-b', ['sync-extra-a', 'sync-extra-b', 'sync-extra-c'])
+
+    const wx: any = {}
+    const context = vm.createContext({ wx, Promise, console, require: { async: () => new Promise(() => {}) } })
+    const execute = (file: string) => vm.runInContext(fs.readFileSync(file, 'utf8'), context)
+    execute(path.join(distA, 'taro-shared-sync.js'))
+    const shared = wx[SHARED_GLOBAL_ASYNC]
+    const firstA = shared['sync-extra-a']
+    const firstB = shared['sync-extra-b']
+
+    expect(firstB.a).toBe(firstA)
+    expect(firstB.readAId()).toBe('a')
+    expect(firstB.readAfter()).toBe('done')
+    expect(firstA.b).toBe(firstB)
+
+    execute(path.join(distB, 'taro-shared-sync.js'))
+    expect(shared['sync-extra-c'].a).toBe(firstA)
+    expect(shared['sync-extra-c'].b).toBe(firstB)
+    expect(shared['@tarojs/runtime'].hooks.extraLoads).toBe(1)
+  }, 30000)
 })

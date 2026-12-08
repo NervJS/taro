@@ -189,13 +189,16 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
     }
 
     // 扩展可能由后加载的同步核执行；内部桥接复用已发布核心，首次加载才 require 真身。
+    // 同步扩展本身不套独立桥接模块（否则会破坏同核首次加载时的 CommonJS 循环依赖），
+    // 改为通过 renderModulePackage 包装模块工厂本身实现跨包单例复用。
     const syncCoreAliases: Record<string, string> = {}
+    const syncExtensionNames = new Set([...beforePlatform, ...afterPlatform, ...syncExtraPackages, ...postRuntimes])
     if (hasSyncExtras) {
       for (const name of [...SYNC_CORE_REGISTERED_RUNTIMES, ...SYNC_REACT_MEMBERS]) {
         const bridge = path.join(ensureTempEntryDir(), `core-${Object.keys(syncCoreAliases).length}.js`)
         fs.writeFileSync(bridge, [
           'var shared = (__TARO_GLOBAL_OBJECT__[__TARO_SHARED_GLOBAL__] = __TARO_GLOBAL_OBJECT__[__TARO_SHARED_GLOBAL__] || {})',
-          `module.exports = shared[${JSON.stringify(name)}] || (shared[${JSON.stringify(name)}] = require(${JSON.stringify(`taro-shared-core:${name}`)}))`,
+          `module.exports = Object.prototype.hasOwnProperty.call(shared, ${JSON.stringify(name)}) ? shared[${JSON.stringify(name)}] : (shared[${JSON.stringify(name)}] = require(${JSON.stringify(`taro-shared-core:${name}`)}))`,
         ].join('\n') + '\n')
         syncCoreAliases[`${name}$`] = bridge
       }
@@ -271,7 +274,6 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
             // 与主构建 MiniBaseConfig 同源（require.resolve 不带 paths，从 runner 自身 node_modules
             // 解析 regenerator-runtime@0.11，不依赖业务项目依赖布局）
             'regenerator-runtime': require.resolve('regenerator-runtime'),
-            ...(name === SHARED_SYNC_CORE_NAME ? syncCoreAliases : {}),
           },
         },
         module: {
@@ -323,9 +325,26 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
       }
 
       if (hasSyncExtras || extraPackages.length) {
+        const userAliasEntries = Object.entries(chain.resolve.alias.entries() || {})
         // 仅在 webpack 解析阶段转换内部请求；生成源码保留稳定请求名，不包含机器路径。
-        const aliases = Object.entries(chain.resolve.alias.entries() || {}).filter(([key, value]) => syncCoreAliases[key] !== value)
+        const aliases = userAliasEntries
           .map(([key, alias]) => ({ name: key.endsWith('$') ? key.slice(0, -1) : key, alias, onlyModule: key.endsWith('$') }))
+        if (name === SHARED_SYNC_CORE_NAME && hasSyncExtras) {
+          chain.resolve.alias.clear()
+          // 桥接精确别名置于用户前缀别名之前，并覆盖同名精确别名（如 'react$'）；
+          // 用户原别名通过 taro-shared-core: 转发时继续生效。
+          for (const [key, bridge] of Object.entries(syncCoreAliases)) {
+            chain.resolve.alias.set(key, bridge)
+          }
+          for (const [key, value] of userAliasEntries) {
+            if (!Object.prototype.hasOwnProperty.call(syncCoreAliases, key)) {
+              chain.resolve.alias.set(key, value)
+            }
+          }
+        }
+        if (name === SHARED_SYNC_CORE_NAME && syncExtensionNames.size > 0) {
+          chain.plugin('sharedRuntimeSyncExtensionSingleton').use(createSyncExtensionSingletonPlugin(syncExtensionNames, globalObject))
+        }
         chain.plugin('sharedRuntimeResolve').use(webpack.NormalModuleReplacementPlugin, [
           /^taro-shared-(?:core|entry):/,
           (data: any) => {
@@ -462,6 +481,56 @@ function isOfficialBuiltinReactCjsEntry (request: string, module: any): boolean 
     .map((dep: any) => dep?.request)
     .filter((req: unknown): req is string => typeof req === 'string')
   return depRequests.length > 0 && depRequests.every(req => req.startsWith('./cjs/'))
+}
+
+/**
+ * 直接包装同步扩展模块的 webpack factory：
+ *   - 首次同核加载时模块本身进入 __webpack_module_cache__，保留原生 CommonJS 循环依赖语义；
+ *   - 后加载业务包检测到 shared 中已注册同名扩展时直接复用并跳过工厂执行。
+ */
+function createSyncExtensionSingletonPlugin (syncExtensionNames: ReadonlySet<string>, globalObject: string) {
+  return class SharedRuntimeSyncExtensionSingletonPlugin {
+    apply (compiler: webpack.Compiler) {
+      compiler.hooks.compilation.tap('SharedRuntimeSyncExtensionSingletonPlugin', (compilation) => {
+        const moduleToSharedKey = new Map<webpack.Module, string>()
+        compilation.hooks.afterOptimizeDependencies.tap('SharedRuntimeSyncExtensionSingletonPlugin', () => {
+          moduleToSharedKey.clear()
+          const entryDep = compilation.entries.get(SHARED_SYNC_CORE_NAME)?.dependencies[0]
+          const entryMod = entryDep && compilation.moduleGraph.getModule(entryDep)
+          if (!entryMod) return
+          for (const dep of entryMod.dependencies) {
+            const req = (dep as any).request
+            if (!syncExtensionNames.has(req)) continue
+            const mod = compilation.moduleGraph.getModule(dep)
+            if (mod) moduleToSharedKey.set(mod, req)
+          }
+        })
+        const hooks = webpack.javascript.JavascriptModulesPlugin.getCompilationHooks(compilation)
+        hooks.renderModulePackage.tap('SharedRuntimeSyncExtensionSingletonPlugin', (source, module, renderContext) => {
+          if (!renderContext.factory) return source
+          const sharedKey = moduleToSharedKey.get(module) || ((module as any).rootModule && moduleToSharedKey.get((module as any).rootModule))
+          if (!sharedKey) return source
+          const keyLit = JSON.stringify(sharedKey)
+          const globalLit = JSON.stringify(SHARED_GLOBAL_ASYNC)
+          const shorthand = renderContext.renderInObject === true && renderContext.runtimeTemplate.supportsMethodShorthand()
+          const header = shorthand
+            ? '(module, exports, __webpack_require__) {\n'
+            : '(function(module, exports, __webpack_require__) {\n'
+          const invokePrefix = shorthand ? '(function' : '(\n'
+          const invokeSuffix = shorthand ? ').call(this, module, exports, __webpack_require__);\n' : '\n).call(this, module, exports, __webpack_require__);\n'
+          const footer = shorthand ? '}' : '})'
+          return new webpack.sources.ConcatSource(
+            header,
+            `var __taro_shared = (${globalObject}[${globalLit}] = ${globalObject}[${globalLit}] || {});\n`,
+            `if (Object.prototype.hasOwnProperty.call(__taro_shared, ${keyLit})) { module.exports = __taro_shared[${keyLit}]; return; }\n`,
+            invokePrefix, source, invokeSuffix,
+            `if (!Object.prototype.hasOwnProperty.call(__taro_shared, ${keyLit})) { __taro_shared[${keyLit}] = module.exports; }\n`,
+            footer
+          )
+        })
+      })
+    }
+  }
 }
 
 /**
