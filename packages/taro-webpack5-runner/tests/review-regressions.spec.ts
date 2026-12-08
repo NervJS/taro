@@ -253,6 +253,40 @@ describe('newBlended + subPackageIndie 与 BuildNativePlugin 回归用例', () =
     const compSrc = new webpack.sources.ConcatSource('compBody();')
     const compRes = renderFn(compSrc, { chunk: { name: 'pages/order/components/card/index' } })
     expect(compRes.source()).toContain(`require("../../${SHARED_SYNC_CORE_NAME}")`)
+
+    // 3) newBlended 下 STATIC(comp / custom-wrapper) 顶部注入同步核，防止宿主冷启动先执行 usingComponents 报错
+    tapCompilation(META_TYPE.STATIC)
+    const staticCompRes = renderFn(new webpack.sources.ConcatSource('staticComp();'), { chunk: { name: 'comp' } })
+    const staticWrapperRes = renderFn(new webpack.sources.ConcatSource('staticWrapper();'), { chunk: { name: 'custom-wrapper' } })
+    expect(staticCompRes.source()).toContain(`require("./${SHARED_SYNC_CORE_NAME}")`)
+    expect(staticWrapperRes.source()).toContain(`require("./${SHARED_SYNC_CORE_NAME}")`)
+
+    // 4) native-components 模式（isBuildNativeComp: true）下 STATIC(comp / custom-wrapper) 同样开启同步核注入
+    const nativeCompPlugin = new MiniWebpackPlugin({
+      config: { sharedRuntime: true },
+      isBuildNativeComp: true,
+      newBlended: false,
+    } as any)
+    const nativeCompArgs = (nativeCompPlugin as any).getExtraPlugins().taroInjectSyncCorePlugin.args[0]
+    expect(nativeCompArgs.injectOnPage).toBe(true)
+    expect(nativeCompArgs.injectOnStatic).toBe(true)
+    const nativeCompSyncPlugin = new TaroInjectSyncCorePlugin(nativeCompArgs)
+    realTaps.length = 0
+    nativeCompSyncPlugin.apply(realCompiler)
+    tapCompilation(META_TYPE.STATIC)
+    const nativeStaticCompRes = renderFn(new webpack.sources.ConcatSource('nativeComp();'), { chunk: { name: 'comp' } })
+    const nativeStaticWrapperRes = renderFn(new webpack.sources.ConcatSource('nativeWrapper();'), { chunk: { name: 'custom-wrapper' } })
+    expect(nativeStaticCompRes.source()).toContain(`require("./${SHARED_SYNC_CORE_NAME}")`)
+    expect(nativeStaticWrapperRes.source()).toContain(`require("./${SHARED_SYNC_CORE_NAME}")`)
+
+    // 5) 普通小程序模式（非 newBlended / 非 native-components）下 STATIC 不重复注入同步核
+    const normalPlugin = new MiniWebpackPlugin({
+      config: { sharedRuntime: true },
+      isBuildNativeComp: false,
+      newBlended: false,
+    } as any)
+    const normalArgs = (normalPlugin as any).getExtraPlugins().taroInjectSyncCorePlugin.args[0]
+    expect(normalArgs.injectOnStatic).toBe(false)
   })
 
   it('BuildNativePlugin.addLoadChunksPlugin 跳过纯样式 chunk 与 taro chunk', () => {

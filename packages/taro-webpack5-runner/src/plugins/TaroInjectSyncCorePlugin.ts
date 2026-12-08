@@ -17,6 +17,12 @@ interface IOptions {
    */
   injectOnPage?: boolean
   /**
+   * native-components 或 --new-blended 场景:原生宿主冷启动进入页面/组件时,微信会先执行
+   * usingComponents 里的 comp.js / custom-wrapper.js (META_TYPE.STATIC),需在其顶部注入同步核 require,
+   * 确保 @tarojs/runtime 在 Component(createRecursiveComponentConfig(...)) 执行前就位。
+   */
+  injectOnStatic?: boolean
+  /**
    * 自定义页面同步核目标路径解析（返回 null 时跳过注入；用于 newBlended 区分常规页面与组件入口）。
    */
   resolvePageSyncCore?: (chunkId: string) => string | null
@@ -29,15 +35,19 @@ interface IOptions {
  *
  * 扩展:injectOnPage=true 时(native-components 场景),PAGE chunk 顶部也注入同步核 require,
  * 因每个 native-component 产物顶层同步调用 createNativeComponentConfig,需同步核先就位。
+ * injectOnStatic=true 时(native-components / --new-blended 场景),STATIC chunk(comp/custom-wrapper)
+ * 顶部也注入同步核 require,防止宿主冷启动先加载 usingComponents 时读取 @tarojs/runtime 报错。
  */
 export default class TaroInjectSyncCorePlugin {
   syncCoreName: string
   injectOnPage: boolean
+  injectOnStatic: boolean
   resolvePageSyncCore?: (chunkId: string) => string | null
 
   constructor (options: IOptions) {
     this.syncCoreName = options.syncCoreName
     this.injectOnPage = !!options.injectOnPage
+    this.injectOnStatic = !!options.injectOnStatic
     this.resolvePageSyncCore = options.resolvePageSyncCore
   }
 
@@ -51,6 +61,9 @@ export default class TaroInjectSyncCorePlugin {
           const entryModule: TaroNormalModule = chunkEntryModule.rootModule ?? chunkEntryModule
           const chunkId = getChunkIdOrName(chunk)
           if (entryModule.miniType === META_TYPE.ENTRY) {
+            return addRequireToSource(chunkId, modules, [{ name: this.syncCoreName }])
+          }
+          if (entryModule.miniType === META_TYPE.STATIC && this.injectOnStatic) {
             return addRequireToSource(chunkId, modules, [{ name: this.syncCoreName }])
           }
           if (entryModule.miniType === META_TYPE.PAGE) {

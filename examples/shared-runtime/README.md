@@ -65,8 +65,8 @@ $ (cd native-comp-project && npm run build)
 本示例演示了共享运行时（split 模式）的以下特性：
 
 - 业务包产物不再打包 Taro / React 运行时本体（被 external 到共享全局）。
-- **pages 模式**：业务包 `app.js` 头部同步 `require('./taro-shared-sync')` 加载同步核。
-- **native-components 模式**：每个 native-comp chunk 顶部由 `TaroInjectSyncCorePlugin`（`injectOnPage=true`）注入 `require('taro-shared-sync')`，先于 `Component()` 顶层调用；顶层 `fw.createNativeComponentConfig` 是**同步占位描述符**（`created`/`attached`/`ready`/`detached` 等生命周期延迟转发），异步核 activate 后 `__replayNativeCompConfigs` 用真身重建描述符并按序重放缓存调用。
+- **pages 模式（`--new-blended`）**：业务包 `app.js` 头部同步 `require('./taro-shared-sync')` 加载同步核；`comp.js`（由页面 20 层深层嵌套触发 `<comp>` 递归实例化）与 `custom-wrapper.js`（由页面 `<CustomWrapper>` 触发生成）顶部也同步注入 `require('./taro-shared-sync')`，保证宿主冷启动首次进入该页面先执行 `usingComponents` 时 `@tarojs/runtime` 已就位。
+- **native-components 模式**：每个 native-comp chunk 顶部由 `TaroInjectSyncCorePlugin`（`injectOnPage=true`、`injectOnStatic=true`）注入 `require('taro-shared-sync')`，先于 `Component()` 顶层调用；组件内的 20 层深层嵌套（触发 `comp.js`）与 `<CustomWrapper>`（触发 `custom-wrapper.js`）对应的静态辅助文件顶部同样注入 `require('./taro-shared-sync')`；顶层 `fw.createNativeComponentConfig` 是**同步占位描述符**（`created`/`attached`/`ready`/`detached` 等生命周期延迟转发），异步核 activate 后 `__replayNativeCompConfigs` 用真身重建描述符并按序重放缓存调用。
 - 同步核再异步 `require.async('../..[..]/shared-async-v1/index')` 拉起异步核分包，注册运行时真身；两种业务包共用同一异步核。
 - 异步核分包 `shared-async-v1/` 内含 `async-provider.js` 与 `runtime-manifest.json`（记录 react 全家桶精确版本 + 运行时协议版本，供多包版本一致性排查）。
 - 多个独立编译的业务包接入同一宿主时，可共享同一份异步核分包；`shared.__pkgApps` 与 `shared.__nativeComponentApps` 分别按 `pkgId` 隔离 pages 模式的 App 与 native-comp 的 Entry，互不覆盖。

@@ -50,6 +50,7 @@ export class MiniWebpackPlugin extends BaseMiniPluginConfig<MiniCombination> {
       plugins.taroInjectSyncCorePlugin = WebpackPlugin.getPlugin(TaroInjectSyncCorePlugin, [{
         syncCoreName: SHARED_SYNC_CORE_NAME,
         injectOnPage: !!this.combination.isBuildNativeComp,
+        injectOnStatic: !!this.combination.isBuildNativeComp || !!this.combination.newBlended,
         resolvePageSyncCore: isNewBlendedOnly
           ? (chunkId: string) => {
             if (!this.combination.miniPlugin?.nativeComponents?.has(chunkId)) return null

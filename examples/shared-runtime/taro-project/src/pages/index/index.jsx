@@ -1,4 +1,4 @@
-import { View, Text, Button } from '@tarojs/components'
+import { View, Text, Button, CustomWrapper } from '@tarojs/components'
 import { useState } from 'react'
 import { createPortal } from 'react-dom'
 import './index.scss'
@@ -23,8 +23,20 @@ function ModalContent() {
   )
 }
 
+// 深层嵌套节点（超过 weapp 默认 baseLevel=16 层），运行时触发 base.wxml 回落到 <comp> 递归组件（comp.js）
+function DeepNested({ depth, children }) {
+  if (depth <= 0) return children
+  return (
+    <View>
+      <DeepNested depth={depth - 1}>{children}</DeepNested>
+    </View>
+  )
+}
+
 export default function Index() {
   const [count, setCount] = useState(0)
+  const [wrapperCount, setWrapperCount] = useState(0)
+  const [deepCount, setDeepCount] = useState(0)
   const [showModal, setShowModal] = useState(false)
   const [rootResult, setRootResult] = useState('')
 
@@ -51,6 +63,26 @@ export default function Index() {
       <View className="counter">
         <Text className="count">count: {count}</Text>
         <Button onClick={() => setCount(count + 1)}>+1</Button>
+      </View>
+
+      {/* new-blended 冷启动 usingComponents（custom-wrapper.js）场景验证 */}
+      <CustomWrapper>
+        <View style={{ marginTop: 20, padding: 10, background: '#eef6ff' }}>
+          <Text style={{ fontSize: 14, fontWeight: 'bold' }}>CustomWrapper 测试（custom-wrapper.js 冷启动）:</Text>
+          <Text style={{ fontSize: 12, display: 'block', marginTop: 5 }}>wrapperCount: {wrapperCount}</Text>
+          <Button onClick={() => setWrapperCount(wrapperCount + 1)} style={{ marginTop: 10 }}>CustomWrapper +1</Button>
+        </View>
+      </CustomWrapper>
+
+      {/* 深层嵌套（20 层 View > 默认 baseLevel 16），触发 <comp> 递归组件（comp.js）实例化 */}
+      <View style={{ marginTop: 20, padding: 10, background: '#f5f0ff' }}>
+        <Text style={{ fontSize: 14, fontWeight: 'bold' }}>深层嵌套测试（触发 comp.js 递归组件）:</Text>
+        <DeepNested depth={20}>
+          <View>
+            <Text style={{ fontSize: 12, display: 'block', marginTop: 5 }}>deepCount (depth=20): {deepCount}</Text>
+            <Button onClick={() => setDeepCount(deepCount + 1)} style={{ marginTop: 10 }}>Deep comp +1</Button>
+          </View>
+        </DeepNested>
       </View>
 
       {/* 多包容器场景的 modal 弹窗测试（硬编码 #app getRoot） */}
