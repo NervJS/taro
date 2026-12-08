@@ -4,7 +4,7 @@ const path = require('path')
 // native-components 场景：编译产物结构与 pages 模式不同
 //   - 无 app.js / app.json / app.wxss(BuildNativePlugin 显式不生成)
 //   - 每个组件是独立 chunk: dist/components/<name>/{index.js,index.wxml,index.json,index.wxss}
-//   - 每个 chunk 顶部由 TaroInjectSyncCorePlugin(injectOnPage=true）注入 require('taro-shared-sync')
+//   - 每个 chunk 顶部由 TaroInjectSyncCorePlugin(resolveSyncCore 准入 PAGE/STATIC）注入 require('taro-shared-sync')
 //   - shared-async-v1/ 与 taro-shared-sync.js 在根级
 //
 // 搬运布局（与 taro-project 复用同一 miniapp 宿主）:

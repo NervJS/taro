@@ -24,7 +24,7 @@ taro build native-components --type weapp --shared-runtime --shared-runtime-mode
 **收益**:多个独立编译的 native-components 包接入同一共享运行时宿主时,共享一份异步核,不再每包各带 ~200KB 运行时;与主业务包共存时 react 全家桶共用同一实例(避免双实例)。
 
 **机制**(与 pages 模式对称):
-- 每个 native-component(miniType=PAGE)chunk 顶部由 `TaroInjectSyncCorePlugin`(injectOnPage=true)注入 `require('taro-shared-sync')`,同步核先于组件 `Component(...)` 注册就位。
+- 每个 native-component(miniType=PAGE)chunk 与根级 `comp`/`custom-wrapper`(miniType=STATIC)chunk 顶部由 `TaroInjectSyncCorePlugin`(resolveSyncCore 准入 PAGE/STATIC)注入同步核的相对 require(根级形态 `require('./taro-shared-sync')`,深层目录按 chunkId 重算),同步核先于组件 `Component(...)` 注册就位。
 - **同步占位 `createNativeComponentConfig`**:native-comp 产物顶层**同步**调 `fw.createNativeComponentConfig(...)` 建描述符传给 `Component()`。同步核阶段 framework/reactDOM 尚是占位,app-shim 装一个占位版:同步返回**形状完整的 WeChat Component 描述符**(created/attached/ready/detached/pageLifetimes/methods/分享/支付宝别名齐全),各生命周期是延迟转发器——真身未到则按调用顺序缓存。异步核到位后 `__replayNativeCompConfigs` 用真身 framework 重建描述符并按序重放缓存调用(created→attached→…)。这是 `createReactApp` 占位的 native 版对应物;缺它则顶层调用拿到 `undefined` 直接崩(组件不渲染)。
 - `@tarojs/react` 的 `createNativeComponentConfig` 引入 `isNativeShared` 第三分支:按 pkgId 存/查 `shared.__nativeComponentApps[pkgId]`,不共用 `Current.app`、不共用单例 `nativeComponentApp`。
 - container id 用 `app_${pkgId}` 隔离(与 pages 的 `config.appId=pkgId` 同源),避免多包 React root 挂到同一 DOM node 互相覆盖。

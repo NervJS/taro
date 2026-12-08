@@ -187,33 +187,22 @@ describe('AsyncSubPackagePlugin code-review 回归用例', () => {
   })
 })
 
-describe('newBlended + subPackageIndie 与 BuildNativePlugin 回归用例', () => {
-  it('newBlended + subPackageIndie 下常规页面跳过独立同步核注入，mainPackageRoot 内原生组件注入同包同步核', () => {
-    const miniWebpackPlugin = new MiniWebpackPlugin({
-      config: { sharedRuntime: true },
-      isBuildNativeComp: false,
-      newBlended: true,
-      miniPlugin: {
-        nativeComponents: new Map([['pages/order/components/card/index', {}]]),
-      },
-      subPackageIndiePlugin: {
-        isInSubPackageIndieRoot: (id: string) => (id.startsWith('pages/order/') ? 'pages/order' : null),
-        getAllMainPackageRoots: () => ['pages/order'],
-      },
-    } as any)
-
-    const extraPlugins = (miniWebpackPlugin as any).getExtraPlugins()
-    const pluginArgs = extraPlugins.taroInjectSyncCorePlugin.args[0]
-    const syncPlugin = new TaroInjectSyncCorePlugin(pluginArgs)
-
-    const makeCompilation = (miniType: META_TYPE) => ({
-      chunkGraph: {
-        getChunkEntryModulesIterable: () => [{ miniType }],
-      },
-    })
-
-    const realTaps: any[] = []
+describe('共享运行时同步核注入点（TaroInjectSyncCorePlugin.resolveSyncCore）', () => {
+  /**
+   * 真机时序：每个 compilation 只触发一次 thisCompilation，render 则按 chunk 多次触发。
+   * miniType 按 chunk 名登记，使同一个 compilation 能渲染不同形态的 chunk。
+   */
+  const createRenderHarness = (plugin: { apply: (compiler: any) => void }) => {
+    const miniTypeByChunk = new Map<string, META_TYPE>()
     let renderFn: any
+    const fakeCompilation: any = {
+      chunkGraph: {
+        getChunkEntryModulesIterable: (chunk: any) => {
+          const miniType = miniTypeByChunk.get(chunk.name)
+          return miniType ? [{ miniType }] : []
+        },
+      },
+    }
     const realCompiler: any = {
       webpack: {
         javascript: {
@@ -231,64 +220,165 @@ describe('newBlended + subPackageIndie 与 BuildNativePlugin 回归用例', () =
       hooks: {
         thisCompilation: {
           tap (_name: string, fn: any) {
-            realTaps.push(fn)
+            fn(fakeCompilation)
           },
         },
       },
     }
-    const tapCompilation = (miniType: META_TYPE) => {
-      const comp: any = makeCompilation(miniType)
-      realTaps.forEach(fn => fn(comp))
+    plugin.apply(realCompiler)
+
+    /** 渲染伪 chunk：miniType 决定入口模块类型，chunkId 同时是 require 相对路径的基准。 */
+    return (miniType: META_TYPE, chunkId: string, body = 'chunkBody();') => {
+      miniTypeByChunk.set(chunkId, miniType)
+      return renderFn(new webpack.sources.ConcatSource(body), { chunk: { name: chunkId } }).source() as string
     }
+  }
 
-    syncPlugin.apply(realCompiler)
+  /** 用 MiniWebpackPlugin 真实产出的插件参数建 harness，避免手写 resolver 掩盖配置错误。 */
+  const createInjectHarness = (overrides: Record<string, any> = {}) => {
+    // 与生产一致：combination 是同一个对象，编译期才被 MiniPlugin 反向挂上 miniPlugin /
+    // subPackageIndiePlugin，因此 harness 必须把它暴露出去供用例模拟该时序。
+    const combination: any = { config: { sharedRuntime: true }, ...overrides }
+    const miniWebpackPlugin = new MiniWebpackPlugin(combination)
+    const pluginArgs = (miniWebpackPlugin as any).getExtraPlugins().taroInjectSyncCorePlugin?.args[0]
+    expect(pluginArgs).toBeTruthy()
 
-    // 1) 常规页面跳过注入
-    tapCompilation(META_TYPE.PAGE)
-    const normalPageSrc = new webpack.sources.ConcatSource('pageBody();')
-    const normalPageRes = renderFn(normalPageSrc, { chunk: { name: 'pages/order/index' } })
-    expect(normalPageRes.source()).toBe('pageBody();')
+    return {
+      render: createRenderHarness(new TaroInjectSyncCorePlugin(pluginArgs)),
+      combination,
+    }
+  }
 
-    // 2) mainPackageRoot 内 nativeComponent 注入同包同步核
-    const compSrc = new webpack.sources.ConcatSource('compBody();')
-    const compRes = renderFn(compSrc, { chunk: { name: 'pages/order/components/card/index' } })
-    expect(compRes.source()).toContain(`require("../../${SHARED_SYNC_CORE_NAME}")`)
+  it('ENTRY(app.js) 恒注入，且注入语句先于 chunk 体', () => {
+    const { render } = createInjectHarness({ isBuildNativeComp: false, newBlended: true })
+    const source = render(META_TYPE.ENTRY, 'app')
+    const requireExpr = `require("./${SHARED_SYNC_CORE_NAME}")`
 
-    // 3) newBlended 下 STATIC(comp / custom-wrapper) 顶部注入同步核，防止宿主冷启动先执行 usingComponents 报错
-    tapCompilation(META_TYPE.STATIC)
-    const staticCompRes = renderFn(new webpack.sources.ConcatSource('staticComp();'), { chunk: { name: 'comp' } })
-    const staticWrapperRes = renderFn(new webpack.sources.ConcatSource('staticWrapper();'), { chunk: { name: 'custom-wrapper' } })
-    expect(staticCompRes.source()).toContain(`require("./${SHARED_SYNC_CORE_NAME}")`)
-    expect(staticWrapperRes.source()).toContain(`require("./${SHARED_SYNC_CORE_NAME}")`)
-
-    // 4) native-components 模式（isBuildNativeComp: true）下 STATIC(comp / custom-wrapper) 同样开启同步核注入
-    const nativeCompPlugin = new MiniWebpackPlugin({
-      config: { sharedRuntime: true },
-      isBuildNativeComp: true,
-      newBlended: false,
-    } as any)
-    const nativeCompArgs = (nativeCompPlugin as any).getExtraPlugins().taroInjectSyncCorePlugin.args[0]
-    expect(nativeCompArgs.injectOnPage).toBe(true)
-    expect(nativeCompArgs.injectOnStatic).toBe(true)
-    const nativeCompSyncPlugin = new TaroInjectSyncCorePlugin(nativeCompArgs)
-    realTaps.length = 0
-    nativeCompSyncPlugin.apply(realCompiler)
-    tapCompilation(META_TYPE.STATIC)
-    const nativeStaticCompRes = renderFn(new webpack.sources.ConcatSource('nativeComp();'), { chunk: { name: 'comp' } })
-    const nativeStaticWrapperRes = renderFn(new webpack.sources.ConcatSource('nativeWrapper();'), { chunk: { name: 'custom-wrapper' } })
-    expect(nativeStaticCompRes.source()).toContain(`require("./${SHARED_SYNC_CORE_NAME}")`)
-    expect(nativeStaticWrapperRes.source()).toContain(`require("./${SHARED_SYNC_CORE_NAME}")`)
-
-    // 5) 普通小程序模式（非 newBlended / 非 native-components）下 STATIC 不重复注入同步核
-    const normalPlugin = new MiniWebpackPlugin({
-      config: { sharedRuntime: true },
-      isBuildNativeComp: false,
-      newBlended: false,
-    } as any)
-    const normalArgs = (normalPlugin as any).getExtraPlugins().taroInjectSyncCorePlugin.args[0]
-    expect(normalArgs.injectOnStatic).toBe(false)
+    expect(source).toContain(requireExpr)
+    expect(source.indexOf(requireExpr)).toBeLessThan(source.indexOf('chunkBody();'))
   })
 
+  it('newBlended + subPackageIndie：常规页面不注入，mainPackageRoot 内原生组件注入同包同步核', () => {
+    const { render } = createInjectHarness({
+      isBuildNativeComp: false,
+      newBlended: true,
+      miniPlugin: {
+        nativeComponents: new Map([['pages/order/components/card/index', {}]]),
+      },
+      subPackageIndiePlugin: {
+        isInSubPackageIndieRoot: (id: string) => (id.startsWith('pages/order/') ? 'pages/order' : null),
+        getAllMainPackageRoots: () => ['pages/order'],
+      },
+    })
+
+    // 1) 常规页面跳过注入
+    expect(render(META_TYPE.PAGE, 'pages/order/index')).toBe('chunkBody();')
+
+    // 2) mainPackageRoot 内 nativeComponent 注入同包同步核
+    expect(render(META_TYPE.PAGE, 'pages/order/components/card/index'))
+      .toContain(`require("../../${SHARED_SYNC_CORE_NAME}")`)
+  })
+
+  it('newBlended：根级 STATIC(comp/custom-wrapper) 注入同步核', () => {
+    const { render } = createInjectHarness({ isBuildNativeComp: false, newBlended: true })
+
+    expect(render(META_TYPE.STATIC, 'comp')).toContain(`require("./${SHARED_SYNC_CORE_NAME}")`)
+    expect(render(META_TYPE.STATIC, 'custom-wrapper')).toContain(`require("./${SHARED_SYNC_CORE_NAME}")`)
+  })
+
+  it('注入的 require 相对路径按 chunkId 深度重算（路径契约）', () => {
+    const { render } = createInjectHarness({ isBuildNativeComp: false, newBlended: true })
+
+    // 注意：subPackageIndie 的 mainPackageRoot 下 comp/custom-wrapper 由 SubPackageIndiePlugin
+    // 以 raw asset 生成、不经本插件（见 MiniWebpackPlugin 的 resolver 注释）。本用例只锁
+    // addRequireToSource 的路径契约，供将来把注入点扩到该类产物时复用。
+    expect(render(META_TYPE.STATIC, 'pages/order/comp'))
+      .toContain(`require("../../${SHARED_SYNC_CORE_NAME}")`)
+    expect(render(META_TYPE.STATIC, 'pages/a/b/comp'))
+      .toContain(`require("../../../${SHARED_SYNC_CORE_NAME}")`)
+  })
+
+  it('native-components：PAGE 与 STATIC 都注入根级同步核', () => {
+    const { render } = createInjectHarness({ isBuildNativeComp: true, newBlended: false })
+
+    expect(render(META_TYPE.PAGE, 'components/counter/index'))
+      .toContain(`require("../../${SHARED_SYNC_CORE_NAME}")`)
+    expect(render(META_TYPE.STATIC, 'comp')).toContain(`require("./${SHARED_SYNC_CORE_NAME}")`)
+    expect(render(META_TYPE.STATIC, 'custom-wrapper')).toContain(`require("./${SHARED_SYNC_CORE_NAME}")`)
+  })
+
+  it('普通小程序模式：只注入 ENTRY，PAGE/STATIC 保持原样', () => {
+    const { render } = createInjectHarness({ isBuildNativeComp: false, newBlended: false })
+
+    expect(render(META_TYPE.ENTRY, 'app')).toContain(`require("./${SHARED_SYNC_CORE_NAME}")`)
+    expect(render(META_TYPE.PAGE, 'pages/index/index')).toBe('chunkBody();')
+    expect(render(META_TYPE.STATIC, 'comp')).toBe('chunkBody();')
+    expect(render(META_TYPE.STATIC, 'custom-wrapper')).toBe('chunkBody();')
+  })
+
+  it('生产时序：miniPlugin / subPackageIndiePlugin 在 getExtraPlugins 之后才挂载，PAGE 注入仍生效', () => {
+    // getExtraPlugins() 发生在 webpack config 阶段，compile 期 MiniPlugin.applySubPackageIndiePlugin
+    // 才会把 miniPlugin / subPackageIndiePlugin 反向挂到 combination 上。resolver 若在闭包外解构快照，
+    // 这两个字段会被冻结成 undefined，导致 --new-blended 的组件 chunk 永远不注入（组件白屏）。
+    const { render, combination } = createInjectHarness({ isBuildNativeComp: false, newBlended: true })
+    const chunkId = 'pages/order/components/card/index'
+
+    // 挂载前：nativeComponents 未知 → 不注入
+    expect(render(META_TYPE.PAGE, chunkId)).toBe('chunkBody();')
+
+    combination.miniPlugin = { nativeComponents: new Map([[chunkId, {}]]) }
+    combination.subPackageIndiePlugin = {
+      isInSubPackageIndieRoot: (id: string) => (id.startsWith('pages/order/') ? 'pages/order' : null),
+      getAllMainPackageRoots: () => ['pages/order'],
+    }
+
+    // 挂载后：同一插件实例必须立刻按同包同步核注入
+    expect(render(META_TYPE.PAGE, chunkId))
+      .toContain(`require("../../${SHARED_SYNC_CORE_NAME}")`)
+  })
+
+  it('native-comp 与 newBlended 同时为真：PAGE/STATIC 走 native-comp 分支注入根级同步核', () => {
+    const { render } = createInjectHarness({ isBuildNativeComp: true, newBlended: true })
+
+    expect(render(META_TYPE.PAGE, 'components/counter/index'))
+      .toContain(`require("../../${SHARED_SYNC_CORE_NAME}")`)
+    expect(render(META_TYPE.STATIC, 'comp')).toContain(`require("./${SHARED_SYNC_CORE_NAME}")`)
+  })
+
+  it('newBlended（非 subPackageIndie）：nativeComponents 注入根级同步核', () => {
+    const { render } = createInjectHarness({
+      isBuildNativeComp: false,
+      newBlended: true,
+      miniPlugin: {
+        nativeComponents: new Map([['components/card/index', {}]]),
+      },
+    })
+
+    expect(render(META_TYPE.PAGE, 'pages/index/index')).toBe('chunkBody();')
+    expect(render(META_TYPE.PAGE, 'components/card/index'))
+      .toContain(`require("../../${SHARED_SYNC_CORE_NAME}")`)
+  })
+
+  it('TaroInjectSyncCorePlugin 缺省不传 resolveSyncCore 时仅注入 ENTRY', () => {
+    const render = createRenderHarness(new TaroInjectSyncCorePlugin({ syncCoreName: SHARED_SYNC_CORE_NAME }))
+
+    expect(render(META_TYPE.ENTRY, 'app')).toContain(`require("./${SHARED_SYNC_CORE_NAME}")`)
+    expect(render(META_TYPE.PAGE, 'pages/index/index')).toBe('chunkBody();')
+    expect(render(META_TYPE.STATIC, 'comp')).toBe('chunkBody();')
+  })
+
+  it('未开启共享运行时：不注册同步核注入插件', () => {
+    const miniWebpackPlugin = new MiniWebpackPlugin({
+      config: { sharedRuntime: false },
+      isBuildNativeComp: true,
+      newBlended: true,
+    } as any)
+
+    expect((miniWebpackPlugin as any).getExtraPlugins().taroInjectSyncCorePlugin).toBeUndefined()
+  })
+})
+
+describe('BuildNativePlugin 回归用例', () => {
   it('BuildNativePlugin.addLoadChunksPlugin 跳过纯样式 chunk 与 taro chunk', () => {
     const cssOnlyChunk = {
       name: 'common',
