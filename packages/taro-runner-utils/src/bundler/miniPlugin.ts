@@ -914,6 +914,17 @@ export abstract class BaseMiniPlugin<
 
       depComponents.forEach(item => {
         const componentPath = resolveMainFilePath(path.resolve(path.dirname(file.path), item.path))
+        // `node_modules_backup` 这类只是名字含 `node_modules` 的目录不是 npm 组件，引用会保持原样，
+        // 但组件产物路径来自 getComponentName()，其中 `node_modules` 被替换成了 `npm`，
+        // 所以把引用改成实际的产物路径，否则页面找不到组件
+        if (
+          (path.isAbsolute(item.path) || /^\.{1,2}[\\/]/.test(item.path)) &&
+          REG_NODE_MODULES.test(item.path) &&
+          !/(?:^|[\\/])node_modules(?:[\\/]|$)/.test(item.path) &&
+          fs.existsSync(componentPath)
+        ) {
+          fileConfig.usingComponents[item.name] = `/${this.getComponentName(componentPath)}`
+        }
         if (fs.existsSync(componentPath) && !Array.from(this.components).some(c => c.path === componentPath)) {
           const componentName = this.getComponentName(componentPath)
           if (this.nativeComponents.has(componentName)) { return }
