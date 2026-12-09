@@ -13,6 +13,10 @@ export const miniEntryTypeLabels: Record<keyof Taro.PerformanceObserver.observe.
   script: '脚本',
 }
 
+export interface MiniTaggedObserveOption extends Taro.PerformanceObserver.observe.Option {
+  tag: string
+}
+
 miniObserver.observe({ type: 'navigation' })
 miniObserver.observe({ entryTypes: ['navigation', 'render', 'script'] })
 // @ts-expect-error Either type or entryTypes is required.
