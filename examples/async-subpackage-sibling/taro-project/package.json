@@ -1,0 +1,40 @@
+{
+  "name": "async-subpackage-sibling-example",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Weapp blended sibling asyncSubPackages + component entry + node_modules rule example",
+  "scripts": {
+    "build": "taro build --type weapp --new-blended",
+    "dev": "taro build --type weapp --new-blended --watch",
+    "build:native": "taro build native-components --type weapp --new-blended",
+    "dev:native": "taro build native-components --type weapp --new-blended --watch"
+  },
+  "browserslist": [
+    "last 3 versions",
+    "Android >= 4.1",
+    "ios >= 8"
+  ],
+  "dependencies": {
+    "@babel/runtime": "^7.7.7",
+    "@tarojs/cli": "workspace:*",
+    "@tarojs/components": "workspace:*",
+    "@tarojs/helper": "workspace:*",
+    "@tarojs/plugin-framework-react": "workspace:*",
+    "@tarojs/plugin-platform-weapp": "workspace:*",
+    "@tarojs/react": "workspace:*",
+    "@tarojs/runtime": "workspace:*",
+    "@tarojs/shared": "workspace:*",
+    "@tarojs/taro": "workspace:*",
+    "@tarojs/webpack5-runner": "workspace:*",
+    "mock-cart-popup": "file:./local-packages/mock-cart-popup",
+    "mock-shared-ui": "file:./local-packages/mock-shared-ui",
+    "react": "^18",
+    "react-dom": "^18"
+  },
+  "devDependencies": {
+    "@babel/core": "^7.8.0",
+    "@types/react": "^18",
+    "babel-preset-taro": "workspace:*",
+    "fs-extra": "^9.0.1"
+  }
+}

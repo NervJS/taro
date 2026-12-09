@@ -4,7 +4,7 @@ import { REG_SCRIPTS, REG_STYLE } from '@tarojs/helper'
 import postcss from 'postcss'
 
 import { createAsyncCommonChunkName, getAsyncRootAssetNames, getAsyncRootForModule, getSingleAsyncRootForModules, getSourceRootForResource, normalizePathForAsyncSubPackage } from './asyncSubPackage'
-import { allocateAsyncChunksShared, getSourceRelativePath, resolveAsyncSubPackageRule } from './asyncSubPackageConfig'
+import { allocateAsyncChunksShared, getModuleMatchPaths, getSourceRelativePath, resolveAsyncSubPackageRule } from './asyncSubPackageConfig'
 import { createSharedRuntimeWaitSource } from './asyncSubPackageRuntime'
 import { getSharedRuntimeGlobalObject, SHARED_GLOBAL_ASYNC } from './sharedRuntimeConstants'
 
@@ -20,6 +20,7 @@ type TaroMiniPlugin = BaseMiniPlugin<any, any>
 const PLUGIN_NAME = 'TaroAsyncSubPackagePlugin'
 const ASYNC_SUBPACKAGE_ENTRY = 'index'
 const COMMON_CACHE_GROUP_PATCHED = Symbol.for('taroAsyncSubPackageCommonCacheGroupPatched')
+const VENDORS_CACHE_GROUP_PATCHED = Symbol.for('taroAsyncSubPackageVendorsCacheGroupPatched')
 const STYLE_IMPORT_REQUEST_REG = /^\s*(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^'")\s]+))/i
 
 function getModuleResource (module: any): string {
@@ -402,19 +403,28 @@ export default class AsyncSubPackagePlugin {
     const splitChunks = compiler.options.optimization?.splitChunks
     if (!splitChunks) return
 
-    const cacheGroups = splitChunks.cacheGroups || {}
-    const commonCacheGroup = (cacheGroups as any).common
-    if (commonCacheGroup && commonCacheGroup !== false && !commonCacheGroup[COMMON_CACHE_GROUP_PATCHED]) {
-      const originalCommonTest = commonCacheGroup.test
-      commonCacheGroup.test = (module: any, context: any) => {
-        // 只保护纯 asyncSubPackage 模块，避免被默认 common 抽到主包 common.js。
-        // 被 initial chunk 静态引用的共享模块仍应交给默认 common 处理。
+    const matchesOriginalCacheGroupTest = (originalTest: any, module: any, context: any): boolean => {
+      if (typeof originalTest === 'function') return Boolean(originalTest(module, context))
+      if (originalTest instanceof RegExp) return originalTest.test(getModuleResource(module))
+      return originalTest !== false
+    }
+
+    const patchSharedCacheGroup = (cacheGroup: any, patchedSymbol: symbol) => {
+      if (!cacheGroup || cacheGroup === false || cacheGroup[patchedSymbol]) return
+      const originalTest = cacheGroup.test
+      cacheGroup.test = (module: any, context: any) => {
+        // 只保护纯 asyncSubPackage 模块，避免被默认 common/vendors 抽到同步包。
+        // 被 initial chunk 与 async chunk 同时引用的共享模块（含三方库）仍交给 common/vendors 只打一份在同步包。
         if (this.isPureAsyncSubPackageModule(module, context)) return false
-        return typeof originalCommonTest === 'function' ? originalCommonTest(module, context) : originalCommonTest !== false
+        return matchesOriginalCacheGroupTest(originalTest, module, context)
       }
       // 同一插件实例多次 apply、或 webpack-chain 多次构建 options 时，避免对 test 反复套娃。
-      Object.defineProperty(commonCacheGroup, COMMON_CACHE_GROUP_PATCHED, { value: true, enumerable: false })
+      Object.defineProperty(cacheGroup, patchedSymbol, { value: true, enumerable: false })
     }
+
+    const cacheGroups = splitChunks.cacheGroups || {}
+    patchSharedCacheGroup((cacheGroups as any).common, COMMON_CACHE_GROUP_PATCHED)
+    patchSharedCacheGroup((cacheGroups as any).vendors, VENDORS_CACHE_GROUP_PATCHED)
 
     // 纯规则模式没有 sourceRoot -> asyncRoot 映射，legacy 共享 cache group 不做事，直接跳过。
     if (this.asyncRules.length === 0) {
@@ -493,9 +503,9 @@ export default class AsyncSubPackagePlugin {
   }
 
   private resolveFileRuleForModule (module: any): NormalizedAsyncSubPackageRule | null {
-    const resource = this.getModuleSourceResource(module)
-    if (!resource) return null
-    return resolveAsyncSubPackageRule(this.asyncRules, resource)
+    const matchPaths = getModuleMatchPaths(module, this.miniPlugin.options.sourceDir)
+    if (!matchPaths.length) return null
+    return resolveAsyncSubPackageRule(this.asyncRules, matchPaths)
   }
 
   private getRuleTargetKey (rule: NormalizedAsyncSubPackageRule): string {
@@ -603,7 +613,9 @@ export default class AsyncSubPackagePlugin {
 
         let result: NormalizedAsyncSubPackageRule | null | undefined
         if (hasBlockingProjectIssuer || externalTargets.size > 1) {
-          result = null
+          // 仅项目源码（src/）无法收敛时返回 null 触发混杂报错；
+          // 纯外部依赖（node_modules）返回 undefined，避免同步+异步双侧共用三方库误报。
+          result = hasProjectSource ? null : undefined
         } else if (externalTargets.size === 1) {
           result = externalTargets.values().next().value
         } else {
@@ -776,6 +788,12 @@ export default class AsyncSubPackagePlugin {
     for (const subPackage of (appConfig.subPackages || appConfig.subpackages || [])) {
       for (const page of (subPackage.pages || [])) {
         pages.add(`${subPackage.root}/${page}`.replace(/\/{2,}/g, '/'))
+      }
+    }
+    // 混合模式下自定义组件入口（appConfig.components）同样是异步分包的消费入口，需纳入样式与模板回填。
+    for (const component of (appConfig.components || [])) {
+      if (typeof component === 'string' && component) {
+        pages.add(component.replace(/\/{2,}/g, '/'))
       }
     }
     return pages
@@ -1306,6 +1324,8 @@ export default class AsyncSubPackagePlugin {
         }
       }
       for (const asyncRoot of asyncRoots) {
+        // 前导 ../ 指向 outputRoot 外部的并列分包，由宿主 wxapp 的 app.json 登记，不写入当前 dist/app.json。
+        if (normalizePackagePath(asyncRoot).startsWith('../')) continue
         const subPackage: SubPackage = { root: asyncRoot, pages: [ASYNC_SUBPACKAGE_ENTRY], independent: false }
         // 仅豁免本插件生成的声明；业务重新声明相同 root 时仍需报错。
         this.generatedAsyncSubPackages.add(subPackage)
@@ -1322,9 +1342,16 @@ export default class AsyncSubPackagePlugin {
       const appCfgPath = this.miniPlugin.getConfigFilePath(this.miniPlugin.appEntry)
       const appCfgName = path.basename(appCfgPath).replace(path.extname(appCfgPath), '')
       const fc = (this.miniPlugin as any).filesConfig?.[appCfgName]
+      const isBuildNativeComp = Boolean(
+        this.miniPlugin.options.combination?.isBuildNativeComp ||
+        this.miniPlugin.options.combination?.config?.isBuildNativeComp
+      )
       if (fc) {
         fc.content = createMiniAppConfigContent(fc.content, merged)
-        compilation.assets[this.miniPlugin.getConfigPath(appCfgName)] = new RawSource(JSON.stringify(fc.content, null, 2))
+        // native-components 模式不产出 app.json，避免异步分包注册阶段反向写回。
+        if (!isBuildNativeComp) {
+          compilation.assets[this.miniPlugin.getConfigPath(appCfgName)] = new RawSource(JSON.stringify(fc.content, null, 2))
+        }
       }
     })
   }

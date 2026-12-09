@@ -3,9 +3,10 @@ import { createRequire } from 'node:module'
 import os from 'node:os'
 import path from 'node:path'
 
-import { afterAll, describe, expect, test } from 'vitest'
+import { afterAll, describe, expect, test, vi } from 'vitest'
 
 import AsyncSubPackagePlugin from '../src/plugins/AsyncSubPackagePlugin'
+import BuildNativePlugin from '../src/plugins/BuildNativePlugin'
 import { normalizeAsyncSubPackageRules } from '../src/utils/asyncSubPackageConfig'
 
 const runnerRequire = createRequire(path.resolve(__dirname, '../package.json'))
@@ -414,4 +415,234 @@ describe('async subpackage file rules container isolation', () => {
     expect(errors.join('\n')).toMatch(/无法安全拆分/)
     expect(errors.join('\n')).toMatch(/light/)
   }, 60000)
+})
+
+describe('async subpackage node_modules, shared vendor & component consumer', () => {
+  function createCartScenarioFixture () {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-async-cart-'))
+    tempDirs.push(dir)
+    const write = (relative: string, content: string) => {
+      const file = path.join(dir, relative)
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, content)
+    }
+
+    // 模拟双侧共用三方库 @nutui/checkbox 与纯异步三方组件 @jd/cart-popup
+    write('node_modules/@nutui/checkbox/package.json', '{"name":"@nutui/checkbox","main":"index.js"}\n')
+    write('node_modules/@nutui/checkbox/index.js', `export const Checkbox = 'NUTUI_CHECKBOX_MARK'\n`)
+    write('node_modules/@jd/cart-popup/package.json', '{"name":"@jd/cart-popup","main":"index.js"}\n')
+    write('node_modules/@jd/cart-popup/index.js', `import './popup.css'\nexport const CartPopup = 'JD_CART_POPUP_MARK'\nexport default CartPopup\n`)
+    write('node_modules/@jd/cart-popup/popup.css', '.jd-cart-popup { color: blue; }\n')
+
+    // src 目录（对齐推荐模式：pages: [], components: ['pages/cart/index'], asyncSubPackages 指向并列 pages/cart-async）
+    write('src/pages/cart/index.js', [
+      `import { Checkbox } from '@nutui/checkbox'`,
+      `export const USED = Checkbox`,
+      `export function openPopup () { return Promise.all([import('../../components/popups/promo'), import('@jd/cart-popup')]) }`,
+    ].join('\n'))
+    write('src/components/popups/promo.js', [
+      `import { Checkbox } from '@nutui/checkbox'`,
+      `import './promo.css'`,
+      `export const Promo = 'PROMO_POPUP_MARK' + Checkbox`,
+      `export default Promo`,
+    ].join('\n'))
+    write('src/components/popups/promo.css', '.cart-promo { background: #fff; }\n')
+    return dir
+  }
+
+  function compileCartScenario (asyncRoot = 'pages/cart-async', options: { isBuildNativeComp?: boolean } = {}): Promise<{ assets: Record<string, string>, errors: string[], appJson: any }> {
+    const fixtureDir = createCartScenarioFixture()
+    const sourceDir = path.join(fixtureDir, 'src')
+
+    const cacheGroups: any = {
+      common: { chunks: 'all', minChunks: 2, name: 'common', priority: 1 },
+      vendors: {
+        chunks: 'all',
+        minChunks: 2,
+        name: 'vendors',
+        priority: 10,
+        test: (module: any) => /[\\/]node_modules[\\/]/.test(module?.resource || ''),
+      },
+    }
+
+    const appConfig: any = {
+      pages: [],
+      components: ['pages/cart/index'],
+      subPackages: [],
+    }
+
+    return new Promise((resolve, reject) => {
+      const compiler = webpack({
+        context: fixtureDir,
+        mode: 'development',
+        target: 'web',
+        cache: false,
+        devtool: false,
+        entry: {
+          'pages/cart/index': path.join(sourceDir, 'pages/cart/index.js'),
+        },
+        output: {
+          path: path.join(fixtureDir, 'output'),
+          filename: '[name].js',
+          chunkFilename: '[name].js',
+        },
+        optimization: {
+          emitOnErrors: true,
+          minimize: false,
+          runtimeChunk: { name: 'runtime' },
+          splitChunks: {
+            chunks: 'all',
+            minSize: 0,
+            cacheGroups,
+          },
+        },
+        module: {
+          rules: [{
+            test: /\.css$/,
+            use: [MiniCssExtractPlugin.loader, runnerRequire.resolve('css-loader')],
+          }],
+        },
+        plugins: [new MiniCssExtractPlugin({ filename: '[name].wxss' })],
+      })
+      compiler.outputFileSystem = createFsFromVolume(new Volume())
+
+      const filesConfig: any = { app: { content: { ...appConfig } } }
+      const miniPlugin: any = {
+        appConfig,
+        appEntry: path.join(sourceDir, 'app.js'),
+        filesConfig,
+        options: {
+          sourceDir,
+          fileType: { style: '.wxss', templ: '.wxml', config: '.json' },
+          combination: {
+            isBuildNativeComp: Boolean(options.isBuildNativeComp),
+            config: { isBuildNativeComp: Boolean(options.isBuildNativeComp) },
+          },
+        },
+        hooks: { afterGenerateFiles: new SyncHook(['compilation']) },
+        getConfigFilePath: () => path.join(sourceDir, 'app.json'),
+        getConfigPath: () => 'app.json',
+      }
+
+      const plugin = new AsyncSubPackagePlugin(miniPlugin)
+      plugin.updateAsyncRules(normalizeAsyncSubPackageRules([
+        {
+          test: [/^src\/components\/popups\//, /^node_modules\/@jd\/cart-popup\//],
+          root: asyncRoot,
+        },
+      ]))
+      plugin.updateAsyncRuntimeRoots([{ sourceRoot: '', asyncRoot }])
+      plugin.apply(compiler)
+
+      compiler.hooks.compilation.tap('CartAsyncRegistration', (compilation: any) => {
+        compilation.hooks.processAssets.tap({ name: 'CartAsyncRegistration', stage: webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL }, () => {
+          miniPlugin.hooks.afterGenerateFiles.call(compilation)
+        })
+      })
+
+      compiler.run((error, stats) => {
+        if (error) return reject(error)
+        const errors = stats.hasErrors()
+          ? stats.toJson({ all: false, errors: true }).errors!.map(item => item.message)
+          : []
+        const assets: Record<string, string> = {}
+        for (const asset of stats.compilation.getAssets()) {
+          assets[asset.name] = compiler.outputFileSystem.readFileSync(path.join(fixtureDir, 'output', asset.name), 'utf-8')
+        }
+        const appJson = JSON.parse(filesConfig.app.content ? JSON.stringify(filesConfig.app.content) : '{}')
+        compiler.close(closeError => closeError ? reject(closeError) : resolve({ assets, errors, appJson }))
+      })
+    })
+  }
+
+  test('keeps dual-used vendor in sync bundle, routes node_modules rule to async subpackage, and relocates styles for component entries', async () => {
+    const { assets, errors, appJson } = await compileCartScenario('pages/cart-async')
+    expect(errors).toEqual([])
+
+    // 1. 双侧共用三方库 @nutui/checkbox 不报错，且只打一份在同步包内（不出现在 pages/cart-async）
+    const checkboxAssets = jsAssets(assets, 'NUTUI_CHECKBOX_MARK')
+    expect(checkboxAssets.length).toBe(1)
+    expect(checkboxAssets[0].startsWith('pages/cart-async/')).toBe(false)
+
+    // 2. 命中 test: /^node_modules\/@jd\/cart-popup\// 与 /^src\/components\/popups\// 的纯异步模块均进入异步分包
+    const popupAssets = jsAssets(assets, 'JD_CART_POPUP_MARK')
+    const promoAssets = jsAssets(assets, 'PROMO_POPUP_MARK')
+    expect(popupAssets.length).toBeGreaterThan(0)
+    expect(promoAssets.length).toBeGreaterThan(0)
+    expect(popupAssets.every(name => name.startsWith('pages/cart-async/'))).toBe(true)
+    expect(promoAssets.every(name => name.startsWith('pages/cart-async/'))).toBe(true)
+
+    // 3. 购物车主页作为 appConfig.components 入口时，异步分包样式正确回填至组件 wxss
+    expect(assets['pages/cart/index.wxss']).toContain('.cart-promo')
+    expect(assets['pages/cart/index.wxss']).toContain('.jd-cart-popup')
+
+    // 4. app.json 注册异步分包
+    expect(appJson.subPackages.some((item: any) => item.root === 'pages/cart-async')).toBe(true)
+  }, 60000)
+
+  test('supports leading ../ sibling asyncRoot for host subpackage integration without nesting', async () => {
+    const { assets, errors, appJson } = await compileCartScenario('../cart-async')
+    expect(errors).toEqual([])
+
+    // 1. 异步 chunk 与占位入口直接输出到 ../cart-async（与 outputRoot 并列，不嵌套）
+    const popupAssets = jsAssets(assets, 'JD_CART_POPUP_MARK')
+    const promoAssets = jsAssets(assets, 'PROMO_POPUP_MARK')
+    expect(popupAssets.length).toBeGreaterThan(0)
+    expect(promoAssets.length).toBeGreaterThan(0)
+    expect(popupAssets.every(name => name.startsWith('../cart-async/'))).toBe(true)
+    expect(promoAssets.every(name => name.startsWith('../cart-async/'))).toBe(true)
+    expect(assets['../cart-async/index.js']).toContain('require(')
+
+    // 2. runtime.js 生成 ../cart-async 相对路径，供宿主分包内 runtime 直接 require.async
+    expect(assets['runtime.js']).toContain('"../cart-async"')
+
+    // 3. 样式仍正确回填到购物车 component 的 wxss
+    expect(assets['pages/cart/index.wxss']).toContain('.cart-promo')
+    expect(assets['pages/cart/index.wxss']).toContain('.jd-cart-popup')
+
+    // 4. 外部 ../ 路径不写入 dist/app.json 的 subPackages（由宿主 wxapp app.json 登记）
+    expect(appJson.subPackages.some((item: any) => item.root === '../cart-async')).toBe(false)
+  }, 60000)
+
+  test('skips emitting app.json under native-components + --new-blended mode while keeping sibling async subpackage outputs', async () => {
+    const { assets, errors } = await compileCartScenario('../cart-async', { isBuildNativeComp: true })
+    expect(errors).toEqual([])
+    expect(assets['app.json']).toBeUndefined()
+    expect(assets['../cart-async/index.js']).toContain('require(')
+    expect(assets['runtime.js']).toContain('"../cart-async"')
+    expect(assets['pages/cart/index.wxss']).toContain('.cart-promo')
+    expect(assets['pages/cart/index.wxss']).toContain('.jd-cart-popup')
+  }, 60000)
+
+  test.each([true, false])('BuildNativePlugin registers addLoadChunksPlugin only once (newBlended=%s)', (newBlended) => {
+    const noopHook = () => ({ tap: () => {}, tapAsync: () => {} })
+    const compiler: any = {
+      context: '/tmp',
+      options: { entry: { app: '/tmp/app.js' } },
+      hooks: {
+        run: noopHook(),
+        watchRun: noopHook(),
+        make: noopHook(),
+        compilation: noopHook(),
+        afterEmit: noopHook(),
+        thisCompilation: noopHook(),
+      },
+    }
+    const plugin = new BuildNativePlugin({
+      commonChunks: ['runtime', 'vendors'],
+      constantsReplaceList: {},
+      pxTransformConfig: {},
+      hot: false,
+      newBlended,
+      combination: {
+        sourceDir: '/tmp/src',
+        config: {
+          template: { isSupportRecursive: false },
+        },
+      } as any,
+    })
+    const spy = vi.spyOn(plugin, 'addLoadChunksPlugin').mockImplementation(() => {})
+    plugin.apply(compiler)
+    expect(spy).toHaveBeenCalledTimes(1)
+  })
 })

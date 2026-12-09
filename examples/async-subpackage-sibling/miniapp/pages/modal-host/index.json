@@ -1,0 +1,9 @@
+{
+  "navigationBarTitleText": "独立页 / 弹层复用购物车组件",
+  "usingComponents": {
+    "cart-main": "/pages/cart/pages/cart/index"
+  },
+  "componentPlaceholder": {
+    "cart-main": "view"
+  }
+}

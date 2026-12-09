@@ -1,0 +1,5 @@
+<view class="host-section">
+  <view class="host-header">宿主页面 1（模拟 Tabbar / 首页挂载购物车组件）</view>
+  <cart-main props="{{cartProps}}" />
+  <button class="host-nav-btn" type="default" bindtap="openModalHost">打开独立页 / 弹层复用场景</button>
+</view>

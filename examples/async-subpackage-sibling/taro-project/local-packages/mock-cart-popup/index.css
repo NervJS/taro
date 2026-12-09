@@ -1,0 +1,14 @@
+.mock-cart-popup {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid #1677ff;
+  border-radius: 8px;
+  background-color: #e6f4ff;
+}
+
+.mock-cart-popup-title {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: #0958d9;
+}

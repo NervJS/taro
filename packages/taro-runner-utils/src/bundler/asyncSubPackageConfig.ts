@@ -1,4 +1,5 @@
 import { realpathSync } from 'node:fs'
+import path from 'node:path'
 
 export type AsyncResourcePredicate = (resource: string) => boolean
 
@@ -81,7 +82,17 @@ export function normalizeSubPackageRoot (root: string, ruleIndex: number): strin
     fail(`第 ${ruleIndex + 1} 条规则的 root 必须是非空字符串`)
   }
   const normalized = normalizeSourcePath(root)
-  if (!normalized || normalized.split('/').some(segment => segment === '.' || segment === '..')) {
+  const segments = normalized ? normalized.split('/') : []
+  let seenNonParent = false
+  const hasInvalidSegment = !segments.length || segments.some(segment => {
+    if (!segment || segment === '.') return true
+    if (segment === '..') return seenNonParent
+    seenNonParent = true
+    return false
+  })
+  // 允许前导 ../ 指向 outputRoot 同级/上级并列分包（如 ../cart-async），
+  // 但必须至少包含一个实际目录名，且不允许中间夹杂 . 或 ..。
+  if (hasInvalidSegment || !seenNonParent) {
     fail(`第 ${ruleIndex + 1} 条规则的 root "${root}" 不是合法相对目录`)
   }
   return normalized
@@ -149,9 +160,12 @@ export function normalizeAsyncSubPackageRules (
 
 export function resolveAsyncSubPackageRule (
   rules: NormalizedAsyncSubPackageRule[],
-  resource: string
+  resource: string | string[]
 ): NormalizedAsyncSubPackageRule | null {
-  const matched = rules.filter(rule => matchesRuleConditions(rule, resource))
+  const candidates = Array.isArray(resource) ? resource : [resource]
+  if (!candidates.length) return null
+
+  const matched = rules.filter(rule => matchesRuleConditionsForCandidates(rule, candidates))
 
   if (!matched.length) return null
 
@@ -166,7 +180,7 @@ export function resolveAsyncSubPackageRule (
   })
   if (conflicting) {
     fail(
-      `文件 "${resource}" 同时命中规则 ${top.map(rule => rule.index + 1).join('、')}，` +
+      `文件 "${candidates[0]}" 同时命中规则 ${top.map(rule => rule.index + 1).join('、')}，` +
       '最高 priority 并列但目标配置不同，请调整 priority 或统一 root'
     )
   }
@@ -243,12 +257,66 @@ export function getSourceRelativePath (resource: string, sourceDir: string): str
   return normalized.startsWith(prefix) ? normalized.slice(prefix.length) : null
 }
 
+/**
+ * 提取 node_modules 逻辑路径（截取最后一个 node_modules/ 之后片段），
+ * 兼容 pnpm .pnpm/.../node_modules/<pkg>/... 嵌套结构。
+ */
+export function extractNodeModulesLogicalPath (filePath: string): string | null {
+  if (!filePath) return null
+  const normalized = normalizeSourcePath(filePath)
+  const marker = 'node_modules/'
+  const idx = normalized.lastIndexOf(marker)
+  if (idx === -1) return null
+  return normalized.slice(idx)
+}
+
+/**
+ * 为规则匹配生成规范化候选路径：
+ * - src/ 源码模块：返回 [src/<rel>, <rel>]（同时支持项目根相对写法与存量相对 sourceDir 写法）
+ * - node_modules 模块：返回 [node_modules/<pkg>/<subpath>]（兼容 pnpm 嵌套与 monorepo workspace 软链）
+ */
+export function getModuleMatchPaths (module: any, sourceDir: string): string[] {
+  const rawResource = (module?.resource || module?.nameForCondition?.() || '').replace(/\?.*$/, '')
+  if (!rawResource) return []
+
+  const sourceRel = getSourceRelativePath(rawResource, sourceDir)
+  if (sourceRel !== null) {
+    const sourceDirName = normalizeSourcePath(path.basename(realpathSourceDir(sourceDir)))
+    const prefixed = sourceDirName
+      ? (sourceRel ? `${sourceDirName}/${sourceRel}` : sourceDirName)
+      : sourceRel
+    return prefixed && prefixed !== sourceRel ? [prefixed, sourceRel] : [sourceRel]
+  }
+
+  const fromRaw = extractNodeModulesLogicalPath(rawResource)
+  if (fromRaw) return [fromRaw]
+
+  const fromReal = extractNodeModulesLogicalPath(tryRealpath(rawResource))
+  if (fromReal) return [fromReal]
+
+  const pkgName = module?.resourceResolveData?.descriptionFileData?.name
+  const relPath = module?.resourceResolveData?.relativePath
+  if (typeof pkgName === 'string' && pkgName && typeof relPath === 'string') {
+    const cleanRel = normalizeSourcePath(relPath.replace(/^\.\//, ''))
+    return [cleanRel ? `node_modules/${pkgName}/${cleanRel}` : `node_modules/${pkgName}`]
+  }
+
+  return []
+}
+
+function matchesRuleConditionsForCandidates (
+  rule: NormalizedAsyncSubPackageRule,
+  candidates: string[]
+): boolean {
+  if (!candidates.some(candidate => matchesCondition(rule.test, candidate))) return false
+  if (rule.include && !candidates.some(candidate => matchesCondition(rule.include!, candidate))) return false
+  if (rule.exclude && candidates.some(candidate => matchesCondition(rule.exclude!, candidate))) return false
+  return true
+}
+
 export function matchesRuleConditions (
   rule: NormalizedAsyncSubPackageRule,
   resource: string
 ): boolean {
-  if (!matchesCondition(rule.test, resource)) return false
-  if (rule.include && !matchesCondition(rule.include, resource)) return false
-  if (rule.exclude && matchesCondition(rule.exclude, resource)) return false
-  return true
+  return matchesRuleConditionsForCandidates(rule, [resource])
 }
