@@ -50,3 +50,108 @@ it('aligns a zero-offset stencil anchor to the RTL inline start', async () => {
     scrollTo.mockRestore()
   }
 })
+
+async function createOffsetFixture (props = {}) {
+  const page = await newSpecPage({
+    components: [ScrollView],
+    template: () => h('taro-scroll-view-core', { scrollY: true, ...props },
+      h('div', { id: 'anchor' }, 'target')),
+  })
+  const root = page.root!
+  const target = root.querySelector<HTMLElement>('#anchor')!
+  root.scrollTop = 0
+  root.getBoundingClientRect = () => ({ top: 0, height: 100 }) as DOMRect
+  target.getBoundingClientRect = () => ({
+    top: 150 - root.scrollTop, left: 0, width: 20, height: 20,
+  }) as DOMRect
+  Object.defineProperties(root, {
+    clientTop: { value: 0 }, clientHeight: { value: 100 },
+  })
+  target.scrollIntoView = jest.fn()
+  const scrollTo = jest.spyOn(page.win.HTMLElement.prototype, 'scrollTo')
+    .mockImplementation((options: any) => { root.scrollTop = options.top })
+  return { page, root, target, scrollTo }
+}
+
+it.each([false, true])('coalesces anchor and offset updates regardless of write order (%s)', async offsetFirst => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({ mpScrollIntoViewAlignment: 'start' })
+  try {
+    if (offsetFirst) {
+      root.setAttribute('scroll-into-view-offset', '20')
+      root.setAttribute('scroll-into-view', 'anchor')
+    } else {
+      root.setAttribute('scroll-into-view', 'anchor')
+      root.setAttribute('scroll-into-view-offset', '20')
+    }
+    await page.waitForChanges()
+    expect(target.scrollIntoView).not.toHaveBeenCalled()
+    expect(scrollTo).toHaveBeenCalledTimes(1)
+    expect(root.scrollTop).toBe(170)
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it.each([false, true])('uses the final offset and alignment together (%s)', async offsetFirst => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'center',
+  })
+  try {
+    if (offsetFirst) {
+      root.setAttribute('scroll-into-view-offset', '20')
+      root.setAttribute('scroll-into-view-alignment', 'start')
+    } else {
+      root.setAttribute('scroll-into-view-alignment', 'start')
+      root.setAttribute('scroll-into-view-offset', '20')
+    }
+    await page.waitForChanges()
+    expect(scrollTo).toHaveBeenCalledTimes(1)
+    expect(root.scrollTop).toBe(170)
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it('applies the new offset after a wrapper repeats the controlled coordinate', async () => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  try {
+    root.scrollTop = 400
+    root.setAttribute('scroll-into-view-offset', '20')
+    root.scrollTop = 400
+    await page.waitForChanges()
+    expect(root.scrollTop).toBe(170)
+    root.setAttribute('scroll-top', '350')
+    await page.waitForChanges()
+    expect(root.scrollTop).toBe(350)
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it('does not let an earlier animated coordinate overwrite the latest offset', async () => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  const frames: FrameRequestCallback[] = []
+  const requestFrame = jest.spyOn(globalThis, 'requestAnimationFrame')
+    .mockImplementation(callback => frames.push(callback))
+  const now = jest.spyOn(Date, 'now').mockReturnValue(1000)
+  try {
+    await page.rootInstance.mpScrollToMethod({ top: 100 })
+    await page.rootInstance.mpScrollToMethod({ top: 400, animated: true })
+    expect(frames).toHaveLength(1)
+    root.setAttribute('scroll-into-view-offset', '20')
+    await page.waitForChanges()
+    expect(root.scrollTop).toBe(170)
+    now.mockReturnValue(1600)
+    frames.shift()!(1600)
+    expect(root.scrollTop).toBe(170)
+    expect(frames).toHaveLength(0)
+  } finally {
+    requestFrame.mockRestore()
+    now.mockRestore()
+    scrollTo.mockRestore()
+  }
+})
