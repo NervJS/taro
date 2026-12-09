@@ -12897,6 +12897,12 @@ packages:
   mobile-detect@1.4.5:
     resolution: {integrity: sha512-yc0LhH6tItlvfLBugVUEtgawwFU2sIe+cSdmRJJCTMZ5GEJyLxNyC/NIOAOGk67Fa8GNpOttO3Xz/1bHpXFD/g==}
 
+  mock-cart-popup@file:examples/async-subpackage-sibling/taro-project/local-packages/mock-cart-popup:
+    resolution: {directory: examples/async-subpackage-sibling/taro-project/local-packages/mock-cart-popup, type: directory}
+
+  mock-shared-ui@file:examples/async-subpackage-sibling/taro-project/local-packages/mock-shared-ui:
+    resolution: {directory: examples/async-subpackage-sibling/taro-project/local-packages/mock-shared-ui, type: directory}
+
   mock-socket@7.1.0:
     resolution: {integrity: sha512-rGLU70pR+0C9xgsRKXLd54heGWg1hQcarH1RMX2Jpn4pgGIWzbGFsM1RvQqbWMXpDXsSoNPBhqVgBStza/wT3Q==}
     engines: {node: '>= 4'}
@@ -29385,6 +29391,10 @@ snapshots:
   mkdirp@3.0.1: {}
 
   mobile-detect@1.4.5: {}
+
+  mock-cart-popup@file:examples/async-subpackage-sibling/taro-project/local-packages/mock-cart-popup: {}
+
+  mock-shared-ui@file:examples/async-subpackage-sibling/taro-project/local-packages/mock-shared-ui: {}
 
   mock-socket@7.1.0: {}
 
