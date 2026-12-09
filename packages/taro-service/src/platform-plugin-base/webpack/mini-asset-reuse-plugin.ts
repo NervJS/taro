@@ -4,6 +4,8 @@ export default class TaroMiniAssetReusePlugin {
   apply (compiler: Compiler) {
     const name = 'TaroMiniAssetReusePlugin'
     const { PROCESS_ASSETS_STAGE_REPORT } = compiler.webpack.Compilation
+    // Some platforms provide only source() and size(). Adapt them for comparison only.
+    const getBuffer = (source: sources.Source) => compiler.webpack.sources.CompatSource.from(source).buffer()
     let previousAssets = new Map<string, sources.Source>()
 
     compiler.hooks.thisCompilation.tap(name, compilation => {
@@ -14,7 +16,7 @@ export default class TaroMiniAssetReusePlugin {
           const previous = previousAssets.get(name)
 
           // Reuse source identity so Webpack skips writing byte-identical assets during watch.
-          if (previous && previous.buffer().equals(source.buffer())) {
+          if (previous && getBuffer(previous).equals(getBuffer(source))) {
             compilation.updateAsset(name, previous)
             currentAssets.set(name, previous)
           } else {

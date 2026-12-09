@@ -38,7 +38,13 @@ if (typeof PRERENDER !== 'undefined') {
   ${globalObject}._prerender = inst
 }`
 
-  const hmr = !options.hot ? '' : `if (process.env.NODE_ENV !== 'production') {
+  // 支付宝会再次执行页面入口，但不会重新触发已挂载页面的 onLoad。
+  const hotReactPage = options.hot && process.env.TARO_ENV === 'alipay' && options.framework === 'react'
+  const pageImport = hotReactPage
+    ? `import { createHotPageConfig as createPageConfig } from '${options.loaderMeta.creatorLocation}'`
+    : "import { createPageConfig } from '@tarojs/runtime'"
+
+  const hmr = !options.hot || hotReactPage ? '' : `if (process.env.NODE_ENV !== 'production') {
   const cache = __webpack_require__.c || {}
   Object.keys(cache).forEach(item => {
     if (item.indexOf('${pageName}') !== -1) delete cache[item]
@@ -66,7 +72,7 @@ var inst = Page(taroOption)
     instantiatePage = modifyInstantiate(instantiatePage, 'page')
   }
 
-  return `import { createPageConfig } from '@tarojs/runtime'
+  return `${pageImport}
 import component from ${stringify(componentPath)}
 var config = ${configString};
 ${config.enableShareTimeline ? 'component.enableShareTimeline = true' : ''}

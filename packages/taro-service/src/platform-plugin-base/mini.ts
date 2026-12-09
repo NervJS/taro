@@ -1,10 +1,10 @@
-import * as path from 'node:path'
-
-import { recursiveMerge, taroJsMiniComponentsPath } from '@tarojs/helper'
+import { fs, recursiveMerge, taroJsMiniComponentsPath } from '@tarojs/helper'
 import { isObject, PLATFORM_TYPE } from '@tarojs/shared'
 
 import { getPkgVersion } from '../utils/package'
 import TaroPlatform from './platform'
+import TaroMiniHMRPlugin from './webpack/hmr-plugin'
+import TaroMiniAssetReusePlugin from './webpack/mini-asset-reuse-plugin'
 
 import type { RecursiveTemplate, UnRecursiveTemplate } from '@tarojs/shared/dist/template'
 import type { TConfig } from '../utils/types'
@@ -36,6 +36,8 @@ export abstract class TaroPlatformBase<T extends TConfig = TConfig> extends Taro
    */
   private async setup () {
     await this.setupTransaction.perform(this.setupImpl, this)
+    // 支付宝在 setupTransaction.close 中才生成 mini.project.json。
+    this.setupHotReload()
     this.ctx.onSetupClose?.(this)
   }
 
@@ -58,22 +60,28 @@ export abstract class TaroPlatformBase<T extends TConfig = TConfig> extends Taro
       const { printLog, processTypeEnum } = this.ctx.helper
       printLog(processTypeEnum.START, '开发者工具-项目目录', `${this.ctx.paths.outputPath}`)
     }
-    // Webpack5 代码自动热重载
-    if (this.compiler === 'webpack5' && this.config.isWatch && this.projectConfigJsonOutputPath) {
-      try {
-        const projectConfig = require(this.projectConfigJsonOutputPath)
-        if (projectConfig.setting?.compileHotReLoad === true) {
-          this.ctx.modifyWebpackChain(({ chain }) => {
-            chain.plugin('TaroMiniHMRPlugin')
-              .use(require(path.join(__dirname, './webpack/hmr-plugin.js')).default)
-            if (this.platform === 'weapp') {
-              chain.plugin('TaroMiniAssetReusePlugin')
-                .use(require(path.join(__dirname, './webpack/mini-asset-reuse-plugin.js')).default)
-            }
-          })
-        }
-      } catch (e) {} // eslint-disable-line no-empty
-    }
+  }
+
+  private setupHotReload () {
+    if (this.compiler !== 'webpack5' || !this.config.isWatch || !this.projectConfigJsonOutputPath) return
+
+    const isAlipay = this.platform === 'alipay'
+    const projectConfig = fs.readJsonSync(this.projectConfigJsonOutputPath, { throws: false })
+    const enabled = isAlipay ? projectConfig?.developOptions?.hotReload : projectConfig?.setting?.compileHotReLoad
+    if (enabled !== true) return
+
+    this.ctx.modifyWebpackChain(({ chain }) => {
+      chain.plugin('TaroMiniHMRPlugin').use(TaroMiniHMRPlugin)
+      if (this.platform === 'weapp' || isAlipay) {
+        chain.plugin('TaroMiniAssetReusePlugin').use(TaroMiniAssetReusePlugin)
+      }
+      if (isAlipay && (this.config.framework || 'react') === 'react') {
+        chain.plugin('miniPlugin').tap(args => {
+          args[0].hot = true
+          return args
+        })
+      }
+    })
   }
 
   protected printDevelopmentTip (platform: string) {

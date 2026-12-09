@@ -1,4 +1,3 @@
-/* eslint-disable dot-notation */
 import type { Compiler } from 'webpack'
 
 export default class TaroMiniHMRPlugin {
@@ -10,12 +9,11 @@ export default class TaroMiniHMRPlugin {
             const runtimeModules = compilation.chunkGraph.getChunkRuntimeModulesInOrder(chunk)
             for (const module of runtimeModules) {
               if (module.name === 'jsonp chunk loading') {
-                const runtimeSource = compilation.codeGenerationResults!.getSource(
-                  module,
-                  chunk.runtime,
-                  'runtime'
-                )
-                runtimeSource['_value'] += `
+                // Webpack can share code generation results across rebuilds. Keep the cached source intact.
+                const results = compilation.codeGenerationResults!
+                const result = results.get(module, chunk.runtime)
+                const sources = new Map(result.sources)
+                const runtimeSource = new compiler.webpack.sources.ConcatSource(sources.get('runtime')!, `
 var miniHMRCallback = function(parentChunkLoadingFunction, data) {
   var chunkIds = data[0];
   var moreModules = data[1];
@@ -29,7 +27,9 @@ var miniHMRCallback = function(parentChunkLoadingFunction, data) {
   }
   if(parentChunkLoadingFunction) parentChunkLoadingFunction(data);
 }
-chunkLoadingGlobal.push = miniHMRCallback.bind(null, chunkLoadingGlobal.push.bind(chunkLoadingGlobal));`
+chunkLoadingGlobal.push = miniHMRCallback.bind(null, chunkLoadingGlobal.push.bind(chunkLoadingGlobal));`)
+                sources.set('runtime', runtimeSource)
+                results.add(module, chunk.runtime, { ...result, sources, hash: undefined })
               }
             }
           }
