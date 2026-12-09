@@ -44,7 +44,7 @@ export class ScrollView implements ComponentInterface {
   private verticalAnchorVersion = 0
   private horizontalAnchorVersion = 0
 
-  @Element() el: HTMLElement
+  @Element() el: HTMLElement & { __taroLegacyScrollAnchor?: boolean }
 
   @Prop() scrollX = false
   @Prop() scrollY = false
@@ -100,6 +100,10 @@ export class ScrollView implements ComponentInterface {
 
   @Watch('mpScrollIntoView')
   watchScrollIntoView () {
+    if (this.el.__taroLegacyScrollAnchor && this.mpScrollIntoViewOffset == null && !this.anchorUpdatePending) {
+      this.mpScrollIntoViewMethod(this.mpScrollIntoView)
+      return
+    }
     this.scheduleAnchorUpdate()
   }
 

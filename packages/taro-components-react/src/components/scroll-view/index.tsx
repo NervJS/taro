@@ -128,7 +128,7 @@ function ScrollView (props: IProps) {
   const pendingHiddenAnchorRef = useRef<{
     key: string
     timer: ReturnType<typeof setTimeout>
-    retry: () => void
+    retry: VoidFunction
   } | null>(null)
   const controlledScrollVersionRef = useRef(0)
   const [containerHeight, setContainerHeight] = useState(0)

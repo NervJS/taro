@@ -174,3 +174,27 @@ it('restores native lookup for an external anchor after removing the offset', as
     scrollTo.mockRestore()
   }
 })
+
+it.each([false, true])('keeps native write order in a no-offset React commit (%s)', async anchorFirst => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({ mpScrollIntoViewAlignment: 'start' })
+  const el = root as HTMLElement & { __taroLegacyScrollAnchor?: boolean }
+  const anchor = () => el.setAttribute('scroll-into-view', 'anchor')
+  const coordinate = () => el.setAttribute('scroll-top', '400')
+  target.scrollIntoView = jest.fn(() => { el.scrollTop = 150 })
+  try {
+    el.__taroLegacyScrollAnchor = true
+    if (anchorFirst) {
+      anchor()
+      coordinate()
+    } else {
+      coordinate()
+      anchor()
+    }
+    el.__taroLegacyScrollAnchor = false
+    await page.waitForChanges()
+    expect(target.scrollIntoView).toHaveBeenCalledTimes(1)
+    expect(el.scrollTop).toBe(anchorFirst ? 400 : 150)
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
