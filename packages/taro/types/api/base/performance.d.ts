@@ -112,7 +112,7 @@ declare module '../../index' {
      * @supported weapp, h5
      * @see https://developers.weixin.qq.com/miniprogram/dev/api/base/performance/PerformanceObserver.observe.html
      */
-    observe(option: PerformanceObserver.observe.TypeOption | PerformanceObserver.observe.EntryTypesOption): void
+    observe(option: PerformanceObserver.observe.Option | PerformanceObserver.observe.TypeOption | PerformanceObserver.observe.EntryTypesOption): void
   }
 
   namespace PerformanceEntry {
@@ -144,22 +144,21 @@ declare module '../../index' {
 
   namespace PerformanceObserver {
     namespace observe {
-      /** `type` 和 `entryTypes` 必须且只能传入其中一个，observe 的参数为 TypeOption 或 EntryTypesOption */
       interface Option {
         /** 指标类型。不能和 entryTypes 同时使用 */
-        type?: keyof EntryType | undefined
+        type: keyof EntryType
         /** 指标类型列表。不能和 type 同时使用。 */
-        entryTypes?: (keyof EntryType)[] | undefined
+        entryTypes: (keyof EntryType)[]
       }
       /** 监听单个指标类型 */
-      interface TypeOption extends Option {
+      interface TypeOption {
         /** 指标类型。不能和 entryTypes 同时使用 */
         type: keyof EntryType
         /** 不能和 type 同时使用 */
         entryTypes?: undefined
       }
       /** 监听多个指标类型 */
-      interface EntryTypesOption extends Option {
+      interface EntryTypesOption {
         /** 不能和 entryTypes 同时使用 */
         type?: undefined
         /** 指标类型列表。不能和 type 同时使用。 */

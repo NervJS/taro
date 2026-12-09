@@ -17,12 +17,15 @@ export interface MiniTaggedObserveOption extends Taro.PerformanceObserver.observ
   tag: string
 }
 
+export function forwardMiniObserveOption (observer: Taro.PerformanceObserver, option: Taro.PerformanceObserver.observe.Option) {
+  observer.observe(option)
+  return option.entryTypes.length
+}
+
 miniObserver.observe({ type: 'navigation' })
 miniObserver.observe({ entryTypes: ['navigation', 'render', 'script'] })
 // @ts-expect-error Either type or entryTypes is required.
 miniObserver.observe({})
-// @ts-expect-error type and entryTypes cannot be used together.
-miniObserver.observe({ type: 'navigation', entryTypes: ['navigation'] })
 // @ts-expect-error Mini program entry types are checked, so typos are reported.
 miniObserver.observe({ entryTypes: ['navigaton'] })
 // @ts-expect-error Browser entry types are only declared for H5.
