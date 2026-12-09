@@ -172,7 +172,7 @@ function ScrollView (props: IProps) {
     const offset = props.scrollIntoViewOffset
     // Without an offset, only a new anchor ID should interrupt controlled scrolling.
     const key = offset === undefined ? JSON.stringify([id]) : JSON.stringify([
-      id, offset, props.scrollIntoViewAlignment, props.scrollWithAnimation, props.scrollX, props.scrollY,
+      id, offset, props.scrollIntoViewAlignment, props.scrollX, props.scrollY,
     ])
     if (lastAppliedAnchorRef.current === key) {
       applyControlledScrollTopLeft(props)
@@ -188,18 +188,19 @@ function ScrollView (props: IProps) {
       )
       lastAppliedAnchorRef.current = key
     }
-    if (initial && offset !== undefined) {
+    if (!initial || offset === undefined) applyAnchor()
+    if (initial) {
+      // The native anchor may be inside an ancestor that becomes visible after mount.
       const timer = setTimeout(applyAnchor, 500)
       return () => clearTimeout(timer)
     }
-    applyAnchor()
   }, [
     props.scrollTop,
     props.scrollLeft,
     props.scrollIntoView,
     props.scrollIntoViewAlignment,
     props.scrollIntoViewOffset,
-    props.scrollWithAnimation,
+    // Animation changes the next scroll, not the current position.
     props.scrollX,
     props.scrollY
   ])

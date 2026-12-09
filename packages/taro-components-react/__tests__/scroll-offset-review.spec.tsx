@@ -44,6 +44,50 @@ describe('controlled anchor scrolling', () => {
     expect(nativeScrollIntoView).toHaveBeenCalledTimes(1)
   })
 
+  it('retries the initial native anchor after its ancestor becomes visible', () => {
+    const view = (hidden: boolean) => (
+      <div style={{ display: hidden ? 'none' : 'block' }}>
+        <ScrollView scrollY scrollIntoView='anchor' scrollWithAnimation={false}><div id='anchor' /></ScrollView>
+      </div>
+    )
+    nativeScrollIntoView.mockImplementation(function () {
+      const root = this.parentElement
+      if (root.parentElement.style.display !== 'none') root.scrollTop = 150
+    })
+    const { container, rerender } = render(view(true))
+    const root = container.firstElementChild!.firstElementChild!
+    expect(root.scrollTop).toBe(0)
+    jest.advanceTimersByTime(100)
+    rerender(view(false))
+    jest.advanceTimersByTime(520)
+    expect(root.scrollTop).toBe(150)
+    expect(nativeScrollIntoView).toHaveBeenCalledTimes(2)
+  })
+
+  it('does not reapply an explicit anchor when only its animation preference changes', () => {
+    const view = (animation: boolean, scrollTop?: number) => (
+      <ScrollView scrollY scrollIntoView='anchor' scrollIntoViewOffset={0} scrollIntoViewAlignment='start'
+        scrollWithAnimation={animation} scrollTop={scrollTop}
+      ><div id='anchor' /></ScrollView>
+    )
+    const { container, rerender } = render(view(false))
+    scrollTo.mockImplementation(function (options) { this.scrollTop = options.top })
+    const root = container.firstElementChild!
+    const rect = HTMLElement.prototype.getBoundingClientRect as jest.Mock
+    rect.mockImplementation(function () {
+      return { top: this.id === 'anchor' ? 150 - root.scrollTop : 0, left: 0, width: 100, height: 20 } as DOMRect
+    })
+    jest.advanceTimersByTime(500)
+    expect(root.scrollTop).toBe(150)
+    rerender(view(false, 400))
+    jest.advanceTimersByTime(10)
+    expect(root.scrollTop).toBe(400)
+    rerender(view(true, 400))
+    jest.advanceTimersByTime(500)
+    expect(root.scrollTop).toBe(400)
+    expect(scrollTo).toHaveBeenCalledTimes(1)
+  })
+
   it.each([
     [false, 0],
     [true, 0],
