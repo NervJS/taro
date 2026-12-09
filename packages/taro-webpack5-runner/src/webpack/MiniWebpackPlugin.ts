@@ -1,166 +1,95 @@
-import { PLATFORMS } from '@tarojs/helper'
-import { isArray, isFunction, PLATFORM_TYPE } from '@tarojs/shared'
-import { IPostcssOption } from '@tarojs/taro/types/compile'
+import { META_TYPE } from '@tarojs/helper'
+import { type PluginArgs } from '@tarojs/runner-utils/bundler/config/BundlerPlugin'
+import { BaseMiniPluginConfig } from '@tarojs/runner-utils/bundler/config/MiniPluginConfig'
 
 import BuildNativePlugin from '../plugins/BuildNativePlugin'
 import MiniCompileModePlugin from '../plugins/MiniCompileModePlugin'
 import MiniPlugin from '../plugins/MiniPlugin'
 import MiniSplitChunksPlugin from '../plugins/MiniSplitChunksPlugin'
-import WebpackPlugin, { PluginArgs } from './WebpackPlugin'
+import TaroInjectSyncCorePlugin, { type ISyncCoreResolveContext } from '../plugins/TaroInjectSyncCorePlugin'
+import { SHARED_SYNC_CORE_NAME } from '../shared-runtime/constants'
+import WebpackPlugin from './WebpackPlugin'
 
 import type { MiniCombination } from './MiniCombination'
 
-export class MiniWebpackPlugin {
-  combination: MiniCombination
-  pxtransformOption: IPostcssOption<'mini'>['pxtransform']
-
-  constructor (combination: MiniCombination) {
-    this.combination = combination
+export class MiniWebpackPlugin extends BaseMiniPluginConfig<MiniCombination> {
+  protected getPluginHelper () {
+    return WebpackPlugin
   }
 
-  getPlugins () {
-    const plugins: Record<string, { plugin: any, args: PluginArgs }> = {
-      providerPlugin: this.getProviderPlugin(),
-      definePlugin: this.getDefinePlugin(),
-      miniCssExtractPlugin: this.getMiniCssExtractPlugin()
-    }
+  getMiniSplitChunksPlugin () {
+    const { fileType, optimizeMainPackage } = this.combination
+    if (!optimizeMainPackage?.enable) { return }
 
-    const copyWebpackPlugin = this.getCopyWebpackPlugin()
-    if (copyWebpackPlugin) plugins.copyWebpackPlugin = copyWebpackPlugin
+    return WebpackPlugin.getPlugin(MiniSplitChunksPlugin, [{
+      exclude: optimizeMainPackage.exclude,
+      fileType,
+      combination: this.combination
+    }])
+  }
 
-    if (!this.combination.isBuildPlugin) {
-      /** 需要在 MiniPlugin 前，否则无法获取 entry 地址 */
-      const miniSplitChunksPlugin = this.getMiniSplitChunksPlugin()
-      if (miniSplitChunksPlugin) plugins.miniSplitChunksPlugin = miniSplitChunksPlugin
-    }
+  protected getMiniPluginClass (isBuildNativeComp: boolean) {
+    return isBuildNativeComp ? BuildNativePlugin : MiniPlugin
+  }
 
-    const definePluginOptions = plugins.definePlugin.args[0]
-    const mainPlugin = this.getMainPlugin(definePluginOptions)
-    plugins.miniPlugin = mainPlugin
-
+  protected getExtraPlugins (): Record<string, { plugin: any, args: PluginArgs }> {
+    const plugins = super.getExtraPlugins()
     if (this.combination.config.experimental?.compileMode === true) {
       plugins.taroCompileModePlugin = WebpackPlugin.getPlugin(MiniCompileModePlugin, [{
         combination: this.combination,
       }])
     }
 
+    // 共享运行时（split 模式）：给 app 入口头部注入 require('taro-shared-sync')，
+    // 使同步核先于页面注册执行（填共享全局 + 装占位 shim + 触发异步核加载）。
+    // native-components 场景:BuildNativePlugin 删了 ENTRY dep,没有 app.js;
+    // 每个 native-component 是 META_TYPE.PAGE,需在 PAGE chunk 顶部也注入同步核 require。
+    // new-blended(--new-blended)也是本地化组件独立编译,组件顶层同步调 createNativeComponentConfig,
+    // 同样需要同步核先就位;此前只按 isBuildNativeComp 判断,漏掉 newBlended 增量,导致组件白屏。
+    // 另外 native-components / new-blended 的 comp.js / custom-wrapper.js(META_TYPE.STATIC)会被
+    // 宿主在冷启动先于页面 JS 执行 usingComponents,也需自带同步核。
+    // 注入点全部由单一 resolveSyncCore 决定,新增场景只补这里的分支,不再增加插件开关。
+    if (this.combination.config.sharedRuntime) {
+      const { isBuildNativeComp, newBlended } = this.combination
+      const isNewBlendedOnly = !!newBlended && !isBuildNativeComp
+      plugins.taroInjectSyncCorePlugin = WebpackPlugin.getPlugin(TaroInjectSyncCorePlugin, [{
+        syncCoreName: SHARED_SYNC_CORE_NAME,
+        resolveSyncCore: ({ chunkId, miniType }: ISyncCoreResolveContext) => {
+          if (miniType === META_TYPE.ENTRY) return SHARED_SYNC_CORE_NAME
+          // 根级 comp/custom-wrapper 只在 native-comp / --new-blended 产出。subPackageIndie 的
+          // mainPackageRoot 下同名文件由 SubPackageIndiePlugin 以 raw asset 生成、不过 webpack
+          // render,不在本插件覆盖范围(它们依赖同 root 的 app.js 先注入递归组件 registrar)。
+          // 若将来出现由 webpack 渲染、且位于 mainPackageRoot 下的 STATIC chunk,需在此按 root
+          // 解析目标(否则会指向已被 copySyncCoreIntoMainPackageRoots 删掉的根级同步核)。
+          if (miniType === META_TYPE.STATIC) {
+            return (isBuildNativeComp || newBlended) ? SHARED_SYNC_CORE_NAME : null
+          }
+          if (miniType !== META_TYPE.PAGE) return null
+          if (isBuildNativeComp) return SHARED_SYNC_CORE_NAME
+          if (!isNewBlendedOnly) return null
+          // miniPlugin / subPackageIndiePlugin 由 MiniPlugin.applySubPackageIndiePlugin 在编译期
+          // 反向挂到 combination 上——本 resolver 创建于 getExtraPlugins()(webpack config 阶段),
+          // 那时两者都还没就绪,必须留到 render 期惰性读取,不能在闭包外解构快照。
+          const { miniPlugin, subPackageIndiePlugin } = this.combination
+          if (!miniPlugin?.nativeComponents?.has(chunkId)) return null
+          // 同步核随 app.js 落进各 mainPackageRoot,组件入口需引同包那份(跨 root require 在微信侧无效)。
+          const indieRoot = subPackageIndiePlugin?.isInSubPackageIndieRoot?.(chunkId)
+          const mainRoots = subPackageIndiePlugin?.getAllMainPackageRoots?.() || []
+          if (indieRoot && mainRoots.includes(indieRoot)) {
+            return `${indieRoot}/${SHARED_SYNC_CORE_NAME}`
+          }
+          return SHARED_SYNC_CORE_NAME
+        },
+      }])
+    }
     return plugins
   }
 
-  getProviderPlugin () {
-    return WebpackPlugin.getProviderPlugin({
-      window: ['@tarojs/runtime', 'window'],
-      document: ['@tarojs/runtime', 'document'],
-      navigator: ['@tarojs/runtime', 'navigator'],
-      requestAnimationFrame: ['@tarojs/runtime', 'requestAnimationFrame'],
-      cancelAnimationFrame: ['@tarojs/runtime', 'cancelAnimationFrame'],
-      Element: ['@tarojs/runtime', 'TaroElement'],
-      Document: ['@tarojs/runtime', 'TaroDocument'],
-      ShadowRoot: ['@tarojs/runtime', 'ShadowRoot'],
-      SVGElement: ['@tarojs/runtime', 'SVGElement'],
-      MutationObserver: ['@tarojs/runtime', 'MutationObserver'],
-      history: ['@tarojs/runtime', 'history'],
-      location: ['@tarojs/runtime', 'location'],
-      URLSearchParams: ['@tarojs/runtime', 'URLSearchParams'],
-      URL: ['@tarojs/runtime', 'URL'],
-    })
-  }
-
-  getDefinePlugin () {
-    const {
-      env = {},
-      runtime = {} as Record<string, boolean>,
-      defineConstants = {},
-      framework = 'react',
-      buildAdapter = PLATFORMS.WEAPP
-    } = this.combination.config
-
-    env.FRAMEWORK = JSON.stringify(framework)
-    env.TARO_ENV = JSON.stringify(buildAdapter)
-    env.TARO_PLATFORM = JSON.stringify(process.env.TARO_PLATFORM || PLATFORM_TYPE.MINI)
-    env.SUPPORT_TARO_POLYFILL = env.SUPPORT_TARO_POLYFILL || '"disabled"'
-    const envConstants = Object.keys(env).reduce((target, key) => {
-      target[`process.env.${key}`] = env[key]
-      return target
-    }, {})
-
-    const runtimeConstants = {
-      ENABLE_INNER_HTML: runtime.enableInnerHTML ?? true,
-      ENABLE_ADJACENT_HTML: runtime.enableAdjacentHTML ?? false,
-      ENABLE_SIZE_APIS: runtime.enableSizeAPIs ?? false,
-      ENABLE_TEMPLATE_CONTENT: runtime.enableTemplateContent ?? false,
-      ENABLE_CLONE_NODE: runtime.enableCloneNode ?? false,
-      ENABLE_CONTAINS: runtime.enableContains ?? false,
-      ENABLE_MUTATION_OBSERVER: runtime.enableMutationObserver ?? false
-    }
-
-    return WebpackPlugin.getDefinePlugin([envConstants, defineConstants, runtimeConstants])
-  }
-
-  getCopyWebpackPlugin () {
-    const combination = this.combination
-    const { appPath, config } = combination
-    const { copy } = config
-    let copyWebpackPlugin
-
-    if (copy?.patterns.length) {
-      copyWebpackPlugin = WebpackPlugin.getCopyWebpackPlugin(appPath, copy)
-    }
-
-    return copyWebpackPlugin
-  }
-
-  getMiniCssExtractPlugin () {
-    const { fileType } = this.combination
-    const { miniCssExtractPluginOption = {} } = this.combination.config
-    const args = Object.assign({
-      filename: `[name]${fileType.style}`,
-      chunkFilename: `[name]${fileType.style}`
-    }, miniCssExtractPluginOption)
-    return WebpackPlugin.getMiniCssExtractPlugin(args)
-  }
-
-  getMiniSplitChunksPlugin () {
-    const { fileType } = this.combination
-    const { optimizeMainPackage } = this.combination
-    let miniSplitChunksPlugin
-
-    if (optimizeMainPackage?.enable) {
-      miniSplitChunksPlugin = WebpackPlugin.getPlugin(MiniSplitChunksPlugin, [{
-        exclude: optimizeMainPackage.exclude,
-        fileType,
-        combination: this.combination
-      }])
-    }
-
-    return miniSplitChunksPlugin
-  }
-
-  getMainPlugin (definePluginOptions) {
-    const { combination } = this
-
-    const options = {
-      commonChunks: this.getCommonChunks(),
-      constantsReplaceList: definePluginOptions,
-      pxTransformConfig: this.pxtransformOption?.config || {},
-      hot: false,
-      combination,
-    }
-
-    const plugin = combination.isBuildNativeComp ? BuildNativePlugin : MiniPlugin
-    return WebpackPlugin.getPlugin(plugin, [options])
-  }
-
   getCommonChunks () {
-    const { buildNativePlugin, config } = this.combination
-    const { commonChunks } = config
-    const defaultCommonChunks = buildNativePlugin?.commonChunks || ['runtime', 'vendors', 'taro', 'common']
-    let customCommonChunks: string[] = defaultCommonChunks
-    if (isFunction(commonChunks)) {
-      customCommonChunks = commonChunks(defaultCommonChunks.concat()) || defaultCommonChunks
-    } else if (isArray(commonChunks) && commonChunks.length) {
-      customCommonChunks = commonChunks
-    }
-    return customCommonChunks
+    const commonChunks = super.getCommonChunks()
+    // sharedRuntime 下不再产出 taro chunk，从 commonChunks 过滤，否则页面 require 头会引用不存在的 taro.js
+    return this.combination.config.sharedRuntime
+      ? commonChunks.filter(name => name !== 'taro')
+      : commonChunks
   }
 }
