@@ -110,7 +110,7 @@ export class ScrollView implements ComponentInterface {
 
   @Watch('mpScrollIntoViewAlignment')
   watchScrollIntoViewAlignment () {
-    if (this.mpScrollIntoViewOffset !== undefined) this.scheduleAnchorUpdate()
+    if (this.mpScrollIntoViewOffset != null) this.scheduleAnchorUpdate()
   }
 
   private scheduleAnchorUpdate () {
@@ -184,7 +184,7 @@ export class ScrollView implements ComponentInterface {
   @Method()
   async mpScrollIntoViewMethod(selector: string) {
     if (typeof selector === 'string' && selector) {
-      if (this.mpScrollIntoViewOffset !== undefined) {
+      if (this.mpScrollIntoViewOffset != null) {
         const target = Array.from(this.el.querySelectorAll<HTMLElement>('[id]')).find(node => node.id === selector)
         if (target) {
           if (this.scrollY) this.verticalAnchorVersion++
@@ -218,7 +218,7 @@ export class ScrollView implements ComponentInterface {
     this.mpScrollToMethod({
       top, left, animated
     })
-    if (this.mpScrollIntoViewOffset !== undefined) this.mpScrollIntoViewMethod(this.mpScrollIntoView)
+    if (this.mpScrollIntoViewOffset != null) this.mpScrollIntoViewMethod(this.mpScrollIntoView)
   }
 
   upperAndLower = debounce(() => {

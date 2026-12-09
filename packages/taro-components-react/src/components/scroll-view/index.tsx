@@ -125,6 +125,11 @@ function ScrollView (props: IProps) {
   const isScrollingRef = useRef<boolean>(false)
   const isInitializedRef = useRef<boolean>(false)
   const lastAppliedAnchorRef = useRef<string | null>(null)
+  const pendingHiddenAnchorRef = useRef<{
+    key: string
+    timer: ReturnType<typeof setTimeout>
+    retry: () => void
+  } | null>(null)
   const controlledScrollVersionRef = useRef(0)
   const [containerHeight, setContainerHeight] = useState(0)
   const onTouchMove = (e) => {
@@ -152,6 +157,13 @@ function ScrollView (props: IProps) {
     }
   }
 
+  const cancelHiddenAnchor = () => {
+    const pending = pendingHiddenAnchorRef.current
+    if (pending) clearTimeout(pending.timer)
+    pendingHiddenAnchorRef.current = null
+  }
+  useEffect(() => cancelHiddenAnchor, [])
+
   useEffect(() => {
     const root = container.current as HTMLElement | null
     if (!root) return
@@ -164,6 +176,7 @@ function ScrollView (props: IProps) {
         : document.querySelector(`#${id}`))
       : null
     if (!target) {
+      cancelHiddenAnchor()
       lastAppliedAnchorRef.current = null
       applyControlledScrollTopLeft(props)
       return
@@ -174,24 +187,45 @@ function ScrollView (props: IProps) {
     const key = offset === undefined ? JSON.stringify([id]) : JSON.stringify([
       id, offset, props.scrollIntoViewAlignment, props.scrollX, props.scrollY,
     ])
+    if (pendingHiddenAnchorRef.current?.key !== key) cancelHiddenAnchor()
     if (lastAppliedAnchorRef.current === key) {
       applyControlledScrollTopLeft(props)
       return
     }
 
-    const applyAnchor = () => {
+    const applyAnchor = (remember = true) => {
       // Invalidate earlier controlled timers and any animation frames they started.
       controlledScrollVersionRef.current++
       scrollIntoView(
         id, props.scrollWithAnimation, !!props.scrollX, !!props.scrollY,
         props.scrollIntoViewAlignment, root, offset
       )
-      lastAppliedAnchorRef.current = key
+      if (remember) lastAppliedAnchorRef.current = key
     }
+    if (target.getClientRects().length === 0) {
+      // Keep the retry across coordinate-only updates and StrictMode effect replay.
+      const retry = () => {
+        if (target.isConnected && target.getClientRects().length > 0) applyAnchor()
+      }
+      if (pendingHiddenAnchorRef.current) {
+        pendingHiddenAnchorRef.current.retry = retry
+        applyControlledScrollTopLeft(props)
+      } else {
+        if (initial && offset === undefined) applyAnchor(false)
+        const timer = setTimeout(() => {
+          const pending = pendingHiddenAnchorRef.current
+          pendingHiddenAnchorRef.current = null
+          pending?.retry()
+        }, 500)
+        pendingHiddenAnchorRef.current = { key, timer, retry }
+      }
+      return
+    }
+    cancelHiddenAnchor()
     if (!initial || offset === undefined) applyAnchor()
     if (initial) {
       // The native anchor may be inside an ancestor that becomes visible after mount.
-      const timer = setTimeout(applyAnchor, 500)
+      const timer = setTimeout(() => applyAnchor(), 500)
       return () => clearTimeout(timer)
     }
   }, [

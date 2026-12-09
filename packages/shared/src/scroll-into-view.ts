@@ -27,19 +27,31 @@ export function scrollIntoViewWithOffset (
     return start
   }
 
+  const css = container.ownerDocument.defaultView?.getComputedStyle(container)
+
+  function scrollPadding (value: string | undefined, extent: number) {
+    if (value?.endsWith('%')) return extent * Number.parseFloat(value) / 100
+    if (value?.endsWith('px')) return Number.parseFloat(value)
+    return 0
+  }
+
   const position: ScrollToOptions = { behavior }
   if (scrollY) {
+    const top = scrollPadding(css?.scrollPaddingTop, container.clientHeight)
+    const bottom = scrollPadding(css?.scrollPaddingBottom, container.clientHeight)
     position.top = container.scrollTop + delta(
-      (inner.top - outer.top) / (scaleY || 1) - container.clientTop + offset, inner.height / (scaleY || 1), container.clientHeight, alignment || 'center'
+      (inner.top - outer.top) / (scaleY || 1) - container.clientTop - top + offset, inner.height / (scaleY || 1), Math.max(0, container.clientHeight - top - bottom), alignment || 'center'
     )
   }
   if (scrollX) {
     let inline = alignment || 'start'
     const rtl = (inline === 'start' || inline === 'end') &&
-      container.ownerDocument.defaultView?.getComputedStyle(container).direction === 'rtl'
+      css?.direction === 'rtl'
     if (rtl) inline = inline === 'start' ? 'end' : 'start'
+    const left = scrollPadding(css?.scrollPaddingLeft, container.clientWidth)
+    const right = scrollPadding(css?.scrollPaddingRight, container.clientWidth)
     position.left = container.scrollLeft + delta(
-      (inner.left - outer.left) / (scaleX || 1) - container.clientLeft + offset, inner.width / (scaleX || 1), container.clientWidth, inline
+      (inner.left - outer.left) / (scaleX || 1) - container.clientLeft - left + offset, inner.width / (scaleX || 1), Math.max(0, container.clientWidth - left - right), inline
     )
   }
   // SelectorQuery can replace the instance method with the mini-program adapter.

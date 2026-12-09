@@ -52,6 +52,7 @@ describe('ScrollView anchor offsets', () => {
     const nativeScroll = jest.fn()
     const descriptor = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo')
     Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, value: nativeScroll })
+    jest.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue({ length: 1 } as DOMRectList)
     const rect = (top: number, height: number) => ({
       top, left: 0, right: 200, bottom: top + height, width: 200, height, x: 0, y: top, toJSON() {},
     })

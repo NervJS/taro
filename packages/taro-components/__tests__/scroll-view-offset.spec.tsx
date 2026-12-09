@@ -155,3 +155,22 @@ it('does not let an earlier animated coordinate overwrite the latest offset', as
     scrollTo.mockRestore()
   }
 })
+
+it('restores native lookup for an external anchor after removing the offset', async () => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 20, mpScrollIntoViewAlignment: 'start',
+  })
+  try {
+    const external = page.doc.createElement('div')
+    external.id = 'external'
+    external.scrollIntoView = jest.fn()
+    page.body.appendChild(external)
+    root.setAttribute('scroll-into-view-offset', '20')
+    root.setAttribute('scroll-into-view', 'external')
+    root.removeAttribute('scroll-into-view-offset')
+    await page.waitForChanges()
+    expect(external.scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto', block: 'start', inline: 'nearest' })
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
