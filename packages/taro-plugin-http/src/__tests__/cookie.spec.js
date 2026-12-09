@@ -104,4 +104,13 @@ describe('cookie', () => {
     expect(portCookie.getCookie(localUrl)).toBe('aaa=bbb; eee=fff')
     expect(portCookie.getCookie('http://localhost:8080/p/a/t/h')).toBe('aaa=bbb')
   })
+  it('host-only cookie 不发送给子域名', () => {
+    const hostOnlyCookie = new runtime.Cookie()
+
+    hostOnlyCookie.setCookie('aaa=bbb', 'http://taro.com/p')
+    hostOnlyCookie.setCookie('ccc=ddd; domain=taro.com', 'http://taro.com/p')
+    expect(hostOnlyCookie.getCookie('http://taro.com/p')).toBe('aaa=bbb; ccc=ddd')
+    expect(hostOnlyCookie.getCookie('http://sub.taro.com/p')).toBe('ccc=ddd')
+    expect(hostOnlyCookie.getCookie('http://sub.taro.com:8080/p')).toBe('ccc=ddd')
+  })
 })
