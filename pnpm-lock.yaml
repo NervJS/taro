@@ -313,6 +313,67 @@ importers:
         specifier: workspace:*
         version: link:../../npm/win32-x64-msvc
 
+  examples/async-subpackage-sibling/taro-project:
+    dependencies:
+      '@babel/runtime':
+        specifier: ^7.7.7
+        version: 7.27.0
+      '@tarojs/cli':
+        specifier: workspace:*
+        version: link:../../../packages/taro-cli
+      '@tarojs/components':
+        specifier: workspace:*
+        version: link:../../../packages/taro-components
+      '@tarojs/helper':
+        specifier: workspace:*
+        version: link:../../../packages/taro-helper
+      '@tarojs/plugin-framework-react':
+        specifier: workspace:*
+        version: link:../../../packages/taro-framework-react
+      '@tarojs/plugin-platform-weapp':
+        specifier: workspace:*
+        version: link:../../../packages/taro-platform-weapp
+      '@tarojs/react':
+        specifier: workspace:*
+        version: link:../../../packages/taro-react
+      '@tarojs/runtime':
+        specifier: workspace:*
+        version: link:../../../packages/taro-runtime
+      '@tarojs/shared':
+        specifier: workspace:*
+        version: link:../../../packages/shared
+      '@tarojs/taro':
+        specifier: workspace:*
+        version: link:../../../packages/taro
+      '@tarojs/webpack5-runner':
+        specifier: workspace:*
+        version: link:../../../packages/taro-webpack5-runner
+      mock-cart-popup:
+        specifier: file:./local-packages/mock-cart-popup
+        version: file:examples/async-subpackage-sibling/taro-project/local-packages/mock-cart-popup
+      mock-shared-ui:
+        specifier: file:./local-packages/mock-shared-ui
+        version: file:examples/async-subpackage-sibling/taro-project/local-packages/mock-shared-ui
+      react:
+        specifier: ^18
+        version: 18.3.1
+      react-dom:
+        specifier: ^18
+        version: 18.3.1(react@18.3.1)
+    devDependencies:
+      '@babel/core':
+        specifier: ^7.8.0
+        version: 7.26.10
+      '@types/react':
+        specifier: ^18
+        version: 18.3.20
+      babel-preset-taro:
+        specifier: workspace:*
+        version: link:../../../packages/babel-preset-taro
+      fs-extra:
+        specifier: ^9.0.1
+        version: 9.1.0
+
   examples/shared-runtime/native-comp-project:
     dependencies:
       '@babel/runtime':

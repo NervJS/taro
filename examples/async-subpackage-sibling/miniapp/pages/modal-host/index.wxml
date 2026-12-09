@@ -1,0 +1,7 @@
+<view class="host-section">
+  <view class="host-header">宿主页面 2（模拟独立页 / 小购弹层复用同一购物车组件）</view>
+  <button size="mini" bindtap="toggleCart">{{showPopupCart ? '隐藏弹层购物车' : '展开弹层购物车'}}</button>
+  <view wx:if="{{showPopupCart}}" class="popup-wrapper">
+    <cart-main props="{{cartProps}}" />
+  </view>
+</view>

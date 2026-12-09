@@ -53,11 +53,11 @@
 运行时消费端通过 require.async (动态 import) 按需加载该异步分包
 ```
 
-1. **源码路径匹配**：
-   规则的 `test`、`include`、`exclude` 是相对于工程源码目录（`sourceDir`，通常为 `src/`）的文件相对路径。
+1. **模块路径匹配（支持 `src` 与 `node_modules`）**：
+   规则的 `test`、`include`、`exclude` 类比 Webpack 规则，支持匹配项目源码（`src/...`，同时向后兼容不带 `src/` 前缀的相对路径）以及三方/跨团队 npm 包（`node_modules/<pkg>/...`，自动归一化 pnpm 嵌套路径与 monorepo workspace 软链）。
 2. **私有依赖与样式自动跟随**：
-   命中的重型组件所私有引用的辅助函数文件（如 `helper.js`）、内部子组件和本地图片资源，会自动跟随该组件一并收敛归属到目标异步分包，不会发生文件碎裂或遗漏。
-   组件引用的样式（SCSS/CSS）会被抽取并在构建期搬迁并合并到所有实际调用该组件的消费页面样式产物中，且相对路径引用（如 `@import` 或 `url()`）会被自动 rebase 重写。
+   命中的重型组件所私有引用的辅助函数文件（如 `helper.js`）、内部子组件和本地图片资源，会自动跟随该组件一并收敛归属到目标异步分包，不会发生文件碎裂或遗漏；若某个三方库同时被同步链与异步链引用，则自动沉淀到同步包（`vendors`）只打一份，不会报错也不会重复打包。
+   组件引用的样式（SCSS/CSS）会被抽取并在构建期搬迁并合并到所有实际调用该组件的消费页面或组件（支持 `appConfig.components` 入口）样式产物中，且相对路径引用（如 `@import` 或 `url()`）会被自动 rebase 重写。
 3. **微信协议与占位入口集成**：
    Taro 编译器会自动在每个生成或使用的异步分包根目录下生成符合微信规范的占位入口，并自动将其注入到微信小程序的 `app.json` 的 `subPackages` 字段中。在开发过程中业务开发者**无需**手动在 `app.json` 中定义这些异步子包。
 4. **多候选 Root 自动预算装箱 (`maxSize`)**：
@@ -68,7 +68,9 @@
 ## 三、使用前置条件
 
 - **平台要求**：微信小程序（`weapp`）。
-- **编译参数**：需启用新版混合开发构建模式（添加 `--new-blended` 参数）。
+- **编译参数**：需启用新版混合开发构建模式（添加 `--new-blended` 参数），支持以下两种构建命令：
+  - **常规混合模式**：`taro build --type weapp --new-blended`（支持同时包含 `pages`、`subPackages` 和 `components`）。
+  - **纯原生组件模式**：`taro build native-components --type weapp --new-blended`（仅构建 `app.config.ts` 中的 `components`，产物不生成 `app.js` 与 `app.json`，适合纯组件交付场景）。
 - **跨平台兼容行为**：
   若在其他平台（如 H5、支付宝小程序、京东小程序等）或非 `--new-blended` 构建中，Taro 会在读取配置阶段安全忽略该字段，并在终端输出友好提示，不会影响其他平台的正常打包。
 - **与 `mainPackageRoot` 的关系**：
@@ -126,10 +128,10 @@ export default defineAppConfig({
 
 | 属性名 | 类型 | 必填 | 默认值 | 说明 |
 | :--- | :--- | :---: | :---: | :--- |
-| `test` | `AsyncResourceCondition` | 是 | - | 匹配源码相对路径（相对于 `src/`，统一使用 `/` 正斜杠）。字符串仅匹配完整路径或去掉脚本扩展名后的完整路径；目录匹配应使用正则表达式或断言函数。也支持上述条件的数组。 |
+| `test` | `AsyncResourceCondition` | 是 | - | 匹配模块逻辑路径（统一 `/` 正斜杠，无前导 `/`）。支持匹配 `src/...`（向后兼容不带 `src/` 的存量写法）与 `node_modules/<pkg>/...`。字符串仅匹配完整路径或去掉脚本扩展名后的完整路径；目录/包匹配应使用正则表达式或断言函数。也支持上述条件的数组。 |
 | `include` | `AsyncResourceCondition` | 否 | - | 白名单范围收窄条件。 |
 | `exclude` | `AsyncResourceCondition` | 否 | - | 黑名单排除条件。 |
-| `root` | `string \| string[]` | 是 | - | 产物输出的目标分包路径（相对于构建输出目录 `dist/`）。传入单个路径表示固定输出；传入数组表示候选分包池（必须配合 `maxSize` 使用）。 |
+| `root` | `string \| string[]` | 是 | - | 产物输出的目标分包路径（相对于 `outputRoot`）。支持前导 `../` 指向与 `outputRoot` 并列的外部异步分包（如 `'../cart-async'`），便于宿主小程序零主包侵入集成。传入数组表示候选分包池（必须配合 `maxSize` 使用）。 |
 | `priority` | `number` | 否 | `0` | 规则优先级。当多个规则同时命中某个源码模块时，数值较高者胜出。 |
 | `maxSize` | `number` | 否 | - | 目标分包的容量上限预算（单位：**字节 Bytes**）。当 `root` 为数组时**必填**。此预算按模块未压缩代码体积估算，并在构建最终产物时复核。 |
 
@@ -185,6 +187,28 @@ export default defineAppConfig({
 })
 ```
 
+#### 场景 4：宿主零主包侵入的并列分包 + 组件入口 + `node_modules` 跨团队组件包
+当宿主小程序不允许将 `runtime.js` / `app.js` / `base.wxml` 放入主包时，可将 `outputRoot` 设为 `'dist/cart'`，异步分包 `root` 设为 `'../cart-async'`，并在 `app.config.ts` 中使用 `components` 输出主组件：
+
+```typescript
+export default defineAppConfig({
+  pages: [],
+  components: ['pages/cart/index'],
+  asyncSubPackages: [
+    {
+      test: [
+        /^src\/components\/popups\//,
+        /^node_modules\/@jd\/cart-popup\//,
+      ],
+      root: '../cart-async',
+    }
+  ]
+})
+```
+*构建效果*：产物直接输出为两个并列分包目录 `dist/cart/` 与 `dist/cart-async/`，`runtime.js` 自动生成 `require.async('../cart-async/...')`，且异步分包样式自动回填到购物车组件的 `.wxss` 中。
+- 若该项目仅作为纯组件交付、不希望分包产物包含 `app.js` 和 `app.json`，可直接使用 `taro build native-components --type weapp --new-blended` 构建。
+- 宿主其他原生页面复用该组件时，在页面 `.json` 中通过 `usingComponents`（跨分包时补 `componentPlaceholder`）声明，并在 WXML 中通过 `props="{{cartProps}}"` 传递属性。
+
 ---
 
 ## 五、业务代码编写规范
@@ -232,21 +256,27 @@ import './light-content' // 未命中任何规则的项目源码组件
 
 ## 六、示例工程与体验
 
-Taro 仓库内附带了开箱即用的完整示例工程：
-* **示例目录**：[`examples/subpackage-indie-async`](../../../examples/subpackage-indie-async)
+Taro 仓库内附带了两个开箱即用的完整示例工程：
+* **常规异步分包示例**：[`examples/subpackage-indie-async`](../../../examples/subpackage-indie-async)
+* **并列分包 + 组件入口多页复用 + `node_modules` 规则示例**：[`examples/async-subpackage-sibling`](../../../examples/async-subpackage-sibling)
 
 ### 运行体验步骤：
 1. **安装依赖并编译 Taro Runner**：
    ```bash
    pnpm install
+   pnpm --filter @tarojs/runner-utils build
    pnpm --filter @tarojs/webpack5-runner build
    ```
 2. **构建示例小程序**：
    ```bash
    pnpm --filter subpackage-indie-async-example run build
+   # 体验并列分包 + 组件入口 + node_modules 规则示例（--new-blended）：
+   pnpm --filter async-subpackage-sibling-example run build
+   # 或以纯原生组件模式构建（native-components + --new-blended，不产出 app.js / app.json）：
+   pnpm --filter async-subpackage-sibling-example run build:native
    ```
 3. **在微信开发者工具中预览**：
-   使用微信开发者工具导入 `examples/subpackage-indie-async/miniapp` 目录，在模拟器中进入页面点击体验动态加载，可以在调试器 Network / Console 面板中观察到对应的异步子包通过 `require.async` 顺畅拉取与渲染。
+   使用微信开发者工具分别导入 `examples/subpackage-indie-async/miniapp` 或 `examples/async-subpackage-sibling/miniapp` 目录，在模拟器中进入页面点击体验动态加载，可以在调试器 Network / Console 面板中观察到对应的异步子包通过 `require.async` 顺畅拉取与渲染。
 
 ---
 

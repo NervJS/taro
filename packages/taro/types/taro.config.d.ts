@@ -352,11 +352,11 @@ declare module './index' {
   /** 源码模块匹配条件，类比 webpack module.rules 的 test/include/exclude */
   type AsyncResourceCondition = string | RegExp | AsyncResourcePredicate | Array<string | RegExp | AsyncResourcePredicate>
 
-  /** 顶层异步分包规则：匹配源码模块并指定其动态 import 产物的输出目录 */
+  /** 顶层异步分包规则：匹配源码或 node_modules 模块并指定其动态 import 产物的输出目录 */
   interface AsyncSubPackageRule {
     /**
-     * 匹配源码模块。
-     * resource 为相对于 sourceDir 的路径，分隔符统一为 /。
+     * 匹配模块路径（类比 webpack module.rules.test）。
+     * 支持匹配项目源码（src/...，同时向后兼容相对 sourceDir 的旧写法）与三方包（node_modules/<pkg>/...），分隔符统一为 /。
      */
     test: AsyncResourceCondition
     /** 可选：进一步限定匹配范围。 */
@@ -365,6 +365,7 @@ declare module './index' {
     exclude?: AsyncResourceCondition
     /**
      * 异步子包根路径（相对于 outputRoot）。
+     * 支持前导 `../` 指向与 outputRoot 并列的外部异步分包（如 `'../cart-async'`），便于混合模式下将整个 dist/ 与异步分包作为两个并列分包集成到宿主小程序。
      * 字符串表示固定目标；数组表示有序候选目标，由 maxSize 预算分配算法选择。
      */
     root: string | string[]
@@ -561,12 +562,12 @@ declare module './index' {
      * @since 4.1.x
      */
     subPackageIndie?: SubPackageIndieConfig[]
-    /** 微信小程序异步分包规则（用于 newBlended 模式），按源码模块指定动态 import 产物目录；其他平台会忽略该配置
+    /** 微信小程序异步分包规则（用于 newBlended 模式），按源码或 node_modules 模块指定动态 import 产物目录；其他平台会忽略该配置
      * @example
      * ```js
      * asyncSubPackages: [
      *   { test: 'components/heavy-content/index', root: 'async/heavy' },
-     *   { test: /^components\/reports\//, root: ['async/reports', 'async/reports-2'], maxSize: 1500000 },
+     *   { test: [/^src\/components\/reports\//, /^node_modules\/@jd\/biz-comp\//], root: ['async/reports', 'async/reports-2'], maxSize: 1500000 },
      * ]
      * ```
      * @since 4.3.x

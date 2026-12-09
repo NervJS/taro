@@ -1,0 +1,26 @@
+.cart-main-card {
+  padding: 16px;
+  border-radius: 10px;
+  background-color: #ffffff;
+  border: 1px solid #e5e7eb;
+}
+
+.cart-main-title {
+  display: block;
+  font-size: 16px;
+  font-weight: 600;
+  color: #111827;
+}
+
+.cart-main-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 12px;
+}
+
+.cart-main-error {
+  display: block;
+  margin-top: 8px;
+  color: #cf1322;
+  font-size: 12px;
+}
