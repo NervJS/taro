@@ -133,6 +133,28 @@ describe.each([
     }
   })
 
+  test('should point the page at the config emitted for a platform-specific component entry', () => {
+    const taroEnv = process.env.TARO_ENV
+    process.env.TARO_ENV = 'weapp'
+    try {
+      write('node_modules/pkg/button/index.weapp.js', '')
+      write('node_modules/pkg/button/index.weapp.json', '{"component": true}')
+      write('node_modules/pkg/button/index.weapp.wxml', '')
+      addPage('home', { btn: '../../../node_modules/pkg/button/index' })
+
+      const { assets, pageConfigs } = build(['home'])
+
+      expect(pageConfigs.home.usingComponents.btn).toBe('/npm/pkg/button/index')
+      expect(assets).toHaveProperty([`${pageConfigs.home.usingComponents.btn.slice(1)}.json`])
+    } finally {
+      if (taroEnv === undefined) {
+        delete process.env.TARO_ENV
+      } else {
+        process.env.TARO_ENV = taroEnv
+      }
+    }
+  })
+
   // HarmonyPlugin has no skipProcessUsingComponents option
   ;(name === 'MiniPlugin' ? test : test.skip)('should keep the reference when skipProcessUsingComponents is on', () => {
     addComponent('node_modules_backup/button')

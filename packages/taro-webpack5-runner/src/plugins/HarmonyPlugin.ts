@@ -606,7 +606,9 @@ export default class TaroHarmonyPlugin {
           REG_NODE_MODULES.test(item.path) &&
           fs.existsSync(componentPath)
         ) {
-          fileConfig.usingComponents[item.name] = `/${this.getComponentName(componentPath)}`
+          // 和 generateConfigFile 里的 getConfigPath() 一样去掉最后的扩展名（如 index.weapp -> index），
+          // 引用才能对上生成的组件配置
+          fileConfig.usingComponents[item.name] = `/${this.getTargetFilePath(this.getComponentName(componentPath), '')}`
         }
         if (fs.existsSync(componentPath) && !Array.from(this.components).some(item => item.path === componentPath)) {
           const componentName = this.getComponentName(componentPath)
