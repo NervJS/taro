@@ -71,7 +71,7 @@ describe.each([
   }
 
   // Runs compileFile on the pages, then writes every page and component config as the build does
-  function build (pages: string[], options: Record<string, unknown> = {}) {
+  function build (pages: string[], options: Record<string, unknown> = {}, afterCompile?: (plugin: any) => void) {
     const plugin = Object.create(Plugin.prototype)
     plugin.context = root
     plugin.options = {
@@ -98,6 +98,7 @@ describe.each([
       plugin.compileFile(file)
       return file
     })
+    afterCompile?.(plugin)
     for (const component of plugin.components) {
       plugin.generateConfigFile(compilation, compiler, component.path, JSON.parse(fs.readFileSync(component.path.replace(/\.js$/, '.json'), 'utf8')))
     }
@@ -152,6 +153,22 @@ describe.each([
       } else {
         process.env.TARO_ENV = taroEnv
       }
+    }
+  })
+
+  test('should point a reference added after the components were collected at the emitted config', () => {
+    const ref = '../../../npm-packages/node_modules/pkg/button/index'
+    addComponent('npm-packages/node_modules/pkg/button')
+    addPage('home', { button: ref })
+
+    // like a modifyMiniConfigs hook, which runs after compileFile has collected the components
+    const { assets, pageConfigs } = build(['home'], {}, plugin => {
+      plugin.filesConfig[plugin.getConfigFilePath('pages/home/index')].content.usingComponents['second-button'] = ref
+    })
+
+    for (const name of ['button', 'second-button']) {
+      expect(pageConfigs.home.usingComponents[name]).toBe('/npm-packages/npm/pkg/button/index')
+      expect(assets).toHaveProperty([`${pageConfigs.home.usingComponents[name].slice(1)}.json`])
     }
   })
 
