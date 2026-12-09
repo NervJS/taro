@@ -13,3 +13,7 @@ H5 项目通过 `@tarojs/taro` 调用离屏画布时，可在 H5 专用 tsconfig
 ```
 
 此入口为 `Taro.createOffscreenCanvas().getContext()` 提供可空的浏览器 2D/WebGL 类型。调用方应先判断上下文是否存在。小程序项目继续使用默认类型入口。
+
+## H5 file system
+
+See [file storage, supported methods and browser limits](./docs/files.md).
