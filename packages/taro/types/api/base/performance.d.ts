@@ -112,7 +112,7 @@ declare module '../../index' {
      * @supported weapp, h5
      * @see https://developers.weixin.qq.com/miniprogram/dev/api/base/performance/PerformanceObserver.observe.html
      */
-    observe(option: PerformanceObserver.observe.Option | PerformanceObserver.observe.TypeOption | PerformanceObserver.observe.EntryTypesOption): void
+    observe(option: PerformanceObserver.observe.Option): void
   }
 
   namespace PerformanceEntry {
@@ -147,20 +147,6 @@ declare module '../../index' {
       interface Option {
         /** 指标类型。不能和 entryTypes 同时使用 */
         type: keyof EntryType
-        /** 指标类型列表。不能和 type 同时使用。 */
-        entryTypes: (keyof EntryType)[]
-      }
-      /** 监听单个指标类型 */
-      interface TypeOption {
-        /** 指标类型。不能和 entryTypes 同时使用 */
-        type: keyof EntryType
-        /** 不能和 type 同时使用 */
-        entryTypes?: undefined
-      }
-      /** 监听多个指标类型 */
-      interface EntryTypesOption {
-        /** 不能和 entryTypes 同时使用 */
-        type?: undefined
         /** 指标类型列表。不能和 type 同时使用。 */
         entryTypes: (keyof EntryType)[]
       }
@@ -265,7 +251,7 @@ declare module '../../index' {
      *  - 目前，当开启代码 [按需注入](https://developers.weixin.qq.com/miniprogram/dev/framework/ability/lazyload.html) `时，evaluateScript` 将仅包含公有部分代码，页面和组件的代码注入的时间会包含在 `firstRender` 中（因为页面和组件的代码注入过程成为了首次渲染过程的一部分）。因此开启按需注入后，脚本耗时降低，渲染时间提高属于正常现象，优化效果可以关注整体启动耗时（`appLaunch`）来评估。
      *  - `firstPaint` 和 `firstContentfulPaint` 指标在开启 `vconsole` 的情况下，由于绘制 `vconsoel` 的面板，会导致数据提前。
      *  - H5 端基于浏览器 [Performance API](https://developer.mozilla.org/zh-CN/docs/Web/API/Performance) 实现，返回的是浏览器标准的性能数据（如 `navigation`、`resource`、`paint` 等类型），与小程序的指标类型不同；可通过 `supportedEntryTypes` 获取当前浏览器支持的类型。浏览器不支持 `PerformanceObserver` 时，监听器不会收到任何数据。
-     *  - 浏览器的性能数据类型，以及 `observe` 可用的浏览器指标类型和 `buffered` 选项，声明在 H5 专用类型中，可通过 `@tarojs/taro-h5/types/h5` 启用，也可从 `@tarojs/taro-h5` 导入同名函数。
+     *  - 浏览器的性能数据类型，以及 `observe` 单独传入 `type` 或 `entryTypes` 的写法、浏览器指标类型和 `buffered` 选项，声明在 H5 专用类型中，可通过 `@tarojs/taro-h5/types/h5` 启用（见下方 H5 示例），也可从 `@tarojs/taro-h5` 导入同名函数。
      * @supported weapp, tt, h5
      * @example
      * ```tsx
@@ -274,6 +260,20 @@ declare module '../../index' {
      *   console.log(entryList.getEntries())
      * })
      * observer.observe({ entryTypes: ['render', 'script', 'navigation'] })
+     * ```
+     * @example
+     * H5 端可在 H5 专用 tsconfig 的 `compilerOptions.types` 中加入 `@tarojs/taro-h5/types/h5`，或在 H5 专用声明文件中引用，使类型与浏览器的性能数据一致：
+     *
+     * ```tsx
+     * /// <reference types="@tarojs/taro-h5/types/h5" />
+     * import Taro from '@tarojs/taro'
+     *
+     * const observer = Taro.getPerformance().createObserver((entryList) => {
+     *   entryList.getEntries().forEach((entry) => {
+     *     console.log(entry.entryType, entry.name, entry.startTime)
+     *   })
+     * })
+     * observer.observe({ type: 'largest-contentful-paint', buffered: true })
      * ```
      * @see https://developers.weixin.qq.com/miniprogram/dev/api/base/performance/wx.getPerformance.html
      */

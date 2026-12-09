@@ -3,6 +3,9 @@ import Taro from '@tarojs/taro'
 import { getPerformance } from '../../src/index'
 
 declare function acceptEntry(name: string, entryType: string, startTime: number, duration: number): void
+declare function acceptEntryTypeCount(count: number): void
+
+type MiniObserve = Taro.PerformanceObserver['observe']
 
 const miniPerformance = Taro.getPerformance()
 const miniObserver = miniPerformance.createObserver(() => {})
@@ -22,16 +25,22 @@ export function forwardMiniObserveOption (observer: Taro.PerformanceObserver, op
   return option.entryTypes.length
 }
 
-miniObserver.observe({ type: 'navigation' })
-miniObserver.observe({ entryTypes: ['navigation', 'render', 'script'] })
-// @ts-expect-error Either type or entryTypes is required.
+export function countMiniObserveEntryTypes (option: Parameters<MiniObserve>[0]) {
+  return option.entryTypes.length
+}
+
+export const observeMiniEntryTypes: MiniObserve = option => {
+  acceptEntryTypeCount(option.entryTypes.length)
+}
+
+// @ts-expect-error The mini program Option requires type and entryTypes.
 miniObserver.observe({})
 // @ts-expect-error Mini program entry types are checked, so typos are reported.
-miniObserver.observe({ entryTypes: ['navigaton'] })
+miniObserver.observe({ type: 'navigation', entryTypes: ['navigaton'] })
 // @ts-expect-error Browser entry types are only declared for H5.
-miniObserver.observe({ type: 'paint' })
+miniObserver.observe({ type: 'paint', entryTypes: ['paint'] })
 // @ts-expect-error buffered is only declared for H5.
-miniObserver.observe({ type: 'navigation', buffered: true })
+miniObserver.observe({ type: 'navigation', entryTypes: ['navigation'], buffered: true })
 
 for (const entry of miniPerformance.getEntriesByType('navigation')) {
   entry.path.toUpperCase()
