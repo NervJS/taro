@@ -10,9 +10,14 @@ const observer = performance.createObserver(entryList => {
 })
 
 observer.observe({ type: 'largest-contentful-paint', buffered: true })
+observer.observe({ entryTypes: ['navigation', 'paint', 'layout-shift'] })
 observer.observe({ entryTypes: observer.supportedEntryTypes })
 // @ts-expect-error Either type or entryTypes is required.
 observer.observe({})
+// @ts-expect-error type and entryTypes cannot be used together.
+observer.observe({ type: 'paint', entryTypes: ['paint'] })
+// @ts-expect-error buffered only applies to type.
+observer.observe({ entryTypes: ['paint'], buffered: true })
 
 const [entry] = performance.getEntriesByType('navigation')
 if (entry) {

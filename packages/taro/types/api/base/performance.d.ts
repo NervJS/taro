@@ -146,23 +146,17 @@ declare module '../../index' {
     namespace observe {
       /** 监听单个指标类型 */
       interface TypeOption {
-        /** 指标类型。不能和 entryTypes 同时使用。H5 端可传入 `supportedEntryTypes` 返回的任意类型 */
-        type: keyof EntryType | (string & Record<never, never>)
+        /** 指标类型。不能和 entryTypes 同时使用 */
+        type: keyof EntryType
         /** 不能和 type 同时使用 */
         entryTypes?: never
-        /** 是否同时接收监听开始前已缓冲的数据。仅 H5 支持
-         * @supported h5
-         */
-        buffered?: boolean
       }
       /** 监听多个指标类型 */
       interface EntryTypesOption {
         /** 不能和 entryTypes 同时使用 */
         type?: never
-        /** 指标类型列表。不能和 type 同时使用。H5 端可传入 `supportedEntryTypes` 返回的任意类型 */
-        entryTypes: (keyof EntryType | (string & Record<never, never>))[]
-        /** 仅能和 type 同时使用 */
-        buffered?: never
+        /** 指标类型列表。不能和 type 同时使用。 */
+        entryTypes: (keyof EntryType)[]
       }
       /** `type` 和 `entryTypes` 必须且只能传入其中一个 */
       type Option = TypeOption | EntryTypesOption
@@ -173,38 +167,6 @@ declare module '../../index' {
         render
         /** 脚本 */
         script
-        /** 资源加载。仅 H5 支持
-         * @supported h5
-         */
-        resource
-        /** 绘制。仅 H5 支持
-         * @supported h5
-         */
-        paint
-        /** 用户自定义标记。仅 H5 支持
-         * @supported h5
-         */
-        mark
-        /** 用户自定义测量。仅 H5 支持
-         * @supported h5
-         */
-        measure
-        /** 长任务。仅 H5 支持
-         * @supported h5
-         */
-        longtask
-        /** 最大内容绘制（LCP）。仅 H5 支持
-         * @supported h5
-         */
-        'largest-contentful-paint'
-        /** 布局偏移（CLS）。仅 H5 支持
-         * @supported h5
-         */
-        'layout-shift'
-        /** 首次输入延迟（FID）。仅 H5 支持
-         * @supported h5
-         */
-        'first-input'
       }
     }
   }
@@ -299,7 +261,7 @@ declare module '../../index' {
      *  - 目前，当开启代码 [按需注入](https://developers.weixin.qq.com/miniprogram/dev/framework/ability/lazyload.html) `时，evaluateScript` 将仅包含公有部分代码，页面和组件的代码注入的时间会包含在 `firstRender` 中（因为页面和组件的代码注入过程成为了首次渲染过程的一部分）。因此开启按需注入后，脚本耗时降低，渲染时间提高属于正常现象，优化效果可以关注整体启动耗时（`appLaunch`）来评估。
      *  - `firstPaint` 和 `firstContentfulPaint` 指标在开启 `vconsole` 的情况下，由于绘制 `vconsoel` 的面板，会导致数据提前。
      *  - H5 端基于浏览器 [Performance API](https://developer.mozilla.org/zh-CN/docs/Web/API/Performance) 实现，返回的是浏览器标准的性能数据（如 `navigation`、`resource`、`paint` 等类型），与小程序的指标类型不同；可通过 `supportedEntryTypes` 获取当前浏览器支持的类型。浏览器不支持 `PerformanceObserver` 时，监听器不会收到任何数据。
-     *  - H5 公共入口的专用类型可通过 `@tarojs/taro-h5/types/h5` 启用，也可从 `@tarojs/taro-h5` 导入同名函数。
+     *  - 浏览器的性能数据类型，以及 `observe` 可用的浏览器指标类型和 `buffered` 选项，声明在 H5 专用类型中，可通过 `@tarojs/taro-h5/types/h5` 启用，也可从 `@tarojs/taro-h5` 导入同名函数。
      * @supported weapp, tt, h5
      * @example
      * ```tsx

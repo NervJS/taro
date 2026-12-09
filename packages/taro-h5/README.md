@@ -16,4 +16,4 @@ H5 项目通过 `@tarojs/taro` 调用离屏画布时，可在 H5 专用 tsconfig
 
 ## H5 性能数据类型
 
-同一入口也会让 `Taro.getPerformance()` 使用浏览器 Performance API 的类型：性能数据为浏览器的 `PerformanceEntry`，不包含 `path` 等小程序专属字段，`supportedEntryTypes` 为类型名称数组，监听回调收到浏览器的 `PerformanceObserverEntryList`。小程序项目继续使用默认类型入口。
+同一入口也会让 `Taro.getPerformance()` 使用浏览器 Performance API 的类型：性能数据为浏览器的 `PerformanceEntry`，不包含 `path` 等小程序专属字段，`supportedEntryTypes` 为类型名称数组，`observe` 可传入浏览器支持的类型名称（如 `paint`、`largest-contentful-paint`），使用 `type` 时可传入 `buffered`，监听回调收到浏览器的 `PerformanceObserverEntryList`。小程序项目继续使用默认类型入口。

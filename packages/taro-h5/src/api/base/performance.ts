@@ -1,10 +1,8 @@
-import Taro from '@tarojs/api'
-
 import { temporarilyNotSupport } from '../../utils'
 
-import type { H5Performance, H5PerformanceObserver } from '../../../types/performance'
+import type { H5Performance, H5PerformanceObserveOption, H5PerformanceObserver } from '../../../types/performance'
 
-export type { H5Performance, H5PerformanceObserver } from '../../../types/performance'
+export type { H5Performance, H5PerformanceObserveOption, H5PerformanceObserver } from '../../../types/performance'
 
 const isObserverSupported = () => typeof PerformanceObserver === 'function'
 
@@ -23,7 +21,7 @@ class TaroH5PerformanceObserver implements H5PerformanceObserver {
     return [...(types || [])]
   }
 
-  observe (option: Taro.PerformanceObserver.observe.Option) {
+  observe (option: H5PerformanceObserveOption) {
     this._observer?.observe(option)
   }
 
