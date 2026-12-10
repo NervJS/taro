@@ -100,7 +100,11 @@ export class ClassList {
     const index = this.tokenList.indexOf(token)
 
     if (~index) {
-      this.tokenList.splice(index, 1, replacement_token)
+      if (token !== replacement_token) {
+        this.tokenList.splice(index, 1, replacement_token)
+        const firstIndex = this.tokenList.indexOf(replacement_token)
+        this.tokenList = this.tokenList.filter((t, i) => t !== replacement_token || i === firstIndex)
+      }
       this._update()
     }
   }

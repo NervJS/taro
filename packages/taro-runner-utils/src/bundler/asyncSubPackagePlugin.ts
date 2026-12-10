@@ -1,10 +1,16 @@
 import path from 'node:path'
 
 import { REG_SCRIPTS, REG_STYLE } from '@tarojs/helper'
+import postcss from 'postcss'
 
 import { createAsyncCommonChunkName, getAsyncRootAssetNames, getAsyncRootForModule, getSingleAsyncRootForModules, getSourceRootForResource, normalizePathForAsyncSubPackage } from './asyncSubPackage'
+import { allocateAsyncChunksShared, getSourceRelativePath, resolveAsyncSubPackageRule } from './asyncSubPackageConfig'
+import { createSharedRuntimeWaitSource } from './asyncSubPackageRuntime'
+import { getSharedRuntimeGlobalObject, SHARED_GLOBAL_ASYNC } from './sharedRuntimeConstants'
 
 import type { SubPackage } from '@tarojs/taro'
+import type { NormalizedAsyncSubPackageRule } from './asyncSubPackageConfig'
+import type { SharedRuntimeGate } from './asyncSubPackageRuntime'
 import type { BaseMiniPlugin } from './miniPlugin'
 import type { AsyncSubPackageRuntimeRoot } from './subPackageIndiePlugin'
 
@@ -14,6 +20,7 @@ type TaroMiniPlugin = BaseMiniPlugin<any, any>
 const PLUGIN_NAME = 'TaroAsyncSubPackagePlugin'
 const ASYNC_SUBPACKAGE_ENTRY = 'index'
 const COMMON_CACHE_GROUP_PATCHED = Symbol.for('taroAsyncSubPackageCommonCacheGroupPatched')
+const STYLE_IMPORT_REQUEST_REG = /^\s*(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^'")\s]+))/i
 
 function getModuleResource (module: any): string {
   return (module?.resource || module?.nameForCondition?.() || '').replace(/\?.*$/, '')
@@ -56,10 +63,22 @@ function createAsyncSplitChunkName (asyncRoot: string, chunks: any[]): string {
   return createAsyncCommonChunkName(asyncRoot, chunkNames || 'common')
 }
 
+function normalizePackagePath (value: string): string {
+  return normalizePathForAsyncSubPackage(value).replace(/^\/+|\/+$/g, '')
+}
+
+function subPackageRootsOverlap (leftRoot: string, rightRoot: string): boolean {
+  const left = normalizePackagePath(leftRoot)
+  const right = normalizePackagePath(rightRoot)
+  return left === right || left.startsWith(`${right}/`) || right.startsWith(`${left}/`)
+}
+
 function createMiniAppConfigContent (content: Record<string, any>, subPackages: SubPackage[]) {
   const result: Record<string, any> = { ...content, subPackages }
-  // subPackageIndie/subpackages 是 Taro 编译期配置，不能透出到微信小程序 app.json。
+  // 编译期配置不能透出到微信小程序 app.json，同时清掉 subPackages 的大小写别名重复键。
   delete result.subPackageIndie
+  delete result.asyncSubPackages
+  delete result.subpackages
   return result
 }
 
@@ -117,7 +136,10 @@ function createRequestResolverRuntimeSource (Template: any) {
   ]
 }
 
-function createRequireAsyncLoaderRuntimeSource (Template: any, loadScript: string) {
+function createRequireAsyncLoaderRuntimeSource (
+  Template: any,
+  loadScript: string
+) {
   return [
     'var asyncSubPackageInProgress = {};',
     `${loadScript} = function(url, done) {`,
@@ -143,6 +165,22 @@ function createRequireAsyncLoaderRuntimeSource (Template: any, loadScript: strin
   ]
 }
 
+function createSharedRuntimeEnsureChunkHandlerSource (
+  Template: any,
+  ensureChunkHandlers: string,
+  sharedRuntimeGate?: SharedRuntimeGate | null
+) {
+  if (!sharedRuntimeGate) return []
+  return [
+    ...createSharedRuntimeWaitSource(Template, sharedRuntimeGate),
+    `${ensureChunkHandlers}.sharedRuntime = function(chunkId, promises) {`,
+    Template.indent([
+      'promises.push(waitSharedRuntime());'
+    ]),
+    '};'
+  ]
+}
+
 function createMiniCssRuntimeSource (Template: any, ensureChunkHandlers: string) {
   return [
     `${ensureChunkHandlers}.miniCss = function(chunkId, promises) {`,
@@ -157,7 +195,8 @@ function createMiniCssRuntimeSource (Template: any, ensureChunkHandlers: string)
 function createMiniAsyncSubPackageRuntimeSource (
   Template: any,
   runtimeGlobals: { loadScript: string, ensureChunkHandlers: string, getChunkScriptFilename: string, publicPath: string },
-  asyncRootEntries: AsyncSubPackageRuntimeRoot[]
+  asyncRootEntries: AsyncSubPackageRuntimeRoot[],
+  sharedRuntimeGate?: SharedRuntimeGate | null
 ) {
   const { loadScript, ensureChunkHandlers, getChunkScriptFilename, publicPath } = runtimeGlobals
   const asyncRootRuntimeEntries = createNormalizedRuntimeRootEntries(asyncRootEntries)
@@ -168,6 +207,7 @@ function createMiniAsyncSubPackageRuntimeSource (
     ...createChunkFilenameRuntimeSource(Template, getChunkScriptFilename),
     ...createRequestResolverRuntimeSource(Template),
     ...createRequireAsyncLoaderRuntimeSource(Template, loadScript),
+    ...createSharedRuntimeEnsureChunkHandlerSource(Template, ensureChunkHandlers, sharedRuntimeGate),
     ...createMiniCssRuntimeSource(Template, ensureChunkHandlers)
   ])
 }
@@ -182,7 +222,8 @@ type AsyncSubPackageRuntimeGlobals = {
 function createMiniAsyncSubPackageRuntimeModuleClass (
   webpack: any,
   Template: any,
-  runtimeGlobals: AsyncSubPackageRuntimeGlobals
+  runtimeGlobals: AsyncSubPackageRuntimeGlobals,
+  sharedRuntimeGate?: SharedRuntimeGate | null
 ) {
   const RuntimeModule = webpack.RuntimeModule
   const stageAttach = RuntimeModule.STAGE_ATTACH || 10
@@ -197,7 +238,7 @@ function createMiniAsyncSubPackageRuntimeModuleClass (
     }
 
     generate () {
-      return createMiniAsyncSubPackageRuntimeSource(Template, runtimeGlobals, this.asyncRootEntries)
+      return createMiniAsyncSubPackageRuntimeSource(Template, runtimeGlobals, this.asyncRootEntries, sharedRuntimeGate)
     }
   }
 }
@@ -215,8 +256,15 @@ export default class AsyncSubPackagePlugin {
   private appliedCompilers: WeakSet<Compiler> = new WeakSet()
   private miniHooksApplied = false
   private asyncModuleCache = new WeakMap<any, string | null | undefined>()
+  private asyncModuleSourceRootCache = new WeakMap<any, Set<string>>()
   private asyncChunkRootCache = new WeakMap<any, string | null>()
   private asyncChunkSourceRoots = new Map<string, Set<string>>()
+  asyncRules: NormalizedAsyncSubPackageRule[] = []
+  private usedAsyncRoots = new Set<string>()
+  private generatedAsyncSubPackages = new WeakSet<SubPackage>()
+  private blockedAsyncRootCompilations = new WeakSet<object>()
+  private asyncChunkConsumers = new Map<string, string[]>()
+  private asyncDependencyRuleCache = new WeakMap<any, NormalizedAsyncSubPackageRule | null | undefined>()
 
   constructor (miniPlugin: TaroMiniPlugin, asyncRootMap?: Map<string, string>) {
     this.miniPlugin = miniPlugin
@@ -234,20 +282,57 @@ export default class AsyncSubPackagePlugin {
     this.asyncRuntimeRoots = asyncRuntimeRoots.map(item => ({ ...item }))
   }
 
+  updateAsyncRules (rules: NormalizedAsyncSubPackageRule[]) {
+    this.asyncRules = rules.map(rule => ({ ...rule, roots: [...rule.roots] }))
+  }
+
+  private isEnabled (): boolean {
+    return this.asyncRootMap.size > 0 || this.asyncRules.length > 0
+  }
+
+  /**
+   * webpack 5 的 childCompiler 会继承父编译器除 make/compile/emit/afterEmit/invalid/done/thisCompilation
+   * 之外的 hooks（含 compilation，见 webpack/lib/Compiler.js createChildCompiler）。
+   * 本插件的 chunk 归属、样式/模板搬迁和 runtime 注入只对主编译生效，
+   * independent 分包等子编译必须跳过，否则会在子编译里重复执行归属与产物搬迁。
+   */
+  private isChildCompilation (compilation: any): boolean {
+    return Boolean(compilation?.compiler?.isChild?.())
+  }
+
+  private getConfiguredAsyncRoots (): string[] {
+    const roots = new Set<string>()
+    for (const root of this.asyncRootMap.values()) roots.add(root)
+    for (const rule of this.asyncRules) {
+      for (const root of rule.roots) roots.add(root)
+    }
+    return Array.from(roots)
+  }
+
   apply (compiler?: Compiler) {
     if (compiler && !this.appliedCompilers.has(compiler)) {
       this.appliedCompilers.add(compiler)
-      compiler.hooks.compilation.tap(PLUGIN_NAME, () => {
+      compiler.hooks.compilation.tap(PLUGIN_NAME, (compilation: any) => {
+        if (this.isChildCompilation(compilation)) return
         this.asyncModuleCache = new WeakMap()
+        this.asyncModuleSourceRootCache = new WeakMap()
         this.asyncChunkRootCache = new WeakMap()
         this.asyncChunkSourceRoots = new Map()
+        this.usedAsyncRoots = new Set()
+        this.asyncChunkConsumers = new Map()
+        this.asyncDependencyRuleCache = new WeakMap()
+        this.unnamedChunkKeys = new WeakMap()
+        this.unnamedChunkKeySeq = 0
       })
       this.setupAsyncBabel(compiler)
-      this.setupAsyncSplitChunks(compiler)
       this.setupAsyncChunkOptimization(compiler)
       this.setupAsyncChunkRuntime(compiler)
       this.setupAsyncChunkAssetExtraction(compiler)
     }
+
+    // 规则配置在 watch 下每次 apply 都会 refresh，
+    // 必须同步重建 splitChunks cache groups，避免闭包持有旧 rule 对象。
+    if (compiler) this.setupAsyncSplitChunks(compiler)
 
     if (!this.miniHooksApplied) {
       this.miniHooksApplied = true
@@ -257,8 +342,9 @@ export default class AsyncSubPackagePlugin {
 
   private setupAsyncBabel (compiler: Compiler) {
     compiler.hooks.compilation.tap(PLUGIN_NAME, (_compilation, { normalModuleFactory }) => {
+      if (this.isChildCompilation(_compilation)) return
       normalModuleFactory.hooks.afterResolve.tap(PLUGIN_NAME, data => {
-        if (this.asyncRootMap.size === 0) return
+        if (!this.isEnabled()) return
         const { loaders } = data.createData
         if (!loaders) return
 
@@ -306,6 +392,12 @@ export default class AsyncSubPackagePlugin {
 
   // ==================== Async SplitChunks ====================
 
+  // ==================== Async SplitChunks ====================
+
+  // 此处直接改写共享的 compiler.options.optimization.splitChunks.cacheGroups，
+  // 生效前提是 SplitChunksPlugin 在其 normalizeCacheGroups 阶段（compiler.thisCompilation 前）
+  // 读取并且引用同一组对象；webpack 升级时请确认该读取时机没有发生变化，
+  // 并顺带核对 SplitChunksPlugin README 中 cacheGroups 归一化文档。
   private setupAsyncSplitChunks (compiler: Compiler) {
     const splitChunks = compiler.options.optimization?.splitChunks
     if (!splitChunks) return
@@ -324,18 +416,21 @@ export default class AsyncSubPackagePlugin {
       Object.defineProperty(commonCacheGroup, COMMON_CACHE_GROUP_PATCHED, { value: true, enumerable: false })
     }
 
-    (cacheGroups as any).asyncSubPackage = {
-      chunks: 'async',
-      minChunks: 2,
-      minSize: 0,
-      priority: 20,
-      enforce: true,
-      name: (_module: any, chunks: any[]) => {
-        const asyncRoot = getAsyncRootFromChunks(chunks, this.asyncRootMap)
-        if (!asyncRoot) return false
-        return createAsyncSplitChunkName(asyncRoot, chunks)
-      },
-      test: (module: any, context: any) => this.isAsyncSubPackageModule(module, context),
+    // 纯规则模式没有 sourceRoot -> asyncRoot 映射，legacy 共享 cache group 不做事，直接跳过。
+    if (this.asyncRules.length === 0) {
+      (cacheGroups as any).asyncSubPackage = {
+        chunks: 'async',
+        minChunks: 2,
+        minSize: 0,
+        priority: 20,
+        enforce: true,
+        name: (_module: any, chunks: any[]) => {
+          const asyncRoot = getAsyncRootFromChunks(chunks, this.asyncRootMap)
+          if (!asyncRoot) return false
+          return createAsyncSplitChunkName(asyncRoot, chunks)
+        },
+        test: (module: any, context: any) => this.isAsyncSubPackageModule(module, context),
+      }
     }
     splitChunks.cacheGroups = cacheGroups
   }
@@ -348,21 +443,181 @@ export default class AsyncSubPackagePlugin {
   }
 
   private isAsyncSubPackageModule (module: any, context: any): boolean {
-    if (this.asyncRootMap.size === 0) return false
+    if (!this.isEnabled()) return false
     if (!isJavaScriptModule(module)) return false
-
+    if (this.asyncRules.length > 0) return this.isPureAsyncModule(module, context)
     const asyncRoot = this.getCachedAsyncRootForModule(module, context)
     return Boolean(asyncRoot)
   }
 
-  private isPureAsyncSubPackageModule (module: any, context: any): boolean {
-    if (!this.isAsyncSubPackageModule(module, context)) return false
-
+  private isPureAsyncModule (module: any, context: any): boolean {
     const chunks = Array.from(context?.chunkGraph?.getModuleChunksIterable?.(module) || [])
-    // splitChunks test 没有 chunkGraph 时不要过度排除，交回默认 common cacheGroup。
     if (chunks.length === 0) return false
-
     return chunks.every((chunk: any) => !chunk.canBeInitial?.())
+  }
+
+  private isPureAsyncSubPackageModule (module: any, context: any): boolean {
+    // 规则模式下 isAsyncSubPackageModule 已等价 isPureAsyncModule，避免重复求值。
+    if (this.asyncRules.length > 0) return this.isAsyncSubPackageModule(module, context)
+    if (!this.isAsyncSubPackageModule(module, context)) return false
+    return this.isPureAsyncModule(module, context)
+  }
+
+  private isStyleModule (module: any): boolean {
+    const moduleType = module?.type || ''
+    if (moduleType.startsWith('css')) return true
+    return REG_STYLE.test(getModuleResource(module))
+  }
+
+  private isConcatenatedModule (module: any): boolean {
+    return module?.constructor?.name === 'ConcatenatedModule'
+  }
+
+  /** 递归展开 production scope hoisting 产生的 ConcatenatedModule，避免内部模块漏检。 */
+  private collectRuleRelevantModules (module: any, out: any[]): void {
+    if (!module) return
+    if (this.isConcatenatedModule(module)) {
+      const innerList = Array.from((module as any).modules || []) as any[]
+      for (const item of innerList) {
+        this.collectRuleRelevantModules(item?.module ?? item, out)
+      }
+      return
+    }
+    if (isJavaScriptModule(module) || this.isStyleModule(module)) out.push(module)
+  }
+
+  private getModuleSourceResource (module: any): string | null {
+    const resource = getModuleResource(module)
+    if (!resource) return null
+    return getSourceRelativePath(resource, this.miniPlugin.options.sourceDir)
+  }
+
+  private resolveFileRuleForModule (module: any): NormalizedAsyncSubPackageRule | null {
+    const resource = this.getModuleSourceResource(module)
+    if (!resource) return null
+    return resolveAsyncSubPackageRule(this.asyncRules, resource)
+  }
+
+  private getRuleTargetKey (rule: NormalizedAsyncSubPackageRule): string {
+    return `${[...rule.roots].sort().join('\u0000')}\u0000${rule.maxSize ?? ''}`
+  }
+
+  private getModuleIssuers (module: any, moduleGraph: any): Set<any> {
+    const issuers = new Set<any>()
+    const issuer = moduleGraph?.getIssuer?.(module)
+    let hasInactiveIssuerConnection = false
+    const incoming = moduleGraph?.getIncomingConnections?.(module)
+    if (incoming) {
+      for (const connection of incoming) {
+        if (!connection?.originModule) continue
+        if (connection.isActive?.(undefined) !== false) {
+          issuers.add(connection.originModule)
+        } else if (connection.originModule === issuer) {
+          hasInactiveIssuerConnection = true
+        }
+      }
+    }
+    // getIssuer 不区分连接是否已被 tree-shaking 移除，不能重新加入已知失活来源。
+    if (issuer && !hasInactiveIssuerConnection) issuers.add(issuer)
+    return issuers
+  }
+
+  /**
+   * 私有依赖跟随：模块未直接命中 test 时，沿异步 issuer 链找到唯一直接命中的规则。
+   * 命中规则返回规则；出现不同目标或无法收敛返回 null；非项目源码且无目标返回 undefined。
+   * 通过 Tarjan SCC 按强连通分量收敛循环依赖，避免回访截断污染缓存。
+   */
+  private resolveFileRuleByDependency (
+    module: any,
+    moduleGraph: any
+  ): NormalizedAsyncSubPackageRule | null | undefined {
+    if (!module) return undefined
+    if (this.asyncDependencyRuleCache.has(module)) return this.asyncDependencyRuleCache.get(module)
+
+    let nextIndex = 0
+    const indices = new Map<any, number>()
+    const lowlink = new Map<any, number>()
+    const onStack = new Set<any>()
+    const stack: any[] = []
+
+    const strongConnect = (current: any) => {
+      if (this.asyncDependencyRuleCache.has(current)) return
+
+      const direct = this.resolveFileRuleForModule(current)
+      if (direct) {
+        this.asyncDependencyRuleCache.set(current, direct)
+        return
+      }
+
+      const currentIndex = nextIndex++
+      indices.set(current, currentIndex)
+      lowlink.set(current, currentIndex)
+      stack.push(current)
+      onStack.add(current)
+
+      const issuers = this.getModuleIssuers(current, moduleGraph)
+      for (const issuerModule of issuers) {
+        if (this.asyncDependencyRuleCache.has(issuerModule)) continue
+        const issuerDirect = this.resolveFileRuleForModule(issuerModule)
+        if (issuerDirect) {
+          this.asyncDependencyRuleCache.set(issuerModule, issuerDirect)
+          continue
+        }
+
+        if (!indices.has(issuerModule)) {
+          strongConnect(issuerModule)
+          lowlink.set(current, Math.min(lowlink.get(current)!, lowlink.get(issuerModule)!))
+        } else if (onStack.has(issuerModule)) {
+          lowlink.set(current, Math.min(lowlink.get(current)!, indices.get(issuerModule)!))
+        }
+      }
+
+      if (lowlink.get(current) === indices.get(current)) {
+        const scc: any[] = []
+        while (stack.length > 0) {
+          const node = stack.pop()!
+          onStack.delete(node)
+          scc.push(node)
+          if (node === current) break
+        }
+
+        const sccSet = new Set(scc)
+        const externalTargets = new Map<string, NormalizedAsyncSubPackageRule>()
+        let hasBlockingProjectIssuer = false
+        let hasProjectSource = false
+
+        for (const node of scc) {
+          if (this.getModuleSourceResource(node) != null) {
+            hasProjectSource = true
+          }
+          for (const issuerModule of this.getModuleIssuers(node, moduleGraph)) {
+            if (sccSet.has(issuerModule)) continue
+            const issuerRule = this.asyncDependencyRuleCache.get(issuerModule)
+            if (issuerRule === null) {
+              hasBlockingProjectIssuer = true
+            } else if (issuerRule) {
+              externalTargets.set(this.getRuleTargetKey(issuerRule), issuerRule)
+            }
+          }
+        }
+
+        let result: NormalizedAsyncSubPackageRule | null | undefined
+        if (hasBlockingProjectIssuer || externalTargets.size > 1) {
+          result = null
+        } else if (externalTargets.size === 1) {
+          result = externalTargets.values().next().value
+        } else {
+          result = hasProjectSource ? null : undefined
+        }
+
+        for (const node of scc) {
+          this.asyncDependencyRuleCache.set(node, result)
+        }
+      }
+    }
+
+    strongConnect(module)
+    return this.asyncDependencyRuleCache.get(module)
   }
 
   // ==================== Async Chunk Optimization ====================
@@ -386,16 +641,40 @@ export default class AsyncSubPackagePlugin {
     return asyncRoots.size === 1 ? Array.from(asyncRoots)[0] : null
   }
 
-  private getSourceRootsFromChunkGroupOrigins (chunk: any): Set<string> {
+  private getSourceRootsFromModule (module: any, moduleGraph: any): Set<string> {
+    if (!module) return new Set()
+    const cached = this.asyncModuleSourceRootCache.get(module)
+    if (cached) return cached
+
+    const sourceRootModules = new Map<any, string>()
+    const visited = new Set<any>()
+    const pending = [module]
+    while (pending.length) {
+      const current = pending.pop()
+      if (!current || visited.has(current) || this.asyncModuleSourceRootCache.has(current)) continue
+      visited.add(current)
+      const root = getSourceRootForResource(getModuleResource(current), this.miniPlugin.options.sourceDir, this.asyncRootMap)
+      if (root) sourceRootModules.set(current, root)
+      else pending.push(...this.getModuleIssuers(current, moduleGraph))
+    }
+
+    // source roots 与页面路径都是 issuer 可达终点集合，复用 SCC 收敛，保留 getIssuer 兜底。
+    return this.getPagePathsFromModule(module, {
+      getIncomingConnections: (current: any) => Array.from(this.getModuleIssuers(current, moduleGraph), originModule => ({ originModule }))
+    }, sourceRootModules, this.asyncModuleSourceRootCache)
+  }
+
+  private getSourceRootsFromChunkGroupOrigins (chunk: any, moduleGraph: any): Set<string> {
     const sourceRoots = new Set<string>()
-    const sourceDir = this.miniPlugin.options.sourceDir
 
     for (const group of chunk.groupsIterable || []) {
       for (const origin of group.origins || []) {
         const originModules = [origin?.module, origin?.originModule]
         for (const originModule of originModules) {
-          const sourceRoot = getSourceRootForResource(getModuleResource(originModule), sourceDir, this.asyncRootMap)
-          if (sourceRoot) sourceRoots.add(sourceRoot)
+          const moduleSourceRoots = this.getSourceRootsFromModule(originModule, moduleGraph)
+          for (const sourceRoot of moduleSourceRoots) {
+            sourceRoots.add(sourceRoot)
+          }
         }
       }
     }
@@ -405,8 +684,12 @@ export default class AsyncSubPackagePlugin {
 
   private setupAsyncChunkOptimization (compiler: Compiler) {
     compiler.hooks.compilation.tap(PLUGIN_NAME, (compilation: any) => {
+      if (this.isChildCompilation(compilation)) return
+      // legacy 模式保持 stage 0 的旧行为：此时 chunk 尚未被 SplitChunksPlugin 合并/抽取。
       compilation.hooks.optimizeChunks.tap(PLUGIN_NAME, chunks => {
-        if (this.asyncRootMap.size === 0) return
+        if (!this.isEnabled()) return
+        // 规则模式统一在 SplitChunksPlugin 之后归属，见下方 stage 20 tap。
+        if (this.asyncRules.length > 0) return
 
         for (const chunk of chunks) {
           // 入口 chunk 名要在 app.json/页面注册中保持稳定，不能被改成 asyncRoot 路径。
@@ -415,7 +698,7 @@ export default class AsyncSubPackagePlugin {
           const jsModules = modules.filter(module => isJavaScriptModule(module))
           if (jsModules.length === 0) continue
 
-          const sourceRoots = this.getSourceRootsFromChunkGroupOrigins(chunk)
+          const sourceRoots = this.getSourceRootsFromChunkGroupOrigins(chunk, compilation.moduleGraph)
           let asyncRoot = this.asyncChunkRootCache.get(chunk)
           if (!this.asyncChunkRootCache.has(chunk)) {
             asyncRoot = getSingleAsyncRootForModules(
@@ -438,11 +721,268 @@ export default class AsyncSubPackagePlugin {
           chunk.name = asyncChunkName
 
           if (sourceRoots.size > 0) {
+            this.usedAsyncRoots.add(asyncRoot)
             this.asyncChunkSourceRoots.set(asyncChunkName, new Set(sourceRoots))
+            this.asyncChunkConsumers.set(
+              asyncChunkName,
+              Array.from(sourceRoots).map(root => `${root}/index`)
+            )
           }
         }
       })
+
+      // 规则模式统一在 optimizeChunks 之后（stage 20）对已形成的异步 chunk 做源码归属，
+      // 以便重命名、记录消费页面并回填样式。共享模块不再依赖单独的 taro-async-shared cache group。
+      compilation.hooks.optimizeChunks.tap({ name: PLUGIN_NAME, stage: 20 }, chunks => {
+        if (this.asyncRules.length === 0) return
+        try {
+          this.assignAsyncChunksByRules(compilation, chunks)
+        } catch (error) {
+          // webpack 5 的 seal 不会捕获 SyncHook tap 抛出的异常，compiler.run 回调不会触发；
+          // 必须把 [taro asyncSubPackage] 错误写入 compilation.errors 才能进入 stats。
+          compilation.errors.push(error instanceof Error ? error : new Error(String(error)))
+        }
+      })
     })
+  }
+
+  // 同一条规则下 chunk.name/id/debugId 皆空时不能用固定字面量兜底（会互相覆盖装箱结果），
+  // 用 WeakMap 递增序号保证同一 compilation 内键值唯一。
+  private unnamedChunkKeys = new WeakMap<any, string>()
+  private unnamedChunkKeySeq = 0
+
+  private getChunkKey (chunk: any): string {
+    const directKey = chunk?.name || (chunk?.id != null ? String(chunk.id) : chunk?.debugId != null ? String(chunk.debugId) : null)
+    if (directKey != null) return directKey
+    let fallbackKey = this.unnamedChunkKeys.get(chunk)
+    if (!fallbackKey) {
+      fallbackKey = `unnamed-chunk-${++this.unnamedChunkKeySeq}`
+      this.unnamedChunkKeys.set(chunk, fallbackKey)
+    }
+    return fallbackKey
+  }
+
+  private getChunkSize (chunk: any, chunkGraph: any): number {
+    let size = 0
+    for (const module of chunkGraph.getChunkModulesIterable(chunk)) {
+      if (typeof module.size === 'function') size += module.size() || 0
+    }
+    return size
+  }
+
+  private getDeclaredPageSet (): Set<string> {
+    const appConfig: any = this.miniPlugin.appConfig || {}
+    const pages = new Set<string>(appConfig.pages || [])
+    for (const subPackage of (appConfig.subPackages || appConfig.subpackages || [])) {
+      for (const page of (subPackage.pages || [])) {
+        pages.add(`${subPackage.root}/${page}`.replace(/\/{2,}/g, '/'))
+      }
+    }
+    return pages
+  }
+
+  private getPageEntryModules (compilation: any): Map<any, string> {
+    const declared = this.getDeclaredPageSet()
+    const result = new Map<any, string>()
+    for (const chunk of compilation.chunks) {
+      if (!chunk.name || !declared.has(chunk.name)) continue
+      if (!chunk.canBeInitial?.()) continue
+      for (const module of compilation.chunkGraph.getChunkEntryModulesIterable(chunk)) {
+        result.set(module, chunk.name)
+      }
+    }
+    return result
+  }
+
+  private getActiveIncomingOrigins (module: any, moduleGraph: any): any[] {
+    const origins: any[] = []
+    const connections = moduleGraph?.getIncomingConnections?.(module)
+    if (connections) {
+      for (const connection of connections) {
+        if (connection?.isActive?.(undefined) === false) continue
+        const origin = connection?.originModule
+        if (origin) origins.push(origin)
+      }
+    }
+    return origins
+  }
+
+  private getPagePathsFromModule (
+    module: any,
+    moduleGraph: any,
+    pageEntryModules: Map<any, string>,
+    cache: WeakMap<any, Set<string>>
+  ): Set<string> {
+    if (!module) return new Set()
+    const cached = cache.get(module)
+    if (cached) return cached
+
+    let nextIndex = 0
+    const indices = new Map<any, number>()
+    const lowlink = new Map<any, number>()
+    const onStack = new Set<any>()
+    const stack: any[] = []
+
+    const strongConnect = (current: any) => {
+      if (cache.has(current)) return
+
+      const direct = pageEntryModules.get(current)
+      if (direct) {
+        cache.set(current, new Set([direct]))
+        return
+      }
+
+      const currentIndex = nextIndex++
+      indices.set(current, currentIndex)
+      lowlink.set(current, currentIndex)
+      stack.push(current)
+      onStack.add(current)
+
+      for (const origin of this.getActiveIncomingOrigins(current, moduleGraph)) {
+        if (cache.has(origin)) continue
+        const originDirect = pageEntryModules.get(origin)
+        if (originDirect) {
+          cache.set(origin, new Set([originDirect]))
+          continue
+        }
+
+        if (!indices.has(origin)) {
+          strongConnect(origin)
+          lowlink.set(current, Math.min(lowlink.get(current)!, lowlink.get(origin)!))
+        } else if (onStack.has(origin)) {
+          lowlink.set(current, Math.min(lowlink.get(current)!, indices.get(origin)!))
+        }
+      }
+
+      if (lowlink.get(current) === indices.get(current)) {
+        const scc: any[] = []
+        while (stack.length > 0) {
+          const node = stack.pop()!
+          onStack.delete(node)
+          scc.push(node)
+          if (node === current) break
+        }
+
+        const sccSet = new Set(scc)
+        const union = new Set<string>()
+        for (const node of scc) {
+          for (const origin of this.getActiveIncomingOrigins(node, moduleGraph)) {
+            if (sccSet.has(origin)) continue
+            const originPages = cache.get(origin)
+            if (originPages) {
+              for (const page of originPages) {
+                union.add(page)
+              }
+            }
+          }
+        }
+
+        for (const node of scc) {
+          cache.set(node, union)
+        }
+      }
+    }
+
+    strongConnect(module)
+    return cache.get(module) || new Set()
+  }
+
+  private getConsumerPagesForChunk (
+    chunk: any,
+    compilation: any,
+    pageEntryModules: Map<any, string>,
+    cache: WeakMap<any, Set<string>>
+  ): string[] {
+    const pages = new Set<string>()
+    const origins = new Set<any>()
+    for (const group of chunk.groupsIterable || []) {
+      for (const origin of group.origins || []) {
+        if (origin?.module) origins.add(origin.module)
+        if (origin?.originModule) origins.add(origin.originModule)
+      }
+    }
+    for (const origin of origins) {
+      for (const page of this.getPagePathsFromModule(origin, compilation.moduleGraph, pageEntryModules, cache)) {
+        pages.add(page)
+      }
+    }
+    if (pages.size === 0) {
+      for (const module of compilation.chunkGraph.getChunkModulesIterable(chunk)) {
+        for (const page of this.getPagePathsFromModule(module, compilation.moduleGraph, pageEntryModules, cache)) {
+          pages.add(page)
+        }
+      }
+    }
+    return Array.from(pages).sort()
+  }
+
+  private assignAsyncChunksByRules (compilation: any, chunks: Iterable<any>) {
+    const pageEntryModules = this.getPageEntryModules(compilation)
+    const pageCache = new WeakMap<any, Set<string>>()
+    const pending: Array<{ chunk: any, rule: NormalizedAsyncSubPackageRule, consumers: string[] }> = []
+
+    for (const chunk of chunks) {
+      if (chunk.hasRuntime?.() || chunk.canBeInitial?.()) continue
+      const modules = Array.from(compilation.chunkGraph.getChunkModulesIterable(chunk))
+      const relevantModules: any[] = []
+      for (const module of modules) this.collectRuleRelevantModules(module, relevantModules)
+      if (relevantModules.length === 0) continue
+
+      const consumers = this.getConsumerPagesForChunk(chunk, compilation, pageEntryModules, pageCache)
+
+      const matchedRules = new Set<NormalizedAsyncSubPackageRule>()
+      const unmanagedResources = new Set<string>()
+      for (const module of relevantModules) {
+        const rule = this.resolveFileRuleByDependency(module, compilation.moduleGraph)
+        if (rule) {
+          matchedRules.add(rule)
+        } else if (rule === null) {
+          unmanagedResources.add(this.getModuleSourceResource(module) || getModuleResource(module))
+        }
+      }
+      if (matchedRules.size === 0) continue
+
+      if (unmanagedResources.size > 0) {
+        throw new Error(
+          `[taro asyncSubPackage] 异步 chunk 同时包含已归属与未归属的源码模块，无法安全拆分：` +
+          `${Array.from(unmanagedResources).join('、')}。` +
+          '请为这些模块补充 test 规则或调整依赖边界。'
+        )
+      }
+
+      const targets = new Set(
+        Array.from(matchedRules).map(rule => this.getRuleTargetKey(rule))
+      )
+      if (targets.size > 1) {
+        throw new Error(
+          `[taro asyncSubPackage] 异步 chunk 同时命中了多个不同目标的规则，无法安全拆分：` +
+          `${Array.from(matchedRules).map(rule => rule.index + 1).join('、')}。请为共享模块补充 test 规则或调整依赖边界。`
+        )
+      }
+
+      pending.push({ chunk, rule: matchedRules.values().next().value!, consumers })
+    }
+
+    // 共享同一物理 root 的规则必须共用容量台账，避免各自填满预算。
+    const rulesByIndex = new Map<number, NormalizedAsyncSubPackageRule>()
+    const entries = pending.map(item => {
+      rulesByIndex.set(item.rule.index, item.rule)
+      return {
+        name: this.getChunkKey(item.chunk),
+        size: this.getChunkSize(item.chunk, compilation.chunkGraph),
+        ruleIndex: item.rule.index,
+      }
+    })
+    const allocation = allocateAsyncChunksShared(rulesByIndex, entries)
+
+    for (const item of pending) {
+      const asyncRoot = allocation.get(this.getChunkKey(item.chunk))
+      if (!asyncRoot) continue
+      const asyncChunkName = createAsyncCommonChunkName(asyncRoot, this.getChunkKey(item.chunk))
+      item.chunk.name = asyncChunkName
+      this.usedAsyncRoots.add(asyncRoot)
+      this.asyncChunkConsumers.set(asyncChunkName, item.consumers)
+    }
   }
 
   // ==================== Async Chunk Runtime ====================
@@ -456,16 +996,25 @@ export default class AsyncSubPackagePlugin {
     const publicPath = RuntimeGlobals?.publicPath
     if (!loadScript || !ensureChunkHandlers || !getChunkScriptFilename || !publicPath || !RuntimeModule) return
 
+    const combinationConfig = this.miniPlugin.options.combination?.config
+    const sharedRuntimeGate: SharedRuntimeGate | null = combinationConfig?.sharedRuntime
+      ? {
+        globalObject: getSharedRuntimeGlobalObject(combinationConfig),
+        globalKey: SHARED_GLOBAL_ASYNC,
+      }
+      : null
     const MiniAsyncSubPackageRuntimeModule = createMiniAsyncSubPackageRuntimeModuleClass(
       webpack,
       Template,
-      { loadScript, ensureChunkHandlers, getChunkScriptFilename, publicPath }
+      { loadScript, ensureChunkHandlers, getChunkScriptFilename, publicPath },
+      sharedRuntimeGate
     )
 
     compiler.hooks.compilation.tap(PLUGIN_NAME, (compilation: any) => {
+      if (this.isChildCompilation(compilation)) return
       const runtimeAppliedChunks = new WeakSet<any>()
       const addMiniAsyncRuntimeModule = (chunk: any) => {
-        if (this.asyncRootMap.size === 0 || runtimeAppliedChunks.has(chunk)) return
+        if (!this.isEnabled() || runtimeAppliedChunks.has(chunk)) return
         runtimeAppliedChunks.add(chunk)
         compilation.addRuntimeModule(chunk, new MiniAsyncSubPackageRuntimeModule(this.asyncRuntimeRoots))
         return true
@@ -483,33 +1032,100 @@ export default class AsyncSubPackagePlugin {
 
   private setupAsyncChunkAssetExtraction (compiler: Compiler) {
     compiler.hooks.compilation.tap(PLUGIN_NAME, (compilation: any) => {
+      if (this.isChildCompilation(compilation)) return
       // PROCESS_ASSETS_STAGE_OPTIMIZE_TRANSFER 在 webpack 5 中为 300；fallback 仅保留极旧版本兼容。
       const stage = (compilation.constructor as any).PROCESS_ASSETS_STAGE_OPTIMIZE_TRANSFER ?? 300
-      compilation.hooks.processAssets.tap(
+      compilation.hooks.processAssets.tapPromise(
         { name: PLUGIN_NAME, stage },
-        () => {
-          if (this.asyncRootMap.size === 0) return
+        async () => {
+          if (!this.isEnabled() || this.blockedAsyncRootCompilations.has(compilation)) return
           const { RawSource } = compilation.compiler.webpack.sources
-          this.moveAsyncRootStylesToSourceRoots(compilation, RawSource)
-          this.moveAsyncRootTemplatesToSourceRoots(compilation)
+          await this.moveAsyncRootStylesToConsumers(compilation, RawSource)
+          this.moveAsyncRootTemplatesToConsumers(compilation)
           this.createAsyncRootEntries(compilation, RawSource)
+          this.warnWhenFinalAssetsExceedBudget(compilation)
         }
       )
     })
   }
 
+  /**
+   * 产物阶段预算复核：装箱按未压缩模块体积估算（module.size），minify 前后体积口径不同。
+   * 这里按最终 asset 字节再检查一次，与估算偏差大到超限的给出 warning（不阻断构建）。
+   */
+  private warnWhenFinalAssetsExceedBudget (compilation: any) {
+    if (this.asyncRules.length === 0) return
+    const warnedRoots = new Set<string>()
+    for (const rule of this.asyncRules) {
+      const maxSize = rule.maxSize
+      if (maxSize == null) continue
+      for (const asyncRoot of rule.roots) {
+        if (warnedRoots.has(asyncRoot)) continue
+        const jsAssets = Object.keys(compilation.assets)
+          .filter(name => name.startsWith(`${asyncRoot}/`) && name.endsWith('.js'))
+        if (jsAssets.length === 0) continue
+        let totalSize = 0
+        for (const assetName of jsAssets) {
+          const info = compilation.assetsInfo?.get(assetName)
+          const source = compilation.assets[assetName]
+          totalSize += info?.size ?? source?.size?.() ?? 0
+        }
+        if (totalSize > maxSize) {
+          warnedRoots.add(asyncRoot)
+          compilation.warnings.push(new compilation.compiler.webpack.WebpackError(
+            `[${PLUGIN_NAME}] async root "${asyncRoot}" 最终产物 ${totalSize} 字节超过预算 ${maxSize} 字节（装箱按未压缩估算，实际已超限）。`
+          ))
+        }
+      }
+    }
+  }
+
   private createAsyncRootEntries (compilation: any, RawSource: any) {
     const templateExt = this.miniPlugin.options.fileType.templ || '.wxml'
     const configExt = this.miniPlugin.options.fileType.config || '.json'
+    const subPackages = this.miniPlugin.appConfig?.subPackages || this.miniPlugin.appConfig?.subpackages || []
 
     // 多个 sourceRoot 可能指向同一个 asyncRoot；同一 asyncRoot 的 index 占位只需要生成一次。
-    const uniqueAsyncRoots = new Set(this.asyncRootMap.values())
+    // 规则模式只生成真正被使用的 asyncRoot；legacy 模式保持“配置即生成”的旧行为。
+    const uniqueAsyncRoots = this.asyncRules.length > 0
+      ? new Set(this.usedAsyncRoots)
+      : new Set(this.asyncRootMap.values())
+    const entries: { asyncRoot: string, jsAssets: string[] }[] = []
     for (const asyncRoot of uniqueAsyncRoots) {
       const jsAssets = getAsyncRootAssetNames(compilation.assets, asyncRoot)
         .filter(assetName => assetName !== `${asyncRoot}/${ASYNC_SUBPACKAGE_ENTRY}.js`)
         .sort()
-      if (jsAssets.length === 0) continue
+      // 规则模式会登记已使用的 root，没有 JS 产物时也需校验目录。
+      if (jsAssets.length === 0 && this.asyncRules.length === 0) continue
 
+      const entryPath = `${asyncRoot}/${ASYNC_SUBPACKAGE_ENTRY}`
+      const conflict = ['.js', configExt, templateExt]
+        .map(ext => entryPath + ext)
+        .find(assetName => Object.prototype.hasOwnProperty.call(compilation.assets, assetName))
+      if (conflict) {
+        compilation.errors.push(new Error(`[${PLUGIN_NAME}] 异步分包占位入口与已有产物冲突: ${conflict}，请使用未占用的分包路径。`))
+        return
+      }
+      if (this.asyncRules.length > 0) {
+        const conflictingPackage = subPackages.find(item => item?.root && subPackageRootsOverlap(item.root, asyncRoot) &&
+          !(item.root === asyncRoot && this.generatedAsyncSubPackages.has(item)))
+        if (conflictingPackage) {
+          const packageType = this.generatedAsyncSubPackages.has(conflictingPackage) ? '异步分包' : '业务分包'
+          compilation.errors.push(new Error(`[${PLUGIN_NAME}] 异步分包目标 root "${asyncRoot}" 与已有${packageType} root "${conflictingPackage.root}" 存在重名或嵌套冲突，请使用未占用且互不嵌套的分包路径。`))
+          return
+        }
+        const nestedAsyncRoot = Array.from(uniqueAsyncRoots).find(root => root !== asyncRoot && subPackageRootsOverlap(root, asyncRoot))
+        if (nestedAsyncRoot) {
+          compilation.errors.push(new Error(`[${PLUGIN_NAME}] 异步分包 root "${asyncRoot}" 与 "${nestedAsyncRoot}" 互相嵌套，请使用互不嵌套的分包路径。`))
+          return
+        }
+      }
+      if (jsAssets.length === 0) continue
+      entries.push({ asyncRoot, jsAssets })
+    }
+
+    // 所有入口先检查再写入，避免后续 root 冲突时已覆盖前面的产物。
+    for (const { asyncRoot, jsAssets } of entries) {
       // 微信 require.async 只能稳定加载 app.json 中注册过的分包页面入口。
       // 因此 asyncRoot 只注册 index 页面，index.js 再同步 require 真实 webpack async chunk，
       // 让 webpack JSONP runtime 完成 chunk 注册。
@@ -522,70 +1138,178 @@ export default class AsyncSubPackagePlugin {
     }
   }
 
-  private moveAsyncRootTemplatesToSourceRoots (compilation: any) {
+  private moveAsyncRootTemplatesToConsumers (compilation: any) {
     const templateExt = this.miniPlugin.options.fileType.templ || '.wxml'
-    const asyncRoots = new Set(this.asyncRootMap.values())
+    const isRulesMode = this.asyncRules.length > 0
 
-    for (const asyncRoot of asyncRoots) {
+    for (const asyncRoot of this.getConfiguredAsyncRoots()) {
       const templateAssets = Object.keys(compilation.assets)
         .filter(assetName => assetName.startsWith(`${asyncRoot}/`) && assetName.endsWith(`-templates${templateExt}`))
 
       for (const assetName of templateAssets) {
         const templateName = path.posix.basename(assetName)
         const chunkName = `${asyncRoot}/${templateName.slice(0, -`-templates${templateExt}`.length)}`
-        const sourceRoots = this.asyncChunkSourceRoots.get(chunkName)
-        const sourceRoot = sourceRoots ? this.getSingleSourceRoot(sourceRoots) : null
-        if (!sourceRoot) continue
+        const consumers = this.asyncChunkConsumers.get(chunkName)
+        if (!consumers?.length) continue
+        // legacy 保持旧产物：仅单一 sourceRoot 的模板回填，多消费方模板留在 asyncRoot 下。
+        if (!isRulesMode && consumers.length !== 1) continue
 
-        compilation.assets[`${sourceRoot}/${templateName}`] = compilation.assets[assetName]
-        delete compilation.assets[assetName]
-      }
-    }
-  }
+        if (!isRulesMode) {
+          const sourceRoots = this.asyncChunkSourceRoots.get(chunkName)
+          const sourceRoot = sourceRoots ? this.getSingleSourceRoot(sourceRoots) : null
+          // legacy 保持旧产物：仅单一 sourceRoot 的模板回填，多消费方模板留在 asyncRoot 下。
+          if (!sourceRoot) continue
+          compilation.assets[`${sourceRoot}/${templateName}`] = compilation.assets[assetName]
+          delete compilation.assets[assetName]
+          continue
+        }
 
-  private moveAsyncRootStylesToSourceRoots (compilation: any, RawSource: any) {
-    const styleExt = this.miniPlugin.options.fileType.style || '.wxss'
-    const styleAssetReg = new RegExp(`\\${styleExt}$`)
-    const asyncRoots = new Set(this.asyncRootMap.values())
-
-    for (const asyncRoot of asyncRoots) {
-      const asyncStyleAssets = Object.keys(compilation.assets)
-        .filter(assetName => assetName.startsWith(`${asyncRoot}/`) && styleAssetReg.test(assetName))
-      if (asyncStyleAssets.length === 0) continue
-
-      for (const assetName of asyncStyleAssets) {
-        const chunkName = assetName.slice(0, -styleExt.length)
-        const sourceRoots = this.asyncChunkSourceRoots.get(chunkName)
-        if (!sourceRoots?.size) continue
-
-        // asyncRoot 下只保留 JS 与 index 占位页面；动态组件样式仍在父包页面上下文生效。
-        // 单一页面使用的 async style 只并回该 sourceRoot；多个页面共用的 async style 复制到所有使用它的 sourceRoot。
-        const asyncStyle = compilation.assets[assetName]?.source?.().toString() || ''
-        for (const sourceRoot of sourceRoots) {
-          const targetStyleAsset = `${sourceRoot}/index${styleExt}`
-          const origin = compilation.assets[targetStyleAsset]?.source?.().toString() || ''
-          compilation.assets[targetStyleAsset] = new RawSource([origin, asyncStyle].filter(Boolean).join('\n'))
+        for (const consumer of consumers) {
+          const dir = path.posix.dirname(consumer)
+          const targetTemplateAsset = dir === '.' ? templateName : `${dir}/${templateName}`
+          compilation.assets[targetTemplateAsset] = compilation.assets[assetName]
         }
         delete compilation.assets[assetName]
       }
     }
   }
 
+  private async moveAsyncRootStylesToConsumers (compilation: any, RawSource: any): Promise<void> {
+    const styleExt = this.miniPlugin.options.fileType.style || '.wxss'
+    const styleAssetReg = new RegExp(`\\${styleExt}$`)
+    const isRulesMode = this.asyncRules.length > 0
+    const warnedGroups = new Set<string>()
+
+    for (const asyncRoot of this.getConfiguredAsyncRoots()) {
+      const asyncStyleAssets = Object.keys(compilation.assets)
+        .filter(assetName => assetName.startsWith(`${asyncRoot}/`) && styleAssetReg.test(assetName))
+      if (asyncStyleAssets.length === 0) continue
+
+      for (const assetName of asyncStyleAssets) {
+        const chunkName = assetName.slice(0, -styleExt.length)
+        const asyncStyle = compilation.assets[assetName]?.source?.().toString() || ''
+        const targets = new Map<string, string | null>()
+
+        if (isRulesMode) {
+          const consumers = this.asyncChunkConsumers.get(chunkName)
+          if (!consumers?.length) continue
+          for (const consumer of consumers) {
+            targets.set(`${consumer}${styleExt}`, null)
+          }
+        } else {
+          const sourceRoots = this.asyncChunkSourceRoots.get(chunkName)
+          if (!sourceRoots?.size) continue
+
+          // 共享样式在每个已知组的 common 中保留一份；私有样式和未知组沿用 sourceRoot 回迁。
+          for (const sourceRoot of sourceRoots) {
+            const mainRoot = sourceRoots.size > 1
+              ? this.miniPlugin.subPackageIndiePlugin?.getSubPackageIndieMatch(sourceRoot)?.config.mainPackageRoot
+              : undefined
+            targets.set(mainRoot ? `${mainRoot}/common${styleExt}` : `${sourceRoot}/index${styleExt}`, mainRoot || null)
+          }
+          const mainRoots = Array.from(new Set(targets.values())).filter((root): root is string => root !== null).sort()
+          const warningKey = JSON.stringify([asyncRoot, mainRoots])
+          if (mainRoots.length > 1 && !warnedGroups.has(warningKey)) {
+            warnedGroups.add(warningKey)
+            compilation.warnings.push(new compilation.compiler.webpack.WebpackError(
+              `${PLUGIN_NAME}: async root "${asyncRoot}" shares styles across subPackageIndie groups (${mainRoots.join(', ')}); each group retains one copy.`
+            ))
+          }
+        }
+
+        for (const [targetStyleAsset, mainRoot] of targets) {
+          const origin = compilation.assets[targetStyleAsset]?.source?.().toString() || ''
+          // legacy 保持原行为：仅共享 mainRoot 上提时才 rebase。
+          // 规则模式按源/目标目录是否相同决定；目录不同才重算相对资源引用。
+          const shouldRebase = isRulesMode
+            ? path.posix.dirname(assetName) !== path.posix.dirname(targetStyleAsset)
+            : Boolean(mainRoot)
+          const relocatedStyle = shouldRebase
+            ? await this.rebaseAsyncStyle(compilation, asyncStyle, assetName, targetStyleAsset)
+            : asyncStyle
+          compilation.assets[targetStyleAsset] = new RawSource([origin, relocatedStyle].filter(Boolean).join('\n'))
+          if (mainRoot) this.ensureMainRootCommonStyleImport(compilation, RawSource, mainRoot, styleExt)
+        }
+        delete compilation.assets[assetName]
+      }
+    }
+  }
+
+  private async rebaseAsyncStyle (compilation: any, css: string, fromAsset: string, toAsset: string): Promise<string> {
+    const from = path.resolve(compilation.outputOptions.path, fromAsset)
+    const to = path.resolve(compilation.outputOptions.path, toAsset)
+    const styles = postcss.parse(css, { from })
+    styles.walkAtRules('import', rule => {
+      const match = rule.params.match(STYLE_IMPORT_REQUEST_REG)
+      const request = match?.[1] || match?.[2] || match?.[3]
+      if (!request || /^(?:[a-z][a-z\d+.-]*:|[/#])/i.test(request)) return
+      const [, requestPath, suffix] = request.match(/^([^?#]*)(.*)$/)!
+      if (!requestPath) return
+
+      const relativePath = path.relative(path.dirname(to), path.resolve(path.dirname(from), requestPath)).split(path.sep).join('/')
+      const rebasedRequest = `${relativePath.startsWith('.') ? relativePath : `./${relativePath}`}${suffix}`
+      const requestOffset = match![0].lastIndexOf(request)
+      rule.params = `${rule.params.slice(0, requestOffset)}${rebasedRequest}${rule.params.slice(requestOffset + request.length)}`
+    })
+    const result = await postcss([require('postcss-url')({
+      url: 'rebase',
+      filter: (asset: { url: string }) => !/^(?:[a-z][a-z\d+.-]*:|[/#])/i.test(asset.url),
+    })]).process(styles, { from, to })
+    return result.css
+  }
+
+  private ensureMainRootCommonStyleImport (compilation: any, RawSource: any, mainRoot: string, styleExt: string): void {
+    const appStyleAsset = `${mainRoot}/app${styleExt}`
+    const commonStylePath = path.posix.resolve('/', mainRoot, `common${styleExt}`)
+    const origin = compilation.assets[appStyleAsset]?.source?.().toString() || ''
+    let imported = false
+    postcss.parse(origin).walkAtRules('import', rule => {
+      const match = rule.params.match(STYLE_IMPORT_REQUEST_REG)
+      const request = match?.[1] || match?.[2] || match?.[3]
+      if (request && path.posix.resolve('/', path.posix.dirname(appStyleAsset), request.split(/[?#]/)[0]) === commonStylePath) {
+        imported = true
+      }
+    })
+    if (imported) return
+
+    // Encoding markers must stay ahead of generated imports.
+    const prefix = origin.match(/^\uFEFF?(?:@charset\s+(?:"[^"]*"|'[^']*')\s*;\s*)?/i)?.[0] || ''
+    const content = [`@import "./common${styleExt}";`, origin.slice(prefix.length)].filter(Boolean).join('\n')
+    compilation.assets[appStyleAsset] = new RawSource(`${prefix}${content}`)
+  }
+
   // ==================== app.json Registration ====================
 
   private setupSubPackageRegistration () {
     this.miniPlugin.hooks.afterGenerateFiles.tap(PLUGIN_NAME, (compilation: any) => {
-      if (this.asyncRootMap.size === 0) return
-      const { RawSource } = (compilation.compiler?.webpack?.sources || this.miniPlugin.getSources()) as any
+      if (!this.isEnabled()) return
+      const { RawSource } = (compilation.compiler?.webpack?.sources || require('webpack').sources) as any
 
       const appConfig = this.miniPlugin.appConfig
       const exist = (appConfig as any).subPackages || (appConfig as any).subpackages || []
       const news: SubPackage[] = []
       // 多个 sourceRoot 可以指向同一个 asyncRoot，app.json 中只能注册一次。
       // pages 固定为 index，避免把每个 webpack chunk 当成小程序页面。
-      const asyncRoots = new Set(this.asyncRootMap.values())
+      // 规则模式只注册真正被使用的 asyncRoot；legacy 模式保持旧行为。
+      const asyncRoots = this.asyncRules.length > 0
+        ? new Set(this.usedAsyncRoots)
+        : new Set(this.asyncRootMap.values())
+      if (this.asyncRules.length > 0) {
+        for (const asyncRoot of asyncRoots) {
+          const rootPrefix = `${normalizePackagePath(asyncRoot)}/`
+          const page = appConfig.pages?.find(page => normalizePackagePath(page).startsWith(rootPrefix))
+          if (page) {
+            compilation.errors.push(new Error(`[${PLUGIN_NAME}] 异步分包目标 root "${asyncRoot}" 包含主包页面 "${page}"，请使用不包含主包页面的分包路径。`))
+            this.blockedAsyncRootCompilations.add(compilation)
+            return
+          }
+        }
+      }
       for (const asyncRoot of asyncRoots) {
-        news.push({ root: asyncRoot, pages: [ASYNC_SUBPACKAGE_ENTRY], independent: false })
+        const subPackage: SubPackage = { root: asyncRoot, pages: [ASYNC_SUBPACKAGE_ENTRY], independent: false }
+        // 仅豁免本插件生成的声明；业务重新声明相同 root 时仍需报错。
+        this.generatedAsyncSubPackages.add(subPackage)
+        news.push(subPackage)
       }
       const mergedMap = new Map<string, SubPackage>()
       for (const item of [...exist, ...news]) {
