@@ -405,7 +405,10 @@ export default class AsyncSubPackagePlugin {
 
     const matchesOriginalCacheGroupTest = (originalTest: any, module: any, context: any): boolean => {
       if (typeof originalTest === 'function') return Boolean(originalTest(module, context))
-      if (originalTest instanceof RegExp) return originalTest.test(getModuleResource(module))
+      if (originalTest instanceof RegExp) {
+        originalTest.lastIndex = 0
+        return originalTest.test(getModuleResource(module))
+      }
       return originalTest !== false
     }
 

@@ -90,6 +90,8 @@ export default {
 - 宿主侧或独立提供方项目同时配置了 `sharedRuntimeAsyncRequest` 且仍需要本次构建产出 `dist/shared-async-v1/`（如搬运脚本要从 `dist/` 拷贝异步核）：设 `sharedRuntimeEmitAsyncProvider: true`。
 - 未配置 `sharedRuntimeAsyncRequest` 但仍不希望产出 `dist/shared-async-v1/`：设 `sharedRuntimeEmitAsyncProvider: false`。
 
+**归属标记与残留清理**：产出异步核时，框架会在 `dist/` 写入 `.taro-shared-runtime-owner.json` 并在 `shared-async-v1/runtime-manifest.json` 记录当前项目的 `ownerId`。后续关闭异步核产出时，仅当两者均匹配当前项目才会自动清理旧 `dist/shared-async-v1/` 与 `dist/app.json` 声明；若为外部/宿主复制的异步核或旧版本无标记产物，框架不会自动删除，而是输出告警提示按需执行 clean build。
+
 ### 配置项详解：`sharedRuntimeWebpackChain`（定制运行时核子构建）
 
 **背景**：两个运行时核（同步核 `taro-shared-sync.js` / 异步核 `shared-async-v1/async-provider.js`）是**两份独立的 webpack 子构建**，与主构建互不共享配置——项目根 `config` 里配的 `webpackChain`、`modifyWebpackChain` 只作用于主构建，**改不到这两核**。

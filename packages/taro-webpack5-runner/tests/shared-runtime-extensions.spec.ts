@@ -635,17 +635,23 @@ describe('shared runtime extensions', () => {
     const consumerDist = path.join(appPath, 'dist-consumer')
     const initialAppJson = { pages: ['pages/index/index'] }
     fs.outputJSONSync(path.join(consumerDist, 'app.json'), initialAppJson)
-    await buildSharedRuntime({
-      appPath,
-      outputDir: consumerDist,
-      config: {
-        sharedRuntimeAsyncRequest: '../shared-taro-v1/index',
-        sharedRuntimeExtraPackages: ['async-extra-esm'],
-        sharedRuntimeWebpackChain (chain: any) {
-          chain.optimization.minimize(false)
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await buildSharedRuntime({
+        appPath,
+        outputDir: consumerDist,
+        config: {
+          sharedRuntimeAsyncRequest: '../shared-taro-v1/index',
+          sharedRuntimeExtraPackages: ['async-extra-esm'],
+          sharedRuntimeWebpackChain (chain: any) {
+            chain.optimization.minimize(false)
+          },
         },
-      },
-    } as any)
+      } as any)
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('sharedRuntimeEmitAsyncProvider: true'))
+    } finally {
+      warnSpy.mockRestore()
+    }
 
     const syncCode = fs.readFileSync(path.join(consumerDist, 'taro-shared-sync.js'), 'utf8')
     expect(syncCode).toContain('require.async("../shared-taro-v1/index")')
@@ -654,7 +660,14 @@ describe('shared runtime extensions', () => {
     expect(fs.readJSONSync(path.join(consumerDist, 'app.json'))).toEqual(initialAppJson)
 
     const providerDist = path.join(appPath, 'dist-provider')
-    fs.outputJSONSync(path.join(providerDist, 'app.json'), initialAppJson)
+    const appJsonWithUserRules = {
+      pages: ['pages/index/index'],
+      subPackages: [{ root: 'sub-user', pages: ['index'] }],
+      preloadRule: {
+        'pages/index/index': { packages: ['sub-user'], network: 'all' },
+      },
+    }
+    fs.outputJSONSync(path.join(providerDist, 'app.json'), appJsonWithUserRules)
     await buildSharedRuntime({
       appPath,
       outputDir: providerDist,
@@ -673,5 +686,212 @@ describe('shared runtime extensions', () => {
     expect(fs.existsSync(path.join(providerDist, SHARED_ASYNC_ROOT, 'runtime-manifest.json'))).toBe(true)
     const providerAppJson = fs.readJSONSync(path.join(providerDist, 'app.json'))
     expect(providerAppJson.subPackages).toContainEqual({ root: SHARED_ASYNC_ROOT, pages: ['index'], independent: false })
+
+    // 模拟 clean: false / watch 下切回不产出异步核：自动清理旧框架产物与 app.json 注册，保留业务配置。
+    await buildSharedRuntime({
+      appPath,
+      outputDir: providerDist,
+      config: {
+        sharedRuntimeAsyncRequest: '../shared-taro-v1/index',
+        sharedRuntimeEmitAsyncProvider: false,
+        sharedRuntimeExtraPackages: ['async-extra-esm'],
+        sharedRuntimeWebpackChain (chain: any) {
+          chain.optimization.minimize(false)
+        },
+      },
+    } as any)
+    expect(fs.existsSync(path.join(providerDist, SHARED_ASYNC_ROOT))).toBe(false)
+    expect(fs.readJSONSync(path.join(providerDist, 'app.json'))).toEqual(appJsonWithUserRules)
+
+    // 1) 外部/宿主 provider 即使携带相同的 generatedBy 标记和 index.js 内容（如由另一项目构建并复制而来），也不得误删目录或改写 app.json，并输出告警。
+    const hostProviderDir = path.join(consumerDist, SHARED_ASYNC_ROOT)
+    const hostAppJson = {
+      pages: ['pages/index/index'],
+      subPackages: [{ root: SHARED_ASYNC_ROOT, pages: ['index'], independent: false }],
+      preloadRule: {
+        'pages/index/index': { packages: [SHARED_ASYNC_ROOT], network: 'all' },
+      },
+    }
+    fs.outputFileSync(path.join(hostProviderDir, 'index.js'), "require('./async-provider.js');\n")
+    fs.outputJSONSync(path.join(hostProviderDir, 'runtime-manifest.json'), {
+      generatedBy: 'taro-shared-runtime',
+      ownerId: 'other-project-hash',
+      runtimeProtocolVersion: 1,
+    })
+    fs.outputJSONSync(path.join(consumerDist, 'app.json'), hostAppJson)
+    const hostWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await buildSharedRuntime({
+        appPath,
+        outputDir: consumerDist,
+        config: {
+          sharedRuntimeAsyncRequest: '../shared-taro-v1/index',
+          sharedRuntimeEmitAsyncProvider: false,
+          sharedRuntimeWebpackChain (chain: any) {
+            chain.optimization.minimize(false)
+          },
+        },
+      } as any)
+      expect(hostWarnSpy).toHaveBeenCalledWith(expect.stringContaining('clean build'))
+    } finally {
+      hostWarnSpy.mockRestore()
+    }
+    expect(fs.existsSync(path.join(hostProviderDir, 'index.js'))).toBe(true)
+    expect(fs.readJSONSync(path.join(consumerDist, 'app.json'))).toEqual(hostAppJson)
+
+    // 2) 旧版（c44f76e7f7）无标记产物：不静默保留，也不贸然误删，输出明确告警提示 clean build。
+    const legacyDist = path.join(appPath, 'dist-legacy')
+    fs.outputFileSync(path.join(legacyDist, SHARED_ASYNC_ROOT, 'index.js'), "require('./async-provider.js');\n")
+    fs.outputJSONSync(path.join(legacyDist, SHARED_ASYNC_ROOT, 'runtime-manifest.json'), {
+      runtimeProtocolVersion: 1,
+      subPackage: SHARED_ASYNC_ROOT,
+    })
+    fs.outputJSONSync(path.join(legacyDist, 'app.json'), hostAppJson)
+    const legacyWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await buildSharedRuntime({
+        appPath,
+        outputDir: legacyDist,
+        config: {
+          sharedRuntimeAsyncRequest: '../shared-taro-v1/index',
+          sharedRuntimeEmitAsyncProvider: false,
+          sharedRuntimeWebpackChain (chain: any) {
+            chain.optimization.minimize(false)
+          },
+        },
+      } as any)
+      expect(legacyWarnSpy).toHaveBeenCalledWith(expect.stringContaining('clean build'))
+    } finally {
+      legacyWarnSpy.mockRestore()
+    }
+    expect(fs.existsSync(path.join(legacyDist, SHARED_ASYNC_ROOT, 'index.js'))).toBe(true)
+    expect(fs.readJSONSync(path.join(legacyDist, 'app.json'))).toEqual(hostAppJson)
+
+    // 3) 目录缺失但 app.json 为宿主手动注册（无当前项目归属标记）：不得误删 app.json，仅输出告警。
+    const manualHostDist = path.join(appPath, 'dist-manual-host')
+    const manualAppJson = {
+      pages: ['pages/index/index'],
+      subPackages: [
+        { root: 'sub-user', pages: ['index'] },
+        { root: SHARED_ASYNC_ROOT, pages: ['index'], independent: false },
+      ],
+      preloadRule: {
+        'pages/index/index': { packages: ['sub-user', SHARED_ASYNC_ROOT], network: 'all' },
+      },
+    }
+    fs.outputJSONSync(path.join(manualHostDist, 'app.json'), manualAppJson)
+    const manualWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await buildSharedRuntime({
+        appPath,
+        outputDir: manualHostDist,
+        config: {
+          sharedRuntimeAsyncRequest: '../shared-taro-v1/index',
+          sharedRuntimeEmitAsyncProvider: false,
+          sharedRuntimeWebpackChain (chain: any) {
+            chain.optimization.minimize(false)
+          },
+        },
+      } as any)
+      expect(manualWarnSpy).toHaveBeenCalledWith(expect.stringContaining('clean build'))
+    } finally {
+      manualWarnSpy.mockRestore()
+    }
+    expect(fs.readJSONSync(path.join(manualHostDist, 'app.json'))).toEqual(manualAppJson)
+
+    // 4) 本项目曾产出过 provider（存在当前项目归属标记），之后目录被外部删除，关闭产出时仍清理残留 app.json 与归属标记。
+    const ownedMissingDirDist = path.join(appPath, 'dist-owned-missing-dir')
+    fs.outputJSONSync(path.join(ownedMissingDirDist, 'app.json'), appJsonWithUserRules)
+    await buildSharedRuntime({
+      appPath,
+      outputDir: ownedMissingDirDist,
+      config: {
+        sharedRuntimeEmitAsyncProvider: true,
+        sharedRuntimeWebpackChain (chain: any) {
+          chain.optimization.minimize(false)
+        },
+      },
+    } as any)
+    fs.removeSync(path.join(ownedMissingDirDist, SHARED_ASYNC_ROOT))
+    await buildSharedRuntime({
+      appPath,
+      outputDir: ownedMissingDirDist,
+      config: {
+        sharedRuntimeAsyncRequest: '../shared-taro-v1/index',
+        sharedRuntimeEmitAsyncProvider: false,
+        sharedRuntimeWebpackChain (chain: any) {
+          chain.optimization.minimize(false)
+        },
+      },
+    } as any)
+    expect(fs.readJSONSync(path.join(ownedMissingDirDist, 'app.json'))).toEqual(appJsonWithUserRules)
+    expect(fs.existsSync(path.join(ownedMissingDirDist, '.taro-shared-runtime-owner.json'))).toBe(false)
+
+    // 5) 当前项目存在匹配的 owner marker，但 dist/shared-async-v1/ 已被替换为其他项目的 provider（manifest.ownerId 不匹配）：不得删除目录也不改写 app.json，并输出告警。
+    const replacedDirDist = path.join(appPath, 'dist-replaced-dir')
+    fs.outputJSONSync(path.join(replacedDirDist, 'app.json'), appJsonWithUserRules)
+    await buildSharedRuntime({
+      appPath,
+      outputDir: replacedDirDist,
+      config: {
+        sharedRuntimeEmitAsyncProvider: true,
+        sharedRuntimeWebpackChain (chain: any) {
+          chain.optimization.minimize(false)
+        },
+      },
+    } as any)
+    const replacedAppJsonBefore = fs.readJSONSync(path.join(replacedDirDist, 'app.json'))
+    const replacedManifestPath = path.join(replacedDirDist, SHARED_ASYNC_ROOT, 'runtime-manifest.json')
+    fs.writeJSONSync(replacedManifestPath, {
+      ...fs.readJSONSync(replacedManifestPath),
+      ownerId: 'another-project-hash',
+    })
+    const replacedWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await buildSharedRuntime({
+        appPath,
+        outputDir: replacedDirDist,
+        config: {
+          sharedRuntimeAsyncRequest: '../shared-taro-v1/index',
+          sharedRuntimeEmitAsyncProvider: false,
+          sharedRuntimeWebpackChain (chain: any) {
+            chain.optimization.minimize(false)
+          },
+        },
+      } as any)
+      expect(replacedWarnSpy).toHaveBeenCalledWith(expect.stringContaining('非当前项目生成的异步核'))
+    } finally {
+      replacedWarnSpy.mockRestore()
+    }
+    expect(fs.existsSync(path.join(replacedDirDist, SHARED_ASYNC_ROOT, 'index.js'))).toBe(true)
+    expect(fs.readJSONSync(path.join(replacedDirDist, 'app.json'))).toEqual(replacedAppJsonBefore)
+
+    // 6) 目录缺失、无 owner marker，且 app.json 仅残留 preloadRule 中的 shared-async-v1：不修改 app.json，但仍输出 clean build 告警。
+    const preloadOnlyDist = path.join(appPath, 'dist-preload-only')
+    const preloadOnlyAppJson = {
+      pages: ['pages/index/index'],
+      preloadRule: {
+        'pages/index/index': { packages: [SHARED_ASYNC_ROOT], network: 'all' },
+      },
+    }
+    fs.outputJSONSync(path.join(preloadOnlyDist, 'app.json'), preloadOnlyAppJson)
+    const preloadWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await buildSharedRuntime({
+        appPath,
+        outputDir: preloadOnlyDist,
+        config: {
+          sharedRuntimeAsyncRequest: '../shared-taro-v1/index',
+          sharedRuntimeEmitAsyncProvider: false,
+          sharedRuntimeWebpackChain (chain: any) {
+            chain.optimization.minimize(false)
+          },
+        },
+      } as any)
+      expect(preloadWarnSpy).toHaveBeenCalledWith(expect.stringContaining('clean build'))
+    } finally {
+      preloadWarnSpy.mockRestore()
+    }
+    expect(fs.readJSONSync(path.join(preloadOnlyDist, 'app.json'))).toEqual(preloadOnlyAppJson)
   }, 30000)
 })

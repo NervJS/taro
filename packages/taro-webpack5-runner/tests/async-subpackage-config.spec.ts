@@ -226,6 +226,20 @@ describe('node_modules and src/ logical path matching', () => {
       .toEqual(['pages/legacy-async'])
     expect(resolveAsyncSubPackageRule(rules, getModuleMatchPaths({ resource: '/proj/node_modules/.pnpm/@jd+cart-popup@1.0.0/node_modules/@jd/cart-popup/dist/index.js' }, '/proj/src'))?.roots)
       .toEqual(['pages/pkg-async'])
+
+    // 双候选路径代表同一物理文件：exclude 与 test/include 保持对称，命中任一等价路径均排除。
+    const excludeByLegacy = normalizeAsyncSubPackageRules([
+      { test: /^src\/components\//, exclude: /^components\/legacy\//, root: 'pages/cart-async' },
+    ])
+    const excludeBySrc = normalizeAsyncSubPackageRules([
+      { test: /^components\//, exclude: /^src\/components\/legacy\//, root: 'pages/cart-async' },
+    ])
+    const legacyPaths = getModuleMatchPaths({ resource: '/proj/src/components/legacy/b.tsx' }, '/proj/src')
+    const normalPaths = getModuleMatchPaths({ resource: '/proj/src/components/popups/a.tsx' }, '/proj/src')
+    expect(resolveAsyncSubPackageRule(excludeByLegacy, legacyPaths)).toBeNull()
+    expect(resolveAsyncSubPackageRule(excludeByLegacy, normalPaths)?.roots).toEqual(['pages/cart-async'])
+    expect(resolveAsyncSubPackageRule(excludeBySrc, legacyPaths)).toBeNull()
+    expect(resolveAsyncSubPackageRule(excludeBySrc, normalPaths)?.roots).toEqual(['pages/cart-async'])
   })
 
   test('allows leading ../ sibling subpackage roots and rejects invalid relative paths', () => {
