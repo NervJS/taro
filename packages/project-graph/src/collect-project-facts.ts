@@ -102,7 +102,8 @@ export async function collectProjectFacts(options: ICollectProjectFactsOptions):
     root,
     ...(options.captureContext?.kernel ? { kernel: options.captureContext.kernel } : {}),
   }).getProjectGraph()
-  const project = collectProjectMetadata(requestedRoot, packageJson, configFiles, configText, taroConfigText, projectGraph.framework)
+  const compilerConfig = detectCompilerConfig(configText)
+  const project = collectProjectMetadata(requestedRoot, packageJson, configFiles, configText, taroConfigText, projectGraph.framework, compilerConfig.compiler)
   const workspaceState = await collectWorkspaceState(
     root,
     packageJson,
@@ -127,7 +128,7 @@ export async function collectProjectFacts(options: ICollectProjectFactsOptions):
   const repository = await collectRepositoryFacts(root)
   const invocation = options.captureContext?.invocation
   const environment = options.captureContext?.environment ?? collectEnvironmentFacts(workspaceState.roots)
-  const toolchain = await collectToolchainFacts(root, dependencies)
+  const toolchain = await collectToolchainFacts(root, dependencies, project.compiler, compilerConfig.runner)
   const platformTargets = uniqueStrings([
     ...detectPlatforms(packageJson, project.plugins),
     ...(options.captureContext?.target ? [options.captureContext.target.platform] : []),
@@ -185,7 +186,8 @@ function collectProjectMetadata(
   configFiles: string[],
   configText: string,
   taroConfigText: string,
-  framework: IProjectFacts['framework']
+  framework: IProjectFacts['framework'],
+  compiler: IProjectFacts['compiler']
 ): IProjectFacts {
   return {
     root,
@@ -193,13 +195,96 @@ function collectProjectMetadata(
     ...(packageJson.version ? { version: packageJson.version } : {}),
     ...(packageJson.private === undefined ? {} : { private: packageJson.private }),
     framework,
-    compiler: /compiler\s*:\s*['"]vite['"]/.test(configText) ? 'vite'
-      : /compiler\s*:\s*['"]webpack5?['"]/.test(configText) ? 'webpack5' : 'unknown',
+    compiler,
     ...readConfigPath(configText, 'sourceRoot'),
     ...readConfigPath(configText, 'outputRoot'),
     configFiles,
     plugins: extractPluginNames(taroConfigText),
   }
+}
+
+interface IDetectedCompilerConfig {
+  compiler: IProjectFacts['compiler']
+  runner?: string
+}
+
+function normalizeCompilerType(value: string): Exclude<IProjectFacts['compiler'], 'unknown'> {
+  if (value === 'vite') return 'vite'
+  if (value === 'rspack') return 'rspack'
+  return 'webpack5'
+}
+
+function detectCompilerConfig(configText: string): IDetectedCompilerConfig {
+  const match = /\bcompiler\s*:\s*(?:['"](vite|rspack|webpack5?)['"]|\{)/.exec(configText)
+  if (!match) return { compiler: 'unknown' }
+  if (match[1]) return { compiler: normalizeCompilerType(match[1]) }
+
+  const openBraceIndex = match.index + match[0].length - 1
+  const topLevelBody = extractTopLevelObjectBody(configText, openBraceIndex)
+  if (topLevelBody === undefined) return { compiler: 'unknown' }
+
+  const typeMatch = topLevelBody.match(/\btype\s*:\s*['"](vite|rspack|webpack5?)['"]/)
+  const runnerMatch = topLevelBody.match(/\brunner\s*:\s*['"]([^'"\r\n]+)['"]/)
+  return {
+    compiler: typeMatch ? normalizeCompilerType(typeMatch[1]) : 'unknown',
+    ...(runnerMatch?.[1] ? { runner: runnerMatch[1] } : {}),
+  }
+}
+
+function extractTopLevelObjectBody(text: string, openBraceIndex: number): string | undefined {
+  let depth = 0
+  let result = ''
+  let i = openBraceIndex
+
+  while (i < text.length) {
+    const ch = text[i]
+    const next = text[i + 1]
+
+    if (ch === '/' && next === '/') {
+      i += 2
+      while (i < text.length && text[i] !== '\n') i++
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      i += 2
+      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++
+      i += 2
+      continue
+    }
+    if (ch === '\'' || ch === '"' || ch === '`') {
+      const quote = ch
+      const start = i
+      i++
+      while (i < text.length) {
+        if (text[i] === '\\') {
+          i += 2
+          continue
+        }
+        if (text[i] === quote) {
+          i++
+          break
+        }
+        i++
+      }
+      if (depth === 1) result += text.slice(start, i)
+      continue
+    }
+    if (ch === '{') {
+      depth++
+      i++
+      continue
+    }
+    if (ch === '}') {
+      depth--
+      if (depth === 0) return result
+      i++
+      continue
+    }
+    if (depth === 1) result += ch
+    i++
+  }
+
+  return undefined
 }
 
 function readConfigPath(configText: string, key: 'outputRoot' | 'sourceRoot'): Partial<IProjectFacts> {
@@ -418,7 +503,25 @@ function parseGitStatus(value: string): IRepositoryChangedFileFacts[] {
   }))
 }
 
-async function collectToolchainFacts(root: string, dependencies: IDependencyFacts): Promise<IToolchainFacts> {
+const RUNNER_PACKAGES: Record<Exclude<IProjectFacts['compiler'], 'unknown'>, string> = {
+  vite: '@tarojs/vite-runner',
+  webpack5: '@tarojs/webpack5-runner',
+  rspack: '@tarojs/rspack-runner',
+}
+
+async function collectToolchainFacts(
+  root: string,
+  dependencies: IDependencyFacts,
+  compilerType: IProjectFacts['compiler'] = 'unknown',
+  configuredRunner?: string
+): Promise<IToolchainFacts> {
+  const candidateRunners = configuredRunner
+    ? [configuredRunner]
+    : compilerType !== 'unknown'
+      ? [RUNNER_PACKAGES[compilerType]]
+      : Object.values(RUNNER_PACKAGES)
+  const runner = await firstInstalledTool(root, candidateRunners)
+
   return {
     node: { name: 'node', version: process.version, path: process.execPath },
     packageManager: {
@@ -426,8 +529,8 @@ async function collectToolchainFacts(root: string, dependencies: IDependencyFact
       ...(dependencies.packageManagerVersion ? { version: dependencies.packageManagerVersion } : {}),
     },
     ...await readInstalledTool(root, '@tarojs/cli', 'taroCli'),
-    compiler: await firstInstalledTool(root, ['@tarojs/vite-runner', '@tarojs/webpack5-runner']),
-    runner: await firstInstalledTool(root, ['@tarojs/vite-runner', '@tarojs/webpack5-runner']),
+    compiler: runner,
+    runner,
     platformPlugins: await collectPlatformPluginVersions(root, dependencies),
     operatingSystem: {
       platform: process.platform,

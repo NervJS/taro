@@ -3,6 +3,7 @@ import { REG_STYLE } from '@tarojs/helper'
 import { normalizeCopyPatterns } from '../utils'
 
 import type { ICopyOptions } from '@tarojs/taro/types/compile'
+import type { IBundlerPluginAdapter } from '../adapter'
 
 export type PluginArgs = Record<string, any>[]
 export type PluginDefinition = { plugin: any, args: PluginArgs }
@@ -13,11 +14,29 @@ export interface IBundlerPluginOptions {
   webpackBarPluginClass?: any
 }
 
-export function createBundlerPlugin ({
-  bundler,
-  loadModule = id => require(id),
-  webpackBarPluginClass
-}: IBundlerPluginOptions = {}) {
+/** 插件工厂。内置 runner 传入完整 adapter（见 `../adapter.ts`）；保留 `IBundlerPluginOptions` 兼容旧调用方 */
+export function createBundlerPlugin (adapter: IBundlerPluginAdapter | IBundlerPluginOptions = {}) {
+  const { bundler } = adapter
+  const loadModule = (id: string) =>
+    adapter.loadModule ? adapter.loadModule(id) : require(id)
+  const getCopyPlugin = () =>
+    'CopyPlugin' in adapter && adapter.CopyPlugin
+      ? adapter.CopyPlugin
+      : loadModule('copy-webpack-plugin')
+  const getCssExtractPlugin = () =>
+    'cssExtract' in adapter && adapter.cssExtract
+      ? adapter.cssExtract.Plugin
+      : loadModule('mini-css-extract-plugin')
+  const getProgressBarPlugin = () => {
+    if ('ProgressBarPlugin' in adapter) {
+      const plugin = adapter.ProgressBarPlugin
+      if (!plugin) {
+        throw new Error('当前 bundler 未提供 ProgressBarPlugin，请在 runner 的 BaseConfig 中覆写 getProgressPlugins')
+      }
+      return plugin
+    }
+    return (adapter as IBundlerPluginOptions).webpackBarPluginClass
+  }
   const getPlugin = (plugin, args: PluginArgs = []) => ({
     plugin,
     args
@@ -27,11 +46,9 @@ export function createBundlerPlugin ({
     static getPlugin = getPlugin
 
     static getCopyWebpackPlugin = (appPath: string, copy: ICopyOptions) => {
-      /** @doc https://webpack.js.org/plugins/copy-webpack-plugin */
-      const CopyWebpackPlugin = loadModule('copy-webpack-plugin')
       const patterns = normalizeCopyPatterns(appPath, copy)
       const args = { patterns }
-      return getPlugin(CopyWebpackPlugin, [args])
+      return getPlugin(getCopyPlugin(), [args])
     }
 
     static getProviderPlugin = (args: Record<string, string | string[]>) => {
@@ -44,8 +61,7 @@ export function createBundlerPlugin ({
     }
 
     static getMiniCssExtractPlugin = (args: Record<string, any>) => {
-      const MiniCssExtractPlugin = loadModule('mini-css-extract-plugin')
-      return getPlugin(MiniCssExtractPlugin, [args])
+      return getPlugin(getCssExtractPlugin(), [args])
     }
 
     static getTerserPlugin = (terserOptions) => {
@@ -84,7 +100,7 @@ export function createBundlerPlugin ({
     }
 
     static getWebpackBarPlugin = (webpackBarOptions = {}) => {
-      return getPlugin(webpackBarPluginClass, [webpackBarOptions])
+      return getPlugin(getProgressBarPlugin(), [webpackBarOptions])
     }
   }
 }

@@ -3,6 +3,7 @@ import {
   validateConfig
 } from '@tarojs/plugin-doctor'
 
+import { normalizeProjectConfigForValidation } from '../../doctor'
 import { extractCompileEntry } from '../../util/appConfig'
 import * as hooks from '../constant'
 
@@ -323,6 +324,6 @@ export default (ctx: IPluginContext) => {
 }
 
 async function checkConfig ({ projectConfig, helper }) {
-  const result = await validateConfig(projectConfig, helper)
+  const result = await validateConfig(normalizeProjectConfigForValidation(projectConfig), helper)
   return result
 }

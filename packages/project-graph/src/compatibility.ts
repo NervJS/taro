@@ -21,7 +21,7 @@ export interface IProjectProfileProjection {
   root: string
   gitBranch?: string
   framework: 'react' | 'vue' | 'unknown'
-  compiler: 'webpack5' | 'vite' | 'unknown'
+  compiler: 'webpack5' | 'vite' | 'rspack' | 'unknown'
   taroVersion?: string
   platforms: TProfilePlatform[]
   plugins: string[]
