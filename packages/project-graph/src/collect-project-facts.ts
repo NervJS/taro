@@ -6,6 +6,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
+import ts from 'typescript'
+
 import {
   type ICollectProjectFactsOptions,
   type IDependencyFacts,
@@ -94,15 +96,19 @@ export async function collectProjectFacts(options: ICollectProjectFactsOptions):
     .filter((value): value is string => value !== undefined)
     .join('\n')
   const taroConfigFiles = configFiles.filter(relativePath => /^config\/index\.(?:[cm]?js|ts)$/.test(relativePath))
-  const taroConfigText = (await Promise.all(taroConfigFiles.map(relativePath => readText(path.join(root, relativePath)))))
-    .filter((value): value is string => value !== undefined)
-    .join('\n')
+  const taroConfigEntries = (await Promise.all(
+    taroConfigFiles.map(async relativePath => {
+      const content = await readText(path.join(root, relativePath))
+      return content === undefined ? undefined : { relativePath, content }
+    })
+  )).filter((entry): entry is { relativePath: string, content: string } => entry !== undefined)
+  const taroConfigText = taroConfigEntries.map(entry => entry.content).join('\n')
   const { createProjectGraph } = await import('./graph')
   const projectGraph = createProjectGraph({
     root,
     ...(options.captureContext?.kernel ? { kernel: options.captureContext.kernel } : {}),
   }).getProjectGraph()
-  const compilerConfig = detectCompilerConfig(configText)
+  const compilerConfig = detectCompilerConfig(taroConfigEntries)
   const project = collectProjectMetadata(requestedRoot, packageJson, configFiles, configText, taroConfigText, projectGraph.framework, compilerConfig.compiler)
   const workspaceState = await collectWorkspaceState(
     root,
@@ -208,83 +214,54 @@ interface IDetectedCompilerConfig {
   runner?: string
 }
 
-function normalizeCompilerType(value: string): Exclude<IProjectFacts['compiler'], 'unknown'> {
-  if (value === 'vite') return 'vite'
-  if (value === 'rspack') return 'rspack'
-  return 'webpack5'
-}
-
-function detectCompilerConfig(configText: string): IDetectedCompilerConfig {
-  const match = /\bcompiler\s*:\s*(?:['"](vite|rspack|webpack5?)['"]|\{)/.exec(configText)
-  if (!match) return { compiler: 'unknown' }
-  if (match[1]) return { compiler: normalizeCompilerType(match[1]) }
-
-  const openBraceIndex = match.index + match[0].length - 1
-  const topLevelBody = extractTopLevelObjectBody(configText, openBraceIndex)
-  if (topLevelBody === undefined) return { compiler: 'unknown' }
-
-  const typeMatch = topLevelBody.match(/\btype\s*:\s*['"](vite|rspack|webpack5?)['"]/)
-  const runnerMatch = topLevelBody.match(/\brunner\s*:\s*['"]([^'"\r\n]+)['"]/)
-  return {
-    compiler: typeMatch ? normalizeCompilerType(typeMatch[1]) : 'unknown',
-    ...(runnerMatch?.[1] ? { runner: runnerMatch[1] } : {}),
-  }
-}
-
-function extractTopLevelObjectBody(text: string, openBraceIndex: number): string | undefined {
-  let depth = 0
-  let result = ''
-  let i = openBraceIndex
-
-  while (i < text.length) {
-    const ch = text[i]
-    const next = text[i + 1]
-
-    if (ch === '/' && next === '/') {
-      i += 2
-      while (i < text.length && text[i] !== '\n') i++
-      continue
-    }
-    if (ch === '/' && next === '*') {
-      i += 2
-      while (i < text.length && !(text[i] === '*' && text[i + 1] === '/')) i++
-      i += 2
-      continue
-    }
-    if (ch === '\'' || ch === '"' || ch === '`') {
-      const quote = ch
-      const start = i
-      i++
-      while (i < text.length) {
-        if (text[i] === '\\') {
-          i += 2
-          continue
-        }
-        if (text[i] === quote) {
-          i++
-          break
-        }
-        i++
-      }
-      if (depth === 1) result += text.slice(start, i)
-      continue
-    }
-    if (ch === '{') {
-      depth++
-      i++
-      continue
-    }
-    if (ch === '}') {
-      depth--
-      if (depth === 0) return result
-      i++
-      continue
-    }
-    if (depth === 1) result += ch
-    i++
-  }
-
+function parseCompilerType(value: string): Exclude<IProjectFacts['compiler'], 'unknown'> | undefined {
+  if (value === 'vite' || value === 'rspack') return value
+  if (value === 'webpack' || value === 'webpack5') return 'webpack5'
   return undefined
+}
+
+function unwrapExpr(node: ts.Expression): ts.Expression {
+  let cur = node
+  while (ts.isParenthesizedExpression(cur) || ts.isAsExpression(cur) || ts.isSatisfiesExpression(cur)) cur = cur.expression
+  return cur
+}
+
+function readPropName(name: ts.PropertyName): string | undefined {
+  return ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : undefined
+}
+
+function detectCompilerConfig(configEntries: Array<{ relativePath: string, content: string }>): IDetectedCompilerConfig {
+  for (const { relativePath, content } of configEntries) {
+    const sf = ts.createSourceFile(relativePath, content, ts.ScriptTarget.Latest, false, relativePath.endsWith('.ts') ? ts.ScriptKind.TS : ts.ScriptKind.JS)
+    let found: IDetectedCompilerConfig | undefined
+    const visit = (node: ts.Node) => {
+      if (found) return
+      if (ts.isPropertyAssignment(node) && readPropName(node.name) === 'compiler') {
+        const init = unwrapExpr(node.initializer)
+        if (ts.isStringLiteralLike(init)) {
+          const parsed = parseCompilerType(init.text)
+          if (parsed) { found = { compiler: parsed }; return }
+        } else if (ts.isObjectLiteralExpression(init)) {
+          let compiler: IProjectFacts['compiler'] = 'unknown'
+          let runner: string | undefined
+          for (const prop of init.properties) {
+            if (!ts.isPropertyAssignment(prop)) continue
+            const key = readPropName(prop.name)
+            const val = unwrapExpr(prop.initializer)
+            if (!ts.isStringLiteralLike(val)) continue
+            if (key === 'type') compiler = parseCompilerType(val.text) ?? compiler
+            else if (key === 'runner' && val.text) runner = val.text
+          }
+          found = { compiler, ...(runner ? { runner } : {}) }
+          return
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+    if (found) return found
+  }
+  return { compiler: 'unknown' }
 }
 
 function readConfigPath(configText: string, key: 'outputRoot' | 'sourceRoot'): Partial<IProjectFacts> {

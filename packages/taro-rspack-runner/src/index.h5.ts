@@ -3,7 +3,6 @@ import { RspackDevServer } from '@rspack/dev-server'
 import { runH5Build } from '@tarojs/runner-utils/bundler/runner'
 
 import { rspackAdapter } from './adapter'
-import { sanitizeParallelLoaders } from './rspack/base'
 import { H5Combination } from './rspack/h5'
 import { type IH5BuildConfig, wrapAssetsForModifyHook } from './utils/rspack'
 
@@ -25,7 +24,7 @@ export default async function build (appPath: string, rawConfig: IH5BuildConfig)
   return runH5Build<Stats, Configuration, DevServerConfiguration>({
     appPath,
     config: runConfig,
-    bundlerConfig: sanitizeParallelLoaders(combination.chain.toConfig() as Configuration),
+    bundlerConfig: combination.chain.toConfig() as Configuration,
     isBuildNativeComp: combination.isBuildNativeComp,
     adapter: rspackAdapter,
     createCompiler: cfg => rspack(cfg),

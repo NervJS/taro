@@ -253,4 +253,28 @@ describe('collectProjectFacts', () => {
     expect(snapshot.toolchain.runner?.name).toBe('@tarojs/rspack-runner')
     expect(snapshot.toolchain.compiler?.name).toBe('@tarojs/rspack-runner')
   })
+
+  it('ignores commented compiler examples in config files', async () => {
+    fs.rmSync(path.join(root, 'config', 'index.ts'), { force: true })
+    fs.mkdirSync(path.join(root, 'node_modules', '@tarojs', 'webpack5-runner'), { recursive: true })
+    fs.writeFileSync(
+      path.join(root, 'node_modules', '@tarojs', 'webpack5-runner', 'package.json'),
+      JSON.stringify({ name: '@tarojs/webpack5-runner', version: '4.2.2' })
+    )
+    fs.writeFileSync(
+      path.join(root, 'config', 'index.js'),
+      [
+        "// compiler: { type: 'vite' }",
+        "/* compiler: 'rspack' */",
+        "module.exports = { compiler: 'webpack5' }",
+        '',
+      ].join('\n')
+    )
+
+    const snapshot = await collectProjectFacts({ root })
+
+    expect(snapshot.project.compiler).toBe('webpack5')
+    expect(snapshot.toolchain.runner?.name).toBe('@tarojs/webpack5-runner')
+    expect(snapshot.toolchain.compiler?.name).toBe('@tarojs/webpack5-runner')
+  })
 })

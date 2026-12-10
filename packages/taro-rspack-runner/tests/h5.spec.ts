@@ -10,7 +10,6 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import ReactLikePlugin from '../../taro-framework-react/dist/index.js'
 import Vue3Plugin from '../../taro-framework-vue3/dist/index.js'
 import buildH5 from '../dist/index.h5'
-import { sanitizeParallelLoaders } from '../dist/rspack/base'
 import { rspackAdapter } from '../src/adapter'
 
 const { componentConfig } = require('../dist/utils/context')
@@ -485,52 +484,39 @@ describe('@tarojs/rspack-runner H5 features', () => {
     expect(captured.devServerOpts.open).toMatch(/^https:\/\/127\.0\.0\.1:\d+\/$/)
   })
 
-  it('falls back to parallel: false when a parallel loader has non-cloneable options', async () => {
-    const cfg = sanitizeParallelLoaders({
-      module: {
-        rules: [
-          {
-            test: /\.tsx?$/,
-            use: [
-              { loader: 'babel-loader', options: { compact: false, plugins: [[() => ({})]] }, parallel: true },
-              { loader: 'other-loader', options: { compact: false, plugins: [['string-plugin', { a: 1 }]] }, parallel: true }
-            ]
-          },
-          {
-            oneOf: [
-              {
-                use: [{ loader: 'nested-loader', options: { fn: () => {} }, parallel: { maxWorkers: 2 } }]
-              }
-            ]
-          }
-        ]
-      }
-    })
-    expect((cfg.module.rules[0].use as any)[0].parallel).toBe(false)
-    expect((cfg.module.rules[0].use as any)[1].parallel).toBe(true)
-    expect((cfg.module.rules[1].oneOf as any)[0].use[0].parallel).toBe(false)
-
-    // End-to-end: injecting an inline function Babel plugin via webpackChain must not crash Rspack H5 build
-    const appDir = createTempDir('non-cloneable-babel-plugin')
+  it('keeps babelLoader non-parallel by default so inline Babel plugins and non-cloneable buildInfo work', async () => {
+    const appDir = createTempDir('non-cloneable-babel-and-buildinfo')
+    const customLoaderPath = path.join(appDir, 'attach-buildinfo-loader.cjs')
+    fs.writeFileSync(
+      customLoaderPath,
+      'module.exports = function (source) { if (this._module && this._module.buildInfo) { this._module.buildInfo.customTransform = () => 42 } return source }\n'
+    )
     writeH5Scaffold(appDir, {
       'src/index.html': DEFAULT_HTML,
       'src/app.config.ts': `export default { pages: ['pages/index/index'] }`,
       'src/app.tsx': `import React from 'react'\nexport default function App (props: any) { return props.children }`,
       'src/pages/index/index.config.ts': `export default {}`,
-      'src/pages/index/index.tsx': `import React from 'react'\nimport { View, Text } from '@tarojs/components'\nexport default function Index () { return <View><Text>INLINE_PLUGIN_OK</Text></View> }`
+      'src/pages/index/index.tsx': `import React from 'react'\nimport { View, Text } from '@tarojs/components'\nexport default function Index () { return <View><Text>BUILDINFO_OK</Text></View> }`
     })
+
     const inlineNoopPlugin = () => ({ visitor: {} })
+    let defaultParallel: unknown
     const { stats } = await compileH5App(appDir, {
       terser: { enable: false },
       webpackChain (chain: any) {
-        const babelLoader = chain.module.rule('script').use('babelLoader')
+        const scriptRule = chain.module.rule('script')
+        const babelLoader = scriptRule.use('babelLoader')
+        defaultParallel = babelLoader.get('parallel')
         const opts = babelLoader.get('options') || {}
         babelLoader.set('options', {
           ...opts,
           plugins: [...(opts.plugins || []), [inlineNoopPlugin, {}]]
         })
+        scriptRule.use('attachBuildInfoLoader').loader(customLoaderPath)
       }
     })
+
+    expect(defaultParallel).toBeUndefined()
     expect(stats?.hasErrors()).toBe(false)
   })
 })

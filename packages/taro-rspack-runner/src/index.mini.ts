@@ -1,7 +1,6 @@
 import { rspack } from '@rspack/core'
 import { runMiniBuild } from '@tarojs/runner-utils/bundler/runner'
 
-import { sanitizeParallelLoaders } from './rspack/base'
 import { MiniCombination } from './rspack/mini'
 
 import type { Configuration, Stats } from '@rspack/core'
@@ -13,7 +12,7 @@ export default async function build (appPath: string, rawConfig: IMiniBuildConfi
 
   return runMiniBuild<Stats, Configuration>({
     config: combination.config,
-    bundlerConfig: sanitizeParallelLoaders(combination.chain.toConfig() as Configuration),
+    bundlerConfig: combination.chain.toConfig() as Configuration,
     createCompiler: cfg => rspack(cfg)
   })
 }

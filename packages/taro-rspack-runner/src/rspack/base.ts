@@ -158,13 +158,10 @@ export class RspackModule extends BaseRspackModule {
           ),
           codeFilter: TARO_COMPONENT_COLLECTOR_CODE_FILTER
         },
-        babelLoader: {
-          ...RspackModule.getLoader('babel-loader', {
-            compact: false,
-            cwd: appPath
-          }),
-          parallel: true
-        }
+        babelLoader: RspackModule.getLoader('babel-loader', {
+          compact: false,
+          cwd: appPath
+        })
       }
     }
   }
@@ -302,44 +299,4 @@ export class Combination<T extends IMiniBuildConfig | IH5BuildConfig = CommonBui
   getPrebundleOptions () {
     return { enable: false }
   }
-}
-
-function isStructuredCloneable (value: unknown): boolean {
-  try {
-    structuredClone(value)
-    return true
-  } catch {
-    return false
-  }
-}
-
-function sanitizeRuleUse (use: any): void {
-  if (!use || typeof use === 'function') return
-  if (Array.isArray(use)) {
-    for (const item of use) sanitizeRuleUse(item)
-    return
-  }
-  if (typeof use === 'object' && use.parallel && !isStructuredCloneable(use.options)) {
-    use.parallel = false
-  }
-}
-
-function sanitizeRules (rules: any): void {
-  if (!Array.isArray(rules)) return
-  for (const rule of rules) {
-    if (!rule || typeof rule !== 'object') continue
-    if (rule.use) sanitizeRuleUse(rule.use)
-    if (rule.oneOf) sanitizeRules(rule.oneOf)
-    if (rule.rules) sanitizeRules(rule.rules)
-  }
-}
-
-/**
- * Rspack parallel loaders transfer `use.options` to worker threads via `structuredClone`.
- * If a user or platform plugin injects non-cloneable options (e.g. inline function Babel plugins),
- * gracefully fall back to `parallel: false` instead of crashing the build.
- */
-export function sanitizeParallelLoaders<T extends { module?: { rules?: any } }> (config: T): T {
-  sanitizeRules(config?.module?.rules)
-  return config
 }
