@@ -1,6 +1,7 @@
 import { fromByteArray, toByteArray } from 'base64-js'
 
 export const env = {
+  USER_DATA_PATH: 'taro-file://usr',
   FRAMEWORK: process.env.FRAMEWORK,
   TARO_ENV: process.env.TARO_ENV,
   TARO_PLATFORM: process.env.TARO_PLATFORM,
