@@ -191,10 +191,10 @@ describe('fixed root capacity reservation', () => {
 
 describe('node_modules and src/ logical path matching', () => {
   test('extracts logical node_modules path including pnpm nested layout', () => {
-    expect(extractNodeModulesLogicalPath('/proj/node_modules/@jd/biz/dist/index.js'))
-      .toBe('node_modules/@jd/biz/dist/index.js')
-    expect(extractNodeModulesLogicalPath('/proj/node_modules/.pnpm/@jd+biz@1.0.0/node_modules/@jd/biz/dist/card.js'))
-      .toBe('node_modules/@jd/biz/dist/card.js')
+    expect(extractNodeModulesLogicalPath('/proj/node_modules/@example/biz/dist/index.js'))
+      .toBe('node_modules/@example/biz/dist/index.js')
+    expect(extractNodeModulesLogicalPath('/proj/node_modules/.pnpm/@example+biz@1.0.0/node_modules/@example/biz/dist/card.js'))
+      .toBe('node_modules/@example/biz/dist/card.js')
     expect(extractNodeModulesLogicalPath('/proj/src/components/a.ts')).toBeNull()
   })
 
@@ -207,24 +207,24 @@ describe('node_modules and src/ logical path matching', () => {
     const paths = getModuleMatchPaths({
       resource: '/workspace/packages/cart-popup/dist/index.js',
       resourceResolveData: {
-        descriptionFileData: { name: '@jd/cart-popup' },
+        descriptionFileData: { name: '@example/cart-popup' },
         relativePath: './dist/index.js',
       },
     }, '/workspace/apps/cart/src')
-    expect(paths).toEqual(['node_modules/@jd/cart-popup/dist/index.js'])
+    expect(paths).toEqual(['node_modules/@example/cart-popup/dist/index.js'])
   })
 
   test('resolves rules against both src/ and legacy sourceDir-relative patterns as well as node_modules', () => {
     const rules = normalizeAsyncSubPackageRules([
       { test: /^src\/components\/popups\//, root: 'pages/cart-async' },
       { test: /^components\/legacy\//, root: 'pages/legacy-async' },
-      { test: /^node_modules\/@jd\/cart-popup\//, root: 'pages/pkg-async' },
+      { test: /^node_modules\/@example\/cart-popup\//, root: 'pages/pkg-async' },
     ])
     expect(resolveAsyncSubPackageRule(rules, getModuleMatchPaths({ resource: '/proj/src/components/popups/a.tsx' }, '/proj/src'))?.roots)
       .toEqual(['pages/cart-async'])
     expect(resolveAsyncSubPackageRule(rules, getModuleMatchPaths({ resource: '/proj/src/components/legacy/b.tsx' }, '/proj/src'))?.roots)
       .toEqual(['pages/legacy-async'])
-    expect(resolveAsyncSubPackageRule(rules, getModuleMatchPaths({ resource: '/proj/node_modules/.pnpm/@jd+cart-popup@1.0.0/node_modules/@jd/cart-popup/dist/index.js' }, '/proj/src'))?.roots)
+    expect(resolveAsyncSubPackageRule(rules, getModuleMatchPaths({ resource: '/proj/node_modules/.pnpm/@example+cart-popup@1.0.0/node_modules/@example/cart-popup/dist/index.js' }, '/proj/src'))?.roots)
       .toEqual(['pages/pkg-async'])
 
     // 双候选路径代表同一物理文件：exclude 与 test/include 保持对称，命中任一等价路径均排除。
@@ -245,7 +245,7 @@ describe('node_modules and src/ logical path matching', () => {
   test('allows leading ../ sibling subpackage roots and rejects invalid relative paths', () => {
     const rules = normalizeAsyncSubPackageRules([
       { test: /^src\/components\/popups\//, root: '../cart-async' },
-      { test: /^node_modules\/@jd\/biz\//, root: ['../cart-async-1', '../cart-async-2'], maxSize: 1000 },
+      { test: /^node_modules\/@example\/biz\//, root: ['../cart-async-1', '../cart-async-2'], maxSize: 1000 },
     ])
     expect(rules[0].roots).toEqual(['../cart-async'])
     expect(rules[1].roots).toEqual(['../cart-async-1', '../cart-async-2'])

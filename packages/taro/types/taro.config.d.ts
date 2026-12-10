@@ -567,7 +567,7 @@ declare module './index' {
      * ```js
      * asyncSubPackages: [
      *   { test: 'components/heavy-content/index', root: 'async/heavy' },
-     *   { test: [/^src\/components\/reports\//, /^node_modules\/@jd\/biz-comp\//], root: ['async/reports', 'async/reports-2'], maxSize: 1500000 },
+     *   { test: [/^src\/components\/reports\//, /^node_modules\/@example\/biz-comp\//], root: ['async/reports', 'async/reports-2'], maxSize: 1500000 },
      * ]
      * ```
      * @since 4.3.x

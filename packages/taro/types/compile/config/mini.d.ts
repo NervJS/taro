@@ -128,7 +128,7 @@ export interface IMiniAppConfig<T extends CompilerTypes = CompilerWebpackTypes> 
   /**
    * 共享运行时（split 模式）：同步核 `taro-shared-sync.js` 内 `require.async(...)` 加载异步核分包的路径。
    * 未配置时默认 `shared-async-v1/index`（与 `dist/` 同级，可直接预览）。
-   * 配置为非空字符串后，默认不再向当前项目 `dist/` 产出 `shared-async-v1/` 也不改写 `dist/app.json`
+   * 配置为非空字符串后，默认不再新增 `shared-async-v1/` 产出或 `dist/app.json` 自动注册
    * （可通过 `sharedRuntimeEmitAsyncProvider: true` 显式强制产出）。
    * 仅在使用 `--shared-runtime --shared-runtime-mode split` 编译时生效。
    */
@@ -138,7 +138,7 @@ export interface IMiniAppConfig<T extends CompilerTypes = CompilerWebpackTypes> 
    * 共享运行时（split 模式）：是否在当前项目 `dist/` 中产出异步核分包 `shared-async-v1/` 并注册到 `dist/app.json`。
    * - 未配置时：未设置 `sharedRuntimeAsyncRequest` 默认 `true`；已设置 `sharedRuntimeAsyncRequest` 默认 `false`。
    * - 设为 `true`：即使配置了 `sharedRuntimeAsyncRequest`，仍产出 `dist/shared-async-v1/`（适用于 provider 项目或示例脚本搬运）。
-   * - 设为 `false`：始终不产出 `dist/shared-async-v1/`，也不修改 `dist/app.json`。
+   * - 设为 `false`：不新增 `dist/shared-async-v1/` 产出；若当前项目存在归属标记，会清理本项目此前生成的旧 provider 和 `dist/app.json` 自动注册；外部/旧版无标记产物只告警。
    * 仅在使用 `--shared-runtime --shared-runtime-mode split` 编译时生效。
    */
   sharedRuntimeEmitAsyncProvider?: boolean

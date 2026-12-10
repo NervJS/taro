@@ -427,21 +427,21 @@ describe('async subpackage node_modules, shared vendor & component consumer', ()
       fs.writeFileSync(file, content)
     }
 
-    // 模拟双侧共用三方库 @nutui/checkbox 与纯异步三方组件 @jd/cart-popup
-    write('node_modules/@nutui/checkbox/package.json', '{"name":"@nutui/checkbox","main":"index.js"}\n')
-    write('node_modules/@nutui/checkbox/index.js', `export const Checkbox = 'NUTUI_CHECKBOX_MARK'\n`)
-    write('node_modules/@jd/cart-popup/package.json', '{"name":"@jd/cart-popup","main":"index.js"}\n')
-    write('node_modules/@jd/cart-popup/index.js', `import './popup.css'\nexport const CartPopup = 'JD_CART_POPUP_MARK'\nexport default CartPopup\n`)
-    write('node_modules/@jd/cart-popup/popup.css', '.jd-cart-popup { color: blue; }\n')
+    // 模拟双侧共用三方库 @example/checkbox 与纯异步三方组件 @example/cart-popup
+    write('node_modules/@example/checkbox/package.json', '{"name":"@example/checkbox","main":"index.js"}\n')
+    write('node_modules/@example/checkbox/index.js', `export const Checkbox = 'EXAMPLE_CHECKBOX_MARK'\n`)
+    write('node_modules/@example/cart-popup/package.json', '{"name":"@example/cart-popup","main":"index.js"}\n')
+    write('node_modules/@example/cart-popup/index.js', `import './popup.css'\nexport const CartPopup = 'EXAMPLE_CART_POPUP_MARK'\nexport default CartPopup\n`)
+    write('node_modules/@example/cart-popup/popup.css', '.example-cart-popup { color: blue; }\n')
 
     // src 目录（对齐推荐模式：pages: [], components: ['pages/cart/index'], asyncSubPackages 指向并列 pages/cart-async）
     write('src/pages/cart/index.js', [
-      `import { Checkbox } from '@nutui/checkbox'`,
+      `import { Checkbox } from '@example/checkbox'`,
       `export const USED = Checkbox`,
-      `export function openPopup () { return Promise.all([import('../../components/popups/promo'), import('@jd/cart-popup')]) }`,
+      `export function openPopup () { return Promise.all([import('../../components/popups/promo'), import('@example/cart-popup')]) }`,
     ].join('\n'))
     write('src/components/popups/promo.js', [
-      `import { Checkbox } from '@nutui/checkbox'`,
+      `import { Checkbox } from '@example/checkbox'`,
       `import './promo.css'`,
       `export const Promo = 'PROMO_POPUP_MARK' + Checkbox`,
       `export default Promo`,
@@ -527,7 +527,7 @@ describe('async subpackage node_modules, shared vendor & component consumer', ()
       const plugin = new AsyncSubPackagePlugin(miniPlugin)
       plugin.updateAsyncRules(normalizeAsyncSubPackageRules([
         {
-          test: [/^src\/components\/popups\//, /^node_modules\/@jd\/cart-popup\//],
+          test: [/^src\/components\/popups\//, /^node_modules\/@example\/cart-popup\//],
           root: asyncRoot,
         },
       ]))
@@ -559,13 +559,13 @@ describe('async subpackage node_modules, shared vendor & component consumer', ()
     const { assets, errors, appJson } = await compileCartScenario('pages/cart-async')
     expect(errors).toEqual([])
 
-    // 1. 双侧共用三方库 @nutui/checkbox 不报错，且只打一份在同步包内（不出现在 pages/cart-async）
-    const checkboxAssets = jsAssets(assets, 'NUTUI_CHECKBOX_MARK')
+    // 1. 双侧共用三方库 @example/checkbox 不报错，且只打一份在同步包内（不出现在 pages/cart-async）
+    const checkboxAssets = jsAssets(assets, 'EXAMPLE_CHECKBOX_MARK')
     expect(checkboxAssets.length).toBe(1)
     expect(checkboxAssets[0].startsWith('pages/cart-async/')).toBe(false)
 
-    // 2. 命中 test: /^node_modules\/@jd\/cart-popup\// 与 /^src\/components\/popups\// 的纯异步模块均进入异步分包
-    const popupAssets = jsAssets(assets, 'JD_CART_POPUP_MARK')
+    // 2. 命中 test: /^node_modules\/@example\/cart-popup\// 与 /^src\/components\/popups\// 的纯异步模块均进入异步分包
+    const popupAssets = jsAssets(assets, 'EXAMPLE_CART_POPUP_MARK')
     const promoAssets = jsAssets(assets, 'PROMO_POPUP_MARK')
     expect(popupAssets.length).toBeGreaterThan(0)
     expect(promoAssets.length).toBeGreaterThan(0)
@@ -574,7 +574,7 @@ describe('async subpackage node_modules, shared vendor & component consumer', ()
 
     // 3. 购物车主页作为 appConfig.components 入口时，异步分包样式正确回填至组件 wxss
     expect(assets['pages/cart/index.wxss']).toContain('.cart-promo')
-    expect(assets['pages/cart/index.wxss']).toContain('.jd-cart-popup')
+    expect(assets['pages/cart/index.wxss']).toContain('.example-cart-popup')
 
     // 4. app.json 注册异步分包
     expect(appJson.subPackages.some((item: any) => item.root === 'pages/cart-async')).toBe(true)
@@ -585,7 +585,7 @@ describe('async subpackage node_modules, shared vendor & component consumer', ()
     expect(errors).toEqual([])
 
     // 1. 异步 chunk 与占位入口直接输出到 ../cart-async（与 outputRoot 并列，不嵌套）
-    const popupAssets = jsAssets(assets, 'JD_CART_POPUP_MARK')
+    const popupAssets = jsAssets(assets, 'EXAMPLE_CART_POPUP_MARK')
     const promoAssets = jsAssets(assets, 'PROMO_POPUP_MARK')
     expect(popupAssets.length).toBeGreaterThan(0)
     expect(promoAssets.length).toBeGreaterThan(0)
@@ -598,7 +598,7 @@ describe('async subpackage node_modules, shared vendor & component consumer', ()
 
     // 3. 样式仍正确回填到购物车 component 的 wxss
     expect(assets['pages/cart/index.wxss']).toContain('.cart-promo')
-    expect(assets['pages/cart/index.wxss']).toContain('.jd-cart-popup')
+    expect(assets['pages/cart/index.wxss']).toContain('.example-cart-popup')
 
     // 4. 外部 ../ 路径不写入 dist/app.json 的 subPackages（由宿主 wxapp app.json 登记）
     expect(appJson.subPackages.some((item: any) => item.root === '../cart-async')).toBe(false)
@@ -611,7 +611,7 @@ describe('async subpackage node_modules, shared vendor & component consumer', ()
     expect(assets['../cart-async/index.js']).toContain('require(')
     expect(assets['runtime.js']).toContain('"../cart-async"')
     expect(assets['pages/cart/index.wxss']).toContain('.cart-promo')
-    expect(assets['pages/cart/index.wxss']).toContain('.jd-cart-popup')
+    expect(assets['pages/cart/index.wxss']).toContain('.example-cart-popup')
   }, 60000)
 
   test.each([true, false])('BuildNativePlugin registers addLoadChunksPlugin only once (newBlended=%s)', (newBlended) => {
