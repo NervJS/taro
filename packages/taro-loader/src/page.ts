@@ -55,12 +55,13 @@ if (typeof PRERENDER !== 'undefined') {
     options.loaderMeta.modifyConfig(config, source)
   }
 
-  let instantiatePage = `var inst = Page(createPageConfig(component, '${pageName}', {root:{cn:[]}}, config || {}))`
+  const pageConfig = `createPageConfig(component, '${pageName}', {root:{cn:[]}}, config || {}${hotReactPage ? ', __webpack_require__' : ''})`
+  let instantiatePage = `var inst = Page(${pageConfig})`
 
   // 上面保留的instantiatePage是为了避免影响存在modifyInstantiate的平台
   if (process.env.TARO_PLATFORM === PLATFORM_TYPE.MINI) {
     instantiatePage = `
-var taroOption = createPageConfig(component, '${pageName}', {root:{cn:[]}}, config || {})
+var taroOption = ${pageConfig}
 if (component && component.behaviors) {
   taroOption.${behaviorsName} = (taroOption.${behaviorsName} || []).concat(component.behaviors)
 }

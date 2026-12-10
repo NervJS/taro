@@ -81,6 +81,7 @@ test.each([
         framework, hot, name: 'index', config: {}, loaderMeta: { creatorLocation: 'framework-runtime' }
       })
     } as any, '')
+    expect(source.includes('config || {}, __webpack_require__)')).toBe(enabled)
     expect(source).toContain(enabled
       ? "import { createHotPageConfig as createPageConfig } from 'framework-runtime'"
       : "import { createPageConfig } from '@tarojs/runtime'")

@@ -11,17 +11,33 @@ type Page = React.ComponentType<PageProps> & Pick<PageInstance, 'onShareAppMessa
   enableShareTimeline?: boolean
 }
 
-const hotPages = /* #__PURE__ */ new Map<string, {
+type HotPages = Map<string, {
   options: PageInstance
   update:(component: Page) => void
-}>()
+}>
+
+// 每次注册都使用独立的配置，避免 mixins 累积，并按当前页面声明更新分享入口。
+function getPageOptions (options: PageInstance, component: Page, config: PageConfig) {
+  const result = { ...options }
+  for (const name of ['ShareAppMessage', 'ShareTimeline'] as const) {
+    const hook = `on${name}` as const
+    const flag = `enable${name}` as const
+    if (!component[hook] && !component.prototype?.[hook] && !component[flag] && !config[flag]) {
+      delete result[hook]
+    }
+  }
+  return result
+}
 
 // 支付宝保留原生页面和生命周期闭包。重新注册时，只替换已挂载的 React 页面组件。
-export function createHotPageConfig (component: Page, path: string, data: Record<string, unknown>, config: PageConfig) {
+export function createHotPageConfig (component: Page, path: string, data: Record<string, unknown>, config: PageConfig, runtime: Record<symbol, HotPages>) {
+  // 共享模块重新执行后，已挂载页面的订阅仍由同一个 Webpack 运行时持有。
+  const key = Symbol.for('taro.react.alipay.hotPages')
+  const hotPages: HotPages = runtime[key] ||= new Map()
   const page = hotPages.get(path)
   if (page) {
     page.update(component)
-    return { ...page.options }
+    return getPageOptions(page.options, component, config)
   }
 
   const listeners = new Set<() => void>()
@@ -38,9 +54,9 @@ export function createHotPageConfig (component: Page, path: string, data: Record
     return R.createElement(PageComponent, { ...props, ...refs })
   }
 
-  // 保留 createPageConfig 对类方法、静态方法和分享开关的判断。
-  HotPage.enableShareAppMessage = component.enableShareAppMessage || component.onShareAppMessage || component.prototype?.onShareAppMessage
-  HotPage.enableShareTimeline = component.enableShareTimeline || component.onShareTimeline || component.prototype?.onShareTimeline
+  // 预留两个原生回调，允许热更新后再开启分享。
+  HotPage.enableShareAppMessage = true
+  HotPage.enableShareTimeline = true
   const options = createPageConfig(HotPage, path, data, config)
   hotPages.set(path, {
     options,
@@ -49,6 +65,5 @@ export function createHotPageConfig (component: Page, path: string, data: Record
       listeners.forEach(notify => notify())
     }
   })
-  // loader 会把组件的 mixins 追加到返回对象上，不能在下次注册时重复追加。
-  return { ...options }
+  return getPageOptions(options, component, config)
 }
