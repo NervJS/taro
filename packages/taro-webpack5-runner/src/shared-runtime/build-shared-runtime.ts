@@ -1,3 +1,4 @@
+import * as crypto from 'node:crypto'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
@@ -37,37 +38,183 @@ export function buildSharedRuntime (combination: MiniCombination, businessAssetN
   return current
 }
 
-async function runBuildSharedRuntime (combination: MiniCombination, businessAssets: ReadonlySet<string>): Promise<void> {
-  const { appPath, outputDir } = combination
-  const config = combination.config
-  const providerEntry = `require('./${SHARED_ASYNC_PROVIDER_NAME}.js');\n`
-  const existingEntry = path.join(outputDir, SHARED_ASYNC_ROOT, 'index.js')
-  const appConfigPath = path.join(outputDir, `app${config.fileType?.config || '.json'}`)
-  const sourceAppConfig = combination.miniPlugin?.appConfig
+function isGeneratedAsyncSubPackageDeclaration (sub: { root?: string, pages?: string[], independent?: boolean }): boolean {
+  return Object.keys(sub).length === 3 &&
+    sub.root === SHARED_ASYNC_ROOT && sub.independent === false &&
+    sub.pages?.length === 1 && sub.pages[0] === 'index'
+}
+
+function assertAsyncProviderTargetAvailable (
+  outputDir: string,
+  providerEntry: string,
+  sourceAppConfig: any,
+  diskAppConfig: any,
+  businessAssets: ReadonlySet<string>
+) {
   if (sourceAppConfig) assertSharedRuntimeRootAvailable(sourceAppConfig)
+  const existingEntry = path.join(outputDir, SHARED_ASYNC_ROOT, 'index.js')
   // 直接调用子构建时也保护已有业务产物；正常 watch 重建允许自己的占位入口。
   if (fs.existsSync(existingEntry) && fs.readFileSync(existingEntry, 'utf8') !== providerEntry) {
     throw new Error(`[taro-shared] 共享运行时保留目录 "${SHARED_ASYNC_ROOT}" 已有业务 index.js，请修改分包 root。`)
   }
-  const diskAppConfig = !sourceAppConfig && fs.existsSync(appConfigPath) ? fs.readJSONSync(appConfigPath) : undefined
   if (diskAppConfig) {
-    const appConfig = diskAppConfig
     let canReuseGeneratedDeclaration = fs.existsSync(existingEntry)
     const keepBusinessDeclaration = (sub: { root: string, pages?: string[], independent?: boolean }) => {
       // 只豁免一个与框架生成配置完全一致的声明，其余业务路径仍需检查。
-      if (canReuseGeneratedDeclaration && Object.keys(sub).length === 3 &&
-        sub.root === SHARED_ASYNC_ROOT && sub.independent === false &&
-        sub.pages?.length === 1 && sub.pages[0] === 'index') {
+      if (canReuseGeneratedDeclaration && isGeneratedAsyncSubPackageDeclaration(sub)) {
         canReuseGeneratedDeclaration = false
         return false
       }
       return true
     }
     assertSharedRuntimeRootAvailable({
-      ...appConfig,
-      subPackages: appConfig.subPackages?.filter(keepBusinessDeclaration),
-      subpackages: appConfig.subpackages?.filter(keepBusinessDeclaration),
+      ...diskAppConfig,
+      subPackages: diskAppConfig.subPackages?.filter(keepBusinessDeclaration),
+      subpackages: diskAppConfig.subpackages?.filter(keepBusinessDeclaration),
     })
+  }
+  // 仅检查本轮业务产物，允许 watch 重建更新磁盘上的旧框架产物。
+  const asyncConflict = Array.from(businessAssets).find(asset => path.posix.normalize(asset).startsWith(`${SHARED_ASYNC_ROOT}/`))
+  if (asyncConflict) {
+    throw new Error(`[taro-shared] 业务产物 "${asyncConflict}" 占用了共享运行时保留目录 "${SHARED_ASYNC_ROOT}"。`)
+  }
+}
+
+const ASYNC_PROVIDER_GENERATED_BY = 'taro-shared-runtime'
+const ASYNC_PROVIDER_OWNER_FILE = '.taro-shared-runtime-owner.json'
+
+function computeProjectOwnerId (appPath: string, outputDir: string): string {
+  return crypto
+    .createHash('sha256')
+    .update(`${path.resolve(appPath)}\0${path.resolve(outputDir)}`)
+    .digest('hex')
+    .slice(0, 16)
+}
+
+function writeAsyncProviderOwnerMarker (outputDir: string, projectId: string) {
+  const markerPath = path.join(outputDir, ASYNC_PROVIDER_OWNER_FILE)
+  const marker = {
+    generatedBy: ASYNC_PROVIDER_GENERATED_BY,
+    projectId,
+    runtimeProtocolVersion: RUNTIME_GLOBAL_VERSION,
+  }
+  fs.writeFileSync(markerPath, JSON.stringify(marker, null, 2) + '\n')
+}
+
+function hasMatchingOwnerMarker (outputDir: string, projectId: string): boolean {
+  const markerPath = path.join(outputDir, ASYNC_PROVIDER_OWNER_FILE)
+  if (!fs.existsSync(markerPath)) return false
+  try {
+    const marker = fs.readJSONSync(markerPath)
+    return marker?.generatedBy === ASYNC_PROVIDER_GENERATED_BY && marker?.projectId === projectId
+  } catch {
+    return false
+  }
+}
+
+function isOwnedAsyncDir (asyncDir: string, projectId: string): boolean {
+  const manifestPath = path.join(asyncDir, 'runtime-manifest.json')
+  if (!fs.existsSync(manifestPath)) return false
+  try {
+    const manifest = fs.readJSONSync(manifestPath)
+    return manifest?.generatedBy === ASYNC_PROVIDER_GENERATED_BY && manifest?.ownerId === projectId
+  } catch {
+    return false
+  }
+}
+
+function hasGeneratedAsyncSubPackageDeclaration (outputDir: string, configExt: string): boolean {
+  const appConfigPath = path.join(outputDir, `app${configExt}`)
+  if (!fs.existsSync(appConfigPath)) return false
+  try {
+    const appConfig = fs.readJSONSync(appConfigPath)
+    for (const key of ['subPackages', 'subpackages'] as const) {
+      if (Array.isArray(appConfig[key]) && appConfig[key].some((sub: any) => isGeneratedAsyncSubPackageDeclaration(sub))) {
+        return true
+      }
+    }
+    if (appConfig.preloadRule && typeof appConfig.preloadRule === 'object') {
+      for (const rule of Object.values<any>(appConfig.preloadRule)) {
+        if (Array.isArray(rule?.packages) && rule.packages.includes(SHARED_ASYNC_ROOT)) {
+          return true
+        }
+      }
+    }
+  } catch {
+    return false
+  }
+  return false
+}
+
+function cleanupGeneratedAsyncSubPackageConfig (outputDir: string, configExt: string) {
+  const appConfigPath = path.join(outputDir, `app${configExt}`)
+  if (!fs.existsSync(appConfigPath)) return
+  const appConfig = fs.readJSONSync(appConfigPath)
+  let changed = false
+  for (const key of ['subPackages', 'subpackages'] as const) {
+    if (!Array.isArray(appConfig[key])) continue
+    const filtered = appConfig[key].filter((sub: any) => !isGeneratedAsyncSubPackageDeclaration(sub))
+    if (filtered.length !== appConfig[key].length) {
+      changed = true
+      if (filtered.length > 0) appConfig[key] = filtered
+      else delete appConfig[key]
+    }
+  }
+  if (appConfig.preloadRule && typeof appConfig.preloadRule === 'object') {
+    for (const [page, rule] of Object.entries<any>(appConfig.preloadRule)) {
+      if (!Array.isArray(rule?.packages) || !rule.packages.includes(SHARED_ASYNC_ROOT)) continue
+      const remaining = rule.packages.filter((pkg: string) => pkg !== SHARED_ASYNC_ROOT)
+      changed = true
+      if (remaining.length > 0) rule.packages = remaining
+      else delete appConfig.preloadRule[page]
+    }
+    if (Object.keys(appConfig.preloadRule).length === 0) delete appConfig.preloadRule
+  }
+  if (changed) fs.writeJSONSync(appConfigPath, appConfig, { spaces: 2 })
+}
+
+/**
+ * 关闭异步核产出时，仅当当前项目拥有 dist/.taro-shared-runtime-owner.json 归属标记才清理：
+ * - 目录存在且 manifest.ownerId 匹配当前项目时删除 dist/shared-async-v1/ 并清理 dist/app.json；
+ * - 目录已缺失但存在当前项目归属标记时，仍清理 dist/app.json 中残留声明并移除归属标记；
+ * - 无归属标记（宿主手动放置、外部复制或旧版本无标记产物）时绝不删除目录也不改写 app.json，
+ *   但检测到残留目录或声明时输出明确告警提示 clean build，避免静默保留。
+ */
+function cleanupGeneratedAsyncProvider (appPath: string, outputDir: string, configExt: string) {
+  const projectId = computeProjectOwnerId(appPath, outputDir)
+  const asyncDir = path.join(outputDir, SHARED_ASYNC_ROOT)
+  const asyncDirExists = fs.existsSync(asyncDir)
+  const markerPath = path.join(outputDir, ASYNC_PROVIDER_OWNER_FILE)
+  const ownsOutputDir = hasMatchingOwnerMarker(outputDir, projectId)
+
+  if (!ownsOutputDir) {
+    if (asyncDirExists || hasGeneratedAsyncSubPackageDeclaration(outputDir, configExt)) {
+      console.warn(`[taro-shared] 检测到 ${SHARED_ASYNC_ROOT} 目录或 app${configExt} 声明缺少当前项目的归属标记，未自动清理（如为旧版本或历史构建残留，请执行 clean build 清理 dist/）。`)
+    }
+    return
+  }
+
+  if (asyncDirExists) {
+    if (!isOwnedAsyncDir(asyncDir, projectId)) {
+      console.warn(`[taro-shared] 检测到 ${SHARED_ASYNC_ROOT}/ 非当前项目生成的异步核，已跳过清理以避免误删外部/宿主产物。`)
+      return
+    }
+    fs.removeSync(asyncDir)
+  }
+  cleanupGeneratedAsyncSubPackageConfig(outputDir, configExt)
+  fs.removeSync(markerPath)
+}
+
+async function runBuildSharedRuntime (combination: MiniCombination, businessAssets: ReadonlySet<string>): Promise<void> {
+  const { appPath, outputDir } = combination
+  const config = combination.config
+  const emitAsyncProvider = shouldEmitAsyncProvider(config)
+  const providerEntry = `require('./${SHARED_ASYNC_PROVIDER_NAME}.js');\n`
+  const appConfigPath = path.join(outputDir, `app${config.fileType?.config || '.json'}`)
+  const sourceAppConfig = combination.miniPlugin?.appConfig
+  const diskAppConfig = !sourceAppConfig && fs.existsSync(appConfigPath) ? fs.readJSONSync(appConfigPath) : undefined
+  if (emitAsyncProvider) {
+    assertAsyncProviderTargetAvailable(outputDir, providerEntry, sourceAppConfig, diskAppConfig, businessAssets)
   }
   const mainPackageRoots = combination.subPackageIndiePlugin?.getAllMainPackageRoots?.() || []
   const appConfig = sourceAppConfig || diskAppConfig || {}
@@ -83,11 +230,6 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
     if (businessAssets.has(target) || declaredScripts.has(target)) {
       throw new Error(`[taro-shared] 同步核目标文件 "${target}" 已被业务产物占用，请修改业务入口路径。`)
     }
-  }
-  // 仅检查本轮业务产物，允许 watch 重建更新磁盘上的旧框架产物。
-  const asyncConflict = Array.from(businessAssets).find(asset => path.posix.normalize(asset).startsWith(`${SHARED_ASYNC_ROOT}/`))
-  if (asyncConflict) {
-    throw new Error(`[taro-shared] 业务产物 "${asyncConflict}" 占用了共享运行时保留目录 "${SHARED_ASYNC_ROOT}"。`)
   }
   const globalObject = getSharedRuntimeGlobalObject(config)
   const shimDir = path.resolve(__dirname) // dist/shared-runtime（运行时模板所在）
@@ -254,7 +396,7 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
      * 不依赖业务项目依赖布局）；不设 alias 时它反而可能经 resolve.modules（userNodeModules
      * 在前）解析到业务项目的另一份，alias 把这个不确定性钉死。
      */
-    const base = (name: string, entryPath: string, emitTo: string) => {
+    const base = (name: string, entryPath: string, emitTo: string, outputPath = path.join(outputDir, emitTo)) => {
       const chain = new Chain()
       chain.merge({
         name,
@@ -262,7 +404,7 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
         target: ['web', 'es5'] as any,
         entry: { [name]: entryPath },
         output: {
-          path: path.join(outputDir, emitTo),
+          path: outputPath,
           filename: `${name}.js`,
           globalObject,
           iife: true,
@@ -366,7 +508,11 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
     const syncCoreChain = base(SHARED_SYNC_CORE_NAME, syncCoreEntry, '')
 
     // async-provider：放 shared-async-v1/。extraPackages 通过 registerAsyncExtras 延迟到 activate() 执行。
-    const asyncChain = base(SHARED_ASYNC_PROVIDER_NAME, asyncProviderEntry, SHARED_ASYNC_ROOT)
+    // 不向 dist 产出异步核时仍编译到临时目录，确保 appendAsyncExternalEsModuleTypes 能采集模块类型，随后在 finally 清理。
+    const asyncOutputPath = emitAsyncProvider
+      ? path.join(outputDir, SHARED_ASYNC_ROOT)
+      : path.join(ensureTempEntryDir(), SHARED_ASYNC_ROOT)
+    const asyncChain = base(SHARED_ASYNC_PROVIDER_NAME, asyncProviderEntry, SHARED_ASYNC_ROOT, asyncOutputPath)
 
     const stats = await runWebpack([syncCoreChain.toConfig(), asyncChain.toConfig()])
     appendAsyncExternalEsModuleTypes(stats, extraPackages, globalObject, outputDir)
@@ -382,20 +528,30 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
     })
   copySyncCoreIntoMainPackageRoots(outputDir, mainPackageRoots, hasRootNativeComponents)
 
-  // 生成 shared-async 占位入口：index.js 同步 require 真实 chunk（async-provider.js），
-  // 微信 require.async 只能加载 app.json 注册过的分包页面入口。
-  const asyncDir = path.join(outputDir, SHARED_ASYNC_ROOT)
   const fileType = config.fileType || { templ: '.wxml', config: '.json' }
-  fs.writeFileSync(path.join(asyncDir, 'index.js'), providerEntry)
-  fs.writeFileSync(path.join(asyncDir, `index${fileType.config || '.json'}`), '{"usingComponents":{}}\n')
-  fs.writeFileSync(path.join(asyncDir, `index${fileType.templ || '.wxml'}`), '<view/>\n')
+  const configExt = fileType.config || '.json'
+  if (emitAsyncProvider) {
+    // 生成 shared-async 占位入口：index.js 同步 require 真实 chunk（async-provider.js），
+    // 微信 require.async 只能加载 app.json 注册过的分包页面入口。
+    const asyncDir = path.join(outputDir, SHARED_ASYNC_ROOT)
+    fs.writeFileSync(path.join(asyncDir, 'index.js'), providerEntry)
+    fs.writeFileSync(path.join(asyncDir, `index${configExt}`), '{"usingComponents":{}}\n')
+    fs.writeFileSync(path.join(asyncDir, `index${fileType.templ || '.wxml'}`), '<view/>\n')
 
-  // 产物元数据 manifest：记录项目根安装的包版本及其来源，以及运行时协议版本。
-  // 供宿主/接入方排查版本一致性（多业务包 + 宿主 provider 的 react 单例必须版本一致）。
-  writeRuntimeManifest(asyncDir, userNodeModules, extraPackages, syncExtraPackages)
+    // 产物元数据 manifest：记录项目根安装的包版本及其来源，以及运行时协议版本。
+    // 供宿主/接入方排查版本一致性（多业务包 + 宿主 provider 的 react 单例必须版本一致）。
+    const projectId = computeProjectOwnerId(appPath, outputDir)
+    writeRuntimeManifest(asyncDir, userNodeModules, extraPackages, syncExtraPackages, projectId)
+    writeAsyncProviderOwnerMarker(outputDir, projectId)
 
-  // dist 自带运行时：把 shared-async 注册进本项目 dist/app.json + 配 preloadRule，使 dist 可直接被开发者工具打开。
-  registerAsyncSubPackage(outputDir, fileType.config || '.json')
+    // dist 自带运行时：把 shared-async 注册进本项目 dist/app.json + 配 preloadRule，使 dist 可直接被开发者工具打开。
+    registerAsyncSubPackage(outputDir, configExt)
+  } else {
+    if (config.sharedRuntimeEmitAsyncProvider === undefined) {
+      console.warn(`[taro-shared] 已配置 sharedRuntimeAsyncRequest ("${asyncRequest}")，默认跳过产出 ${SHARED_ASYNC_ROOT}/（如需产出请设置 mini.sharedRuntimeEmitAsyncProvider: true）。`)
+    }
+    cleanupGeneratedAsyncProvider(appPath, outputDir, configExt)
+  }
 }
 
 /**
@@ -573,7 +729,7 @@ function copySyncCoreIntoMainPackageRoots (outputDir: string, mainPackageRoots: 
  * extraPackages 与 syncExtraPackages 的包根安装版本也一并记录，供人工比对。
  * 读取不到的包不写入版本表；这里不校验包版本兼容性，运行时只校验协议版本号。
  */
-function writeRuntimeManifest (asyncDir: string, userNodeModules: string, extraPackages: string[] = [], syncExtraPackages: string[] = []) {
+function writeRuntimeManifest (asyncDir: string, userNodeModules: string, extraPackages: string[] = [], syncExtraPackages: string[] = [], ownerId?: string) {
   const REACT_FAMILY = ['react', 'react-dom', 'react-reconciler', 'scheduler', '@tarojs/react']
   const versions: Record<string, string> = {}
   REACT_FAMILY.forEach((pkg) => {
@@ -594,6 +750,8 @@ function writeRuntimeManifest (asyncDir: string, userNodeModules: string, extraP
   const extraVersions = collectVersions(extraPackages)
   const syncExtraVersions = collectVersions(syncExtraPackages)
   const manifest = {
+    generatedBy: ASYNC_PROVIDER_GENERATED_BY,
+    ...(ownerId ? { ownerId } : {}),
     runtimeProtocolVersion: RUNTIME_GLOBAL_VERSION,
     global: SHARED_GLOBAL_ASYNC,
     subPackage: SHARED_ASYNC_ROOT,
@@ -686,6 +844,14 @@ export function getAsyncRequest (config: any, asyncOnly: boolean): string {
   if (asyncOnly) return `./${SHARED_ASYNC_ROOT}/index`
   // indie 模式默认值保持原有行为（业务被拷进宿主子包后由接入方按实际布局配置覆盖）
   return `${SHARED_ASYNC_ROOT}/index`
+}
+
+export function shouldEmitAsyncProvider (config: any): boolean {
+  if (typeof config?.sharedRuntimeEmitAsyncProvider === 'boolean') {
+    return config.sharedRuntimeEmitAsyncProvider
+  }
+  const custom = config?.sharedRuntimeAsyncRequest
+  return !(typeof custom === 'string' && custom)
 }
 
 /**

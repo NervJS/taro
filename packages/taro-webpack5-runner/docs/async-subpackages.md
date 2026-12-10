@@ -198,7 +198,7 @@ export default defineAppConfig({
     {
       test: [
         /^src\/components\/popups\//,
-        /^node_modules\/@jd\/cart-popup\//,
+        /^node_modules\/@example\/cart-popup\//,
       ],
       root: '../cart-async',
     }

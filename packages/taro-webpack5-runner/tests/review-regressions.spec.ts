@@ -185,6 +185,39 @@ describe('AsyncSubPackagePlugin code-review 回归用例', () => {
     expect(Array.from(pagesFromA)).toEqual(['pages/sub1/index'])
     expect(Array.from(pagesFromB)).toEqual(['pages/sub1/index'])
   })
+
+  it('setupAsyncSplitChunks 包装带 g/y 标志的 cacheGroup 正则时每次重置 lastIndex', () => {
+    const plugin = new AsyncSubPackagePlugin({
+      options: { sourceDir: '/project/src', combination: { config: {} } },
+    } as any)
+    plugin.updateAsyncRules([
+      { index: 0, test: ['pages/sub1/Heavy'], roots: ['pages/heavy-async'], priority: 0 } as any,
+    ])
+
+    const vendorsGroup: any = { test: /node_modules/g }
+    const fakeCompiler: any = {
+      options: {
+        optimization: {
+          splitChunks: {
+            cacheGroups: { vendors: vendorsGroup },
+          },
+        },
+      },
+    }
+    ;(plugin as any).setupAsyncSplitChunks(fakeCompiler)
+
+    const initialChunk = { canBeInitial: () => true }
+    const ctx = {
+      chunkGraph: {
+        getModuleChunksIterable: () => [initialChunk],
+      },
+    }
+    const mod1 = { resource: '/project/node_modules/pkg-a/index.js', type: 'javascript/auto' }
+    const mod2 = { resource: '/project/node_modules/pkg-b/index.js', type: 'javascript/auto' }
+
+    expect(vendorsGroup.test(mod1, ctx)).toBe(true)
+    expect(vendorsGroup.test(mod2, ctx)).toBe(true)
+  })
 })
 
 describe('共享运行时同步核注入点（TaroInjectSyncCorePlugin.resolveSyncCore）', () => {
