@@ -54,6 +54,7 @@ export function createHotPageConfig (component: Page, path: string, data: Record
     return R.createElement(PageComponent, { ...props, ...refs })
   }
 
+  HotPage.__taroHotSubscribe = subscribe
   // 预留两个原生回调，允许热更新后再开启分享。
   HotPage.enableShareAppMessage = true
   HotPage.enableShareTimeline = true
@@ -62,7 +63,8 @@ export function createHotPageConfig (component: Page, path: string, data: Record
     options,
     update (next) {
       component = next
-      listeners.forEach(notify => notify())
+      // 本轮重试失败时新注册的订阅应等到下一次更新。
+      Array.from(listeners).forEach(notify => notify())
     }
   })
   return getPageOptions(options, component, config)
