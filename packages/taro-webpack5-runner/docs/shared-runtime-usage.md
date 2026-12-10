@@ -34,7 +34,8 @@ taro build --type weapp --new-blended --shared-runtime --shared-runtime-mode spl
 
 | 字段 | 类型 | 作用 |
 |------|------|------|
-| `sharedRuntimeAsyncRequest` | `string` | 异步核分包的加载路径。默认 `shared-async-v1/index`；业务包搬进原生宿主后通常需按实际布局覆盖。**详见下方「配置项详解」。** |
+| `sharedRuntimeAsyncRequest` | `string` | 异步核分包的加载路径。默认 `shared-async-v1/index`；业务包搬进原生宿主后通常需按实际布局覆盖。配置后默认不再向本项目 `dist/` 产出 `shared-async-v1/`。**详见下方「配置项详解」。** |
+| `sharedRuntimeEmitAsyncProvider` | `boolean` | 是否在当前项目 `dist/` 产出异步核分包 `shared-async-v1/` 并注册到 `dist/app.json`。未配置时跟随 `sharedRuntimeAsyncRequest`（未配 `sharedRuntimeAsyncRequest` 默认 `true`，已配则默认 `false`）。 |
 | `sharedRuntimeExtraPackages` | `string[]` | 额外纳入共享的包名（随异步核加载）。用于把接入方自己的运行时插件（如私有 API 注入插件的 mini runtime）一起 external 到共享核。适合命令式 API 定义、异步初始化等**不参与首屏时序**的功能。多业务包共享同一份。 |
 | `sharedRuntimeSyncExtraPackages` | `string[]` | 与上一个平行，但随**同步核**加载（执行更早）。适合**必须在首屏之前就位**的副作用（如需在页面首屏渲染前注册好的监听器、写全局状态）。代价：每个业务包各打包一份，不共享。 |
 | `sharedRuntimeWebpackChain` | `(chain, webpack, data) => void` | 定制两个运行时核（同步核 / 异步核）各自的 webpack 子构建。**详见下方「定制运行时核子构建」。** |
@@ -77,6 +78,18 @@ export default {
 
 **配错的症状**：路径不对时，同步核 `require.async` 找不到异步核分包，运行时核加载失败，页面白屏或运行时报错（如找不到 `@tarojs/runtime`）。改对相对路径 + 确认宿主 `app.json` 已注册 `shared-async-v1` 分包即可。
 
+### 配置项详解：`sharedRuntimeEmitAsyncProvider`
+
+**默认行为**（未显式配置时）：
+
+- **未配置 `sharedRuntimeAsyncRequest`**：默认 `true`——在 `dist/` 产出 `shared-async-v1/` 并自动注册到 `dist/app.json`，使 `dist/` 可直接用开发者工具打开预览。
+- **已配置 `sharedRuntimeAsyncRequest`**：默认 `false`——视为业务消费包，仅在 `dist/` 产出业务代码与同步核 `taro-shared-sync.js`，**不产出 `dist/shared-async-v1/` 也不改写 `dist/app.json`**，避免多 Taro 业务仓合入宿主时误覆盖宿主统一维护的共享异步核。
+
+**何时显式配置**：
+
+- 宿主侧或独立提供方项目同时配置了 `sharedRuntimeAsyncRequest` 且仍需要本次构建产出 `dist/shared-async-v1/`（如搬运脚本要从 `dist/` 拷贝异步核）：设 `sharedRuntimeEmitAsyncProvider: true`。
+- 未配置 `sharedRuntimeAsyncRequest` 但仍不希望产出 `dist/shared-async-v1/`：设 `sharedRuntimeEmitAsyncProvider: false`。
+
 ### 配置项详解：`sharedRuntimeWebpackChain`（定制运行时核子构建）
 
 **背景**：两个运行时核（同步核 `taro-shared-sync.js` / 异步核 `shared-async-v1/async-provider.js`）是**两份独立的 webpack 子构建**，与主构建互不共享配置——项目根 `config` 里配的 `webpackChain`、`modifyWebpackChain` 只作用于主构建，**改不到这两核**。
@@ -116,8 +129,8 @@ export default {
 
 - `app.js`：头部会自动 `require('./taro-shared-sync')`。
 - `taro-shared-sync.js`：同步核，随业务包。
-- `shared-async-v1/`：异步核分包，含 `async-provider.js`、`index.js/json/wxml`、`runtime-manifest.json`。
-- `app.json`：已自动注册 `shared-async-v1` 分包与 `preloadRule`，因此 **`dist/` 本身即可直接用开发者工具打开预览**。
+- `shared-async-v1/`：异步核分包，含 `async-provider.js`、`index.js/json/wxml`、`runtime-manifest.json`（仅在 `sharedRuntimeEmitAsyncProvider` 生效为 `true` 时产出）。
+- `app.json`：产出异步核时会自动注册 `shared-async-v1` 分包与 `preloadRule`，因此未配置 `sharedRuntimeAsyncRequest` 时 **`dist/` 本身即可直接用开发者工具打开预览**；配置 `sharedRuntimeAsyncRequest` 后默认不改写 `dist/app.json`。
 
 **接入原生宿主时**（blended 场景），需要把产物搬进宿主并在宿主 `app.json` 里注册：
 

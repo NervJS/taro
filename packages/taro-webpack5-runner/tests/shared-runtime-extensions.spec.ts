@@ -8,7 +8,7 @@ import { transformSync } from 'esbuild'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import webpack from 'webpack'
 
-import { buildSharedRuntime } from '../src/shared-runtime/build-shared-runtime'
+import { buildSharedRuntime, shouldEmitAsyncProvider } from '../src/shared-runtime/build-shared-runtime'
 import { SHARED_ASYNC_ROOT, SHARED_GLOBAL_ASYNC } from '../src/shared-runtime/constants'
 import { MiniCombination } from '../src/webpack/MiniCombination'
 
@@ -591,5 +591,87 @@ describe('shared runtime extensions', () => {
     expect(shared['sync-extra-c'].a).toBe(firstA)
     expect(shared['sync-extra-c'].b).toBe(firstB)
     expect(shared['@tarojs/runtime'].hooks.extraLoads).toBe(1)
+  }, 30000)
+
+  it('resolves shouldEmitAsyncProvider defaults and explicit overrides', () => {
+    expect(shouldEmitAsyncProvider({})).toBe(true)
+    expect(shouldEmitAsyncProvider({ sharedRuntimeAsyncRequest: '' })).toBe(true)
+    expect(shouldEmitAsyncProvider({ sharedRuntimeAsyncRequest: '../shared-async-v1/index' })).toBe(false)
+    expect(shouldEmitAsyncProvider({ sharedRuntimeAsyncRequest: '../shared-async-v1/index', sharedRuntimeEmitAsyncProvider: true })).toBe(true)
+    expect(shouldEmitAsyncProvider({ sharedRuntimeEmitAsyncProvider: false })).toBe(false)
+  })
+
+  it('skips emitting shared-async-v1 and app.json registration by default when sharedRuntimeAsyncRequest is set', async () => {
+    const workspace = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-emit-async-provider-test-'))
+    dirs.push(workspace)
+    const appPath = path.join(workspace, 'apps/business')
+    fs.ensureDirSync(appPath)
+    fs.writeFileSync(path.join(appPath, 'babel.config.js'), 'module.exports = {}')
+    const nodeModules = path.join(appPath, 'node_modules')
+    const fixtures: Record<string, string> = {
+      '@tarojs/shared': 'module.exports={hooks:{count:0,isExist:function(){return false}}};',
+      '@tarojs/runtime': 'var s=require("@tarojs/shared");module.exports={Current:{},hooks:s.hooks};',
+      '@tarojs/plugin-platform-weapp/dist/runtime': 'module.exports={};',
+      react: 'module.exports={Component:function(){}};',
+      'react/jsx-runtime': 'module.exports={jsx:function(){}};',
+      'react/jsx-dev-runtime': 'module.exports={jsxDEV:function(){}};',
+      '@tarojs/react': 'module.exports={};',
+      '@tarojs/plugin-framework-react/dist/runtime': 'module.exports={createReactApp:function(){return {}}};',
+      '@tarojs/taro': 'module.exports={showToast:function(){},initPxTransform:function(){}};',
+      'react-reconciler': 'module.exports=function(){return "reconciler"};',
+      scheduler: 'exports.unstable_now=function(){return 42};',
+      'async-extra-esm': 'export default { value: 9 };',
+    }
+    for (const [request, source] of Object.entries(fixtures)) {
+      const parts = request.split('/')
+      const count = request.startsWith('@') ? 2 : 1
+      const packageName = parts.slice(0, count).join('/')
+      const subpath = parts.slice(count).join('/')
+      const packageDir = path.join(nodeModules, packageName)
+      fs.outputJSONSync(path.join(packageDir, 'package.json'), { name: packageName, version: '1.0.0', main: 'index.js' })
+      fs.outputFileSync(path.join(packageDir, subpath ? subpath + '.js' : 'index.js'), source)
+    }
+
+    const consumerDist = path.join(appPath, 'dist-consumer')
+    const initialAppJson = { pages: ['pages/index/index'] }
+    fs.outputJSONSync(path.join(consumerDist, 'app.json'), initialAppJson)
+    await buildSharedRuntime({
+      appPath,
+      outputDir: consumerDist,
+      config: {
+        sharedRuntimeAsyncRequest: '../shared-taro-v1/index',
+        sharedRuntimeExtraPackages: ['async-extra-esm'],
+        sharedRuntimeWebpackChain (chain: any) {
+          chain.optimization.minimize(false)
+        },
+      },
+    } as any)
+
+    const syncCode = fs.readFileSync(path.join(consumerDist, 'taro-shared-sync.js'), 'utf8')
+    expect(syncCode).toContain('require.async("../shared-taro-v1/index")')
+    expect(syncCode).toContain('"async-extra-esm"')
+    expect(fs.existsSync(path.join(consumerDist, SHARED_ASYNC_ROOT))).toBe(false)
+    expect(fs.readJSONSync(path.join(consumerDist, 'app.json'))).toEqual(initialAppJson)
+
+    const providerDist = path.join(appPath, 'dist-provider')
+    fs.outputJSONSync(path.join(providerDist, 'app.json'), initialAppJson)
+    await buildSharedRuntime({
+      appPath,
+      outputDir: providerDist,
+      config: {
+        sharedRuntimeAsyncRequest: '../shared-taro-v1/index',
+        sharedRuntimeEmitAsyncProvider: true,
+        sharedRuntimeExtraPackages: ['async-extra-esm'],
+        sharedRuntimeWebpackChain (chain: any) {
+          chain.optimization.minimize(false)
+        },
+      },
+    } as any)
+
+    expect(fs.existsSync(path.join(providerDist, SHARED_ASYNC_ROOT, 'async-provider.js'))).toBe(true)
+    expect(fs.existsSync(path.join(providerDist, SHARED_ASYNC_ROOT, 'index.js'))).toBe(true)
+    expect(fs.existsSync(path.join(providerDist, SHARED_ASYNC_ROOT, 'runtime-manifest.json'))).toBe(true)
+    const providerAppJson = fs.readJSONSync(path.join(providerDist, 'app.json'))
+    expect(providerAppJson.subPackages).toContainEqual({ root: SHARED_ASYNC_ROOT, pages: ['index'], independent: false })
   }, 30000)
 })
