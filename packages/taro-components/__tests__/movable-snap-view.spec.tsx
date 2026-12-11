@@ -3,20 +3,36 @@ import { newSpecPage } from '@stencil/core/testing'
 
 import { MovableView } from '../src/components/movable-area/movable-view'
 
-async function setup (threshold = 40, animation = false) {
+async function setup (threshold = 40, animation = false, direction: 'horizontal' | 'vertical' | 'all' = 'horizontal') {
+  const vertical = direction !== 'horizontal'
   const page = await newSpecPage({
     components: [MovableView],
-    template: () => <taro-movable-view-core direction='horizontal' snapThresholdX={threshold} animation={animation} />,
+    template: () => <taro-movable-view-core
+      direction={direction}
+      snapThresholdX={direction === 'vertical' ? undefined : threshold}
+      snapThresholdY={vertical ? threshold : undefined}
+      animation={animation}
+    />,
   })
-  page.root.getBoundingClientRect = () => ({ width: 360, height: 80 }) as DOMRect
-  await page.rootInstance.setParent({ element: page.root, area: { width: 280, height: 80 } })
-  const changes: Array<{ x: number, y: number, source: string }> = []
-  page.root.addEventListener('change', (event: CustomEvent) => changes.push(event.detail))
-  const finger = (x: number) => ({ screenX: x, screenY: 0 })
+  const root = page.root!
+  root.getBoundingClientRect = () => ({ width: 360, height: vertical ? 160 : 80 }) as DOMRect
+  await page.rootInstance.setParent({ element: root, area: { width: 280, height: 80 } })
+  const changes: Array<{ x: number, y: number, source?: string }> = []
+  root.addEventListener('change', (event: CustomEvent) => changes.push(event.detail))
+  const finger = (value: number) => ({ screenX: direction === 'vertical' ? 0 : value, screenY: vertical ? value : 0 })
   const start = (x: number) => page.rootInstance.handleTouchStart({ touches: [finger(x)] } as unknown as TouchEvent)
   const move = (x: number) => page.rootInstance.handleTouchMove({ touches: [finger(x)], preventDefault: jest.fn() } as unknown as TouchEvent)
   const end = (x: number) => page.rootInstance.handleTouchEnd({ touches: [], changedTouches: [finger(x)] } as unknown as TouchEvent)
-  return { page, changes, finger, start, move, end }
+  const releaseWithUpdate = (update: () => void) => {
+    start(0)
+    move(-50)
+    root.addEventListener('change', (event: CustomEvent) => {
+      if (event.detail.source === undefined) update()
+    })
+    end(-60)
+    expect(changes[1]).toMatchObject({ x: direction === 'vertical' ? 0 : -60, y: vertical ? -60 : 0, source: undefined })
+  }
+  return { page, root, changes, finger, start, move, end, releaseWithUpdate }
 }
 
 describe('H5 SnapMovableView movement', () => {
@@ -151,6 +167,45 @@ describe('H5 SnapMovableView movement', () => {
     expect(view.page.root.style.transform).toContain('translateX(-30px)')
   })
 
+  it('keeps a synchronous X command from the final drag change', async () => {
+    const view = await setup()
+    view.releaseWithUpdate(() => { view.root.x = -20 })
+    expect(view.root.style.transform).toContain('translateX(-20px)')
+    expect(view.changes.map(change => change.source)).toEqual([undefined, undefined, ''])
+  })
+
+  it('keeps a synchronous Y command from the final drag change', async () => {
+    const view = await setup(40, false, 'vertical')
+    view.releaseWithUpdate(() => { view.root.y = -20 })
+    expect(view.root.style.transform).toContain('translateY(-20px)')
+    expect(view.changes.some(change => change.source === 'snap')).toBe(false)
+  })
+
+  it('stops snapping both axes when the final change repositions only X', async () => {
+    const view = await setup(40, false, 'all')
+    view.releaseWithUpdate(() => { view.root.x = -20 })
+    expect(view.root.style.transform).toContain('translateX(-20px) translateY(-60px)')
+  })
+
+  it('still snaps after a synchronous echo of the final drag position', async () => {
+    const view = await setup()
+    view.releaseWithUpdate(() => { view.root.x = -60 })
+    expect(view.changes[2]).toMatchObject({ x: -80, source: 'snap' })
+  })
+
+  it('keeps a final X command clamped to the boundary without snapping', async () => {
+    const view = await setup()
+    view.releaseWithUpdate(() => { view.root.x = 500 })
+    expect(view.root.style.transform).toContain('translateX(0px)')
+    expect(view.changes.map(change => change.source)).toEqual([undefined, undefined, ''])
+  })
+
+  it('still snaps X when a final Y command is clamped to the current Y', async () => {
+    const view = await setup()
+    view.releaseWithUpdate(() => { view.root.y = 500 })
+    expect(view.changes[2]).toMatchObject({ x: -80, y: 0, source: 'snap' })
+  })
+
   describe('while snapping', () => {
     const frames = new Map<number, FrameRequestCallback>()
     let nextFrame = 0
@@ -186,6 +241,25 @@ describe('H5 SnapMovableView movement', () => {
       expect(view.page.root.style.transform).toContain(scale ? 'translateX(-50px)' : 'translateX(-80px)')
       expect(view.page.root.style.transform).toContain(scale ? 'scale(2)' : 'scale(1)')
       expect(view.changes.some(change => change.source === 'snap')).toBe(!scale)
+    })
+
+    it('does not schedule a snap after a final position command', async () => {
+      const view = await setup(40, true)
+      view.releaseWithUpdate(() => { view.root.x = -20 })
+      expect(frames.size).toBe(0)
+      expect(view.root.style.transform).toContain('translateX(-20px)')
+    })
+
+    it('keeps snapping when a synchronous final echo is repeated one frame later', async () => {
+      const view = await setup(40, true)
+      view.releaseWithUpdate(() => { view.root.x = -60 })
+      advance(0)
+      advance(100)
+      expect(view.changes[2]?.source).toBe('snap')
+      // 同值改用字符串，确保 Stencil 再次触发属性监听。
+      view.root.x = '-60'
+      advance(300)
+      expect(view.root.style.transform).toContain('translateX(-80px)')
     })
 
     it('consumes the delayed echo of the final touch position', async () => {

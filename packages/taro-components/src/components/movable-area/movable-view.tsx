@@ -109,7 +109,8 @@ export class MovableView {
         if (this.echoX > 0 && Math.abs(this.emittedX[this.echoX - 1] - x) <= 0.1) return
       }
       this.cancelSnap()
-      this.clearEmittedX()
+      // 松手时同步回写原坐标，仍需保留记录以识别下一帧的重复回写。
+      if (x !== this.translateX) this.clearEmittedX()
       this.setTransform(x, this.translateY, undefined, '')
     } else {
       this.setTransform(x, this.translateY)
@@ -130,7 +131,7 @@ export class MovableView {
         if (this.echoY > 0 && Math.abs(this.emittedY[this.echoY - 1] - y) <= 0.1) return
       }
       this.cancelSnap()
-      this.clearEmittedY()
+      if (y !== this.translateY) this.clearEmittedY()
       this.setTransform(this.translateX, y, undefined, '')
     } else {
       this.setTransform(this.translateX, y)
@@ -395,7 +396,7 @@ export class MovableView {
       if (!this.xMove) nextX = this.baseX
       if (!this.yMove) nextY = this.baseY
     }
-    this.setTransform(nextX, nextY)
+    return this.setTransform(nextX, nextY)
   }
 
   getLimitXY = (x: number, y: number) => {
@@ -460,6 +461,8 @@ export class MovableView {
       }
       this.onChange.emit({ x: realX, y: realY, source })
     }
+    // 吸附模式下先更新位置再派发 change，回调返回后的位置差异表示业务已同步定位。
+    return this.translateX !== x || this.translateY !== y
   }
 
   updateOffset = () => {
@@ -606,8 +609,8 @@ export class MovableView {
 
     const x = touch.screenX - this.origin.x
     const y = touch.screenY - this.origin.y
-    this.setTouchTransform(x, y)
-    if (this.disabled || !this.snapEnabled) return
+    const repositioned = this.setTouchTransform(x, y)
+    if (this.disabled || !this.snapEnabled || repositioned) return
 
     const start = this.getLimitXY(this.baseX, this.baseY)
     const end = this.getLimitXY(this.translateX, this.translateY)
