@@ -1046,7 +1046,7 @@ export abstract class BaseMiniPlugin<
     return filePath.replace(this.context, '').replace(/\\/g, '/').replace(/^\//, '')
   }
 
-  adjustConfigContent (config: Config) {
+  adjustConfigContent (config: Config, filePath?: string) {
     const { usingComponents } = config
     if (!usingComponents || this.options.skipProcessUsingComponents) { return }
 
@@ -1054,6 +1054,16 @@ export abstract class BaseMiniPlugin<
       const compPath = value instanceof Array ? value[0] : value
       // 插件引用（如 `plugin://vendor/node_modules`）不是文件路径，保持原样
       if (/^plugin(-private)?:\/\//.test(compPath)) continue
+
+      // 能解析到文件的 `node_modules` 引用（例如 modifyMiniConfigs 钩子在组件收集之后加的）
+      // 和收集组件时一样指向实际的产物路径
+      if (filePath && REG_NODE_MODULES.test(compPath) && (path.isAbsolute(compPath) || /^\.{1,2}[\\/]/.test(compPath))) {
+        const componentPath = resolveMainFilePath(path.resolve(path.dirname(filePath), compPath))
+        if (fs.existsSync(componentPath)) {
+          usingComponents[key] = `/${this.getTargetFilePath(this.getComponentName(componentPath), '')}`
+          continue
+        }
+      }
 
       // 只有完整的 `node_modules` 目录段才表示 npm 组件
       const match = compPath.match(/(?:^|[\\/])node_modules([\\/].*)$/)
@@ -1246,7 +1256,7 @@ export abstract class BaseMiniPlugin<
       delete config[item]
     })
 
-    this.adjustConfigContent(config)
+    this.adjustConfigContent(config, filePath)
 
     compilation.assets[fileConfigName] = new RawSource(JSON.stringify(config))
   }
