@@ -77,18 +77,30 @@ export default class TaroNormalModulesPlugin {
   apply (compiler: Compiler) {
     compiler.hooks.compilation.tap(PLUGIN_NAME, (compilation, { normalModuleFactory }) => {
       // cache 开启后，会跳过 JavaScript parser 环节，因此需要收集组件信息，在 finishModules 阶段处理
-      compilation.hooks.finishModules.tap(PLUGIN_NAME, (_) => {
-        if (!this.isCache) return
+      compilation.hooks.finishModules.tap(PLUGIN_NAME, (modules: Iterable<any>) => {
+        if (this.isCache) {
+          for (const name of elementNameSet) {
+            this.onParseCreateElement?.(name, componentConfig)
+          }
 
-        for (const name of elementNameSet) {
-          this.onParseCreateElement?.(name, componentConfig)
+          for (const name of componentNameSet) {
+            if (name === 'CustomWrapper' && !componentConfig.thirdPartyComponents.get('custom-wrapper')) {
+              componentConfig.thirdPartyComponents.set('custom-wrapper', new Set())
+
+              break
+            }
+          }
         }
 
-        for (const name of componentNameSet) {
-          if (name === 'CustomWrapper' && !componentConfig.thirdPartyComponents.get('custom-wrapper')) {
-            componentConfig.thirdPartyComponents.set('custom-wrapper', new Set())
+        // 从缓存恢复的模块在 deserialize 时第三方组件还未注册，props 会丢失，因此在组件注册后统一合并
+        for (const module of modules) {
+          if (!(module instanceof TaroBaseNormalModule)) continue
 
-            return
+          for (const key in module.collectProps) {
+            const attrs = componentConfig.thirdPartyComponents.get(key)
+            if (!attrs) continue
+
+            module.collectProps[key].split('|').forEach(item => attrs.add(item))
           }
         }
       })
