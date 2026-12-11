@@ -77,3 +77,4 @@ if (process.env.FRAMEWORK === 'preact' && process.env.TARO_PLATFORM === 'mini') 
 export * from './connect'
 export * from './connect-native'
 export * from './hooks'
+export { createHotPageConfig } from './hot-page'
