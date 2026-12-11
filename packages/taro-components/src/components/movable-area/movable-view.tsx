@@ -180,6 +180,7 @@ export class MovableView {
   async setParent ({ element, area }: { element: HTMLElement, area: { width: number; height: number; } }) {
     const scale = this.scale ? this.scaleValue : 1
     const initialized = !!this.parent
+    const sameParent = this.parent === element
     const bounds = [this.minX, this.maxX, this.minY, this.maxY]
     this.area = area
     this.parent = element
@@ -191,6 +192,9 @@ export class MovableView {
     if (this.snapEnabled && initialized) {
       const { x, y } = this.getLimitXY(this.translateX, this.translateY)
       this.setTransform(x, y, scale)
+    } else if (sameParent) {
+      // 普通视图在同一父区域重测量时保留当前位置，沿用原有越界规则并静默更新。
+      this.setTransform(this.translateX, this.translateY, scale, '', true)
     } else {
       this.setTransform(Number(this.x) + this.scaleOffset.x, Number(this.y) + this.scaleOffset.y, scale, "", true)
     }
