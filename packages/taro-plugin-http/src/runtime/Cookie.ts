@@ -101,9 +101,13 @@ export class Cookie {
   $_checkDomain (host, cookieDomain) {
     if (host === cookieDomain) return true
 
-    const index = host.indexOf(`.${cookieDomain}`)
+    // 与浏览器一致，Domain 属性只匹配主机名，不包含端口
+    const hostname = host.replace(/:\d+$/, '')
+    if (hostname === cookieDomain) return true
 
-    return index > 0 && cookieDomain.length + index + 1 === host.length
+    const index = hostname.indexOf(`.${cookieDomain}`)
+
+    return index > 0 && cookieDomain.length + index + 1 === hostname.length
   }
 
   /**
@@ -147,8 +151,9 @@ export class Cookie {
       // 判断 domain
       if (!this.$_checkDomain(host, cookie.domain)) return
     } else {
-      // 使用 host 作为默认的 domain
+      // 使用 host 作为默认的 domain，并标记为 host-only cookie
       cookie.domain = host
+      cookie.hostOnly = true
     }
 
     // 需要设置 path 字段的情况，取 url 中除去最后一节的 path
@@ -213,6 +218,9 @@ export class Cookie {
               const cookie: any = pathMap[key]
 
               if (!cookie) return
+
+              // host-only cookie 只发送给完全相同的 host
+              if (cookie.hostOnly && cookie.domain !== host) return
 
               // 判断协议
               if (cookie.secure && protocol !== 'https:' && protocol !== 'wss:') return
