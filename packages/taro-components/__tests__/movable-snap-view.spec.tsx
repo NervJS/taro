@@ -106,6 +106,102 @@ describe('H5 SnapMovableView movement', () => {
     expect(view.changes[view.changes.length - 1]?.source).toBe('')
   })
 
+  it('skips snapping when the final drag change disables the view', async () => {
+    const view = await setup()
+    view.page.root.addEventListener('change', (event: CustomEvent) => {
+      if (event.detail.x === -60) view.page.root.disabled = true
+    })
+    view.start(0)
+    view.move(-50)
+    view.end(-60)
+    expect(view.page.root.disabled).toBe(true)
+    expect(view.page.root.style.transform).toContain('translateX(-60px)')
+    expect(view.changes.some(change => change.source === 'snap')).toBe(false)
+  })
+
+  it('emits once when a change listener enables snapping synchronously', async () => {
+    const view = await setup(-1)
+    view.page.root.addEventListener('change', () => { view.page.root.snapThresholdX = 40 })
+    view.start(0)
+    view.move(-50)
+    expect(view.changes).toHaveLength(1)
+    view.end(-50)
+    expect(view.changes[1]).toMatchObject({ x: -80, source: 'snap' })
+  })
+
+  it('does not accumulate echoes on the other axis during idle positioning', async () => {
+    const { page, changes } = await setup()
+    const instance = page.rootInstance
+    await instance.setParent({ element: page.root, area: { width: 280, height: 60 } })
+    expect(instance.maxY - instance.minY).toBeGreaterThan(0)
+    for (let i = 0; i < 1000; i++) instance.watchY(i % 2 ? -10 : -20)
+    expect(changes).toHaveLength(1000)
+    expect(instance.emittedX).toHaveLength(0)
+    expect(instance.emittedY).toHaveLength(0)
+  })
+
+  it('consumes a delayed echo of a command issued during a drag', async () => {
+    const view = await setup()
+    view.start(0)
+    view.move(-10)
+    view.page.rootInstance.watchX(-20)
+    expect(view.changes[1]).toMatchObject({ x: -20, source: '' })
+    view.move(-30)
+    view.page.rootInstance.watchX(-20)
+    expect(view.page.root.style.transform).toContain('translateX(-30px)')
+  })
+
+  describe('while snapping', () => {
+    const frames = new Map<number, FrameRequestCallback>()
+    let nextFrame = 0
+    const advance = (time: number) => {
+      for (const [id, callback] of Array.from(frames)) {
+        frames.delete(id)
+        callback(time)
+      }
+    }
+    beforeEach(() => {
+      jest.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(callback => {
+        frames.set(++nextFrame, callback)
+        return nextFrame
+      })
+      jest.spyOn(globalThis, 'cancelAnimationFrame').mockImplementation(id => { frames.delete(id) })
+    })
+    afterEach(() => {
+      frames.clear()
+      jest.restoreAllMocks()
+    })
+
+    it.each([true, false])('only cancels the snap if setScale is accepted (scale=%s)', async scale => {
+      const view = await setup(40, true)
+      view.page.root.scale = scale
+      view.start(0)
+      view.move(-50)
+      view.end(-50)
+      advance(0)
+      expect(frames.size).toBe(1)
+      await view.page.rootInstance.setScale(2)
+      advance(100)
+      advance(300)
+      expect(view.page.root.style.transform).toContain(scale ? 'translateX(-50px)' : 'translateX(-80px)')
+      expect(view.page.root.style.transform).toContain(scale ? 'scale(2)' : 'scale(1)')
+      expect(view.changes.some(change => change.source === 'snap')).toBe(!scale)
+    })
+
+    it('consumes the delayed echo of the final touch position', async () => {
+      const view = await setup(40, true)
+      view.start(0)
+      view.move(-50)
+      view.end(-60)
+      advance(0)
+      advance(100)
+      expect(view.changes[2]?.source).toBe('snap')
+      view.page.rootInstance.watchX(-60)
+      advance(300)
+      expect(view.page.root.style.transform).toContain('translateX(-80px)')
+    })
+  })
+
   it('emits snap changes and consumes controlled echoes in order', async () => {
     const frames: FrameRequestCallback[] = []
     const raf = jest.spyOn(globalThis, 'requestAnimationFrame').mockImplementation(callback => {

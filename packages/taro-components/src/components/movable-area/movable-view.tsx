@@ -213,6 +213,7 @@ export class MovableView {
     if (!this.scale) {
       return
     }
+    this.cancelSnap()
     this.scaling = true
     this.updateScale(scale * this.originScale)
   }
@@ -432,7 +433,8 @@ export class MovableView {
     const realX = subtract(x, this.scaleOffset.x)
     const realY = subtract(y, this.scaleOffset.y)
     const changed = this.translateX !== x || this.translateY !== y
-    if (changed && !noEmitChange && !this.snapEnabled) {
+    const snapEnabled = this.snapEnabled
+    if (changed && !noEmitChange && !snapEnabled) {
       this.onChange.emit({ x: realX, y: realY, source })
     }
 
@@ -450,9 +452,12 @@ export class MovableView {
     this.translateX = x
     this.translateY = y
     this.currentScale = scale
-    if (changed && !noEmitChange && this.snapEnabled) {
-      this.emittedX.push(realX)
-      this.emittedY.push(realY)
+    if (changed && !noEmitChange && snapEnabled) {
+      // 仅跳过空闲时的程序定位（source === ''）。松手末次位移发生在拖动结束和吸附开始之间，仍需识别延迟回写。
+      if (this.touching || this.snapFrame !== undefined || source !== '') {
+        this.emittedX.push(realX)
+        this.emittedY.push(realY)
+      }
       this.onChange.emit({ x: realX, y: realY, source })
     }
   }
@@ -602,7 +607,7 @@ export class MovableView {
     const x = touch.screenX - this.origin.x
     const y = touch.screenY - this.origin.y
     this.setTouchTransform(x, y)
-    if (!this.snapEnabled) return
+    if (this.disabled || !this.snapEnabled) return
 
     const start = this.getLimitXY(this.baseX, this.baseY)
     const end = this.getLimitXY(this.translateX, this.translateY)
