@@ -596,7 +596,7 @@ module.exports = ({ types: t, traverse }) => {
             tdz: this.tdz,
           })
 
-          // if we are not able to deternine a test during
+          // if we are not able to determine a test during
           // compile time, we terminate immediately
           if (!testResult.confident) return
 
@@ -999,7 +999,7 @@ module.exports = ({ types: t, traverse }) => {
 
     // We don't want to move code around to different scopes because:
     // 1. Original bindings that is referenced could be shadowed
-    // 2. Moving defintions to potentially hot code is bad
+    // 2. Moving definitions to potentially hot code is bad
     if (scope !== path.scope) {
       if (t.isClass(replacement) || t.isFunction(replacement)) {
         return
