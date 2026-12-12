@@ -1,11 +1,12 @@
 import { Component, ComponentInterface, Element, Event, EventEmitter, Host, Listen, Method, Prop, Watch, h } from '@stencil/core'
 import classNames from 'classnames'
+import { scrollIntoViewWithOffset } from '@tarojs/shared'
 
 import { debounce, handleStencilNodes } from '../../utils'
 
 import type { ScrollViewContext } from '@tarojs/taro'
 
-function easeOutScroll (from: number, to: number, duration = 500, callback?) {
+function easeOutScroll (from: number, to: number, duration = 500, callback?, isCurrent = () => true) {
   if (from === to || typeof from !== 'number') {
     return
   }
@@ -19,6 +20,7 @@ function easeOutScroll (from: number, to: number, duration = 500, callback?) {
   }
 
   function step () {
+    if (!isCurrent()) return
     from = linear(Date.now() - sTime, from, change, duration)
     if ((isLarger && from >= to) || (!isLarger && to >= from)) {
       callback(to)
@@ -38,8 +40,11 @@ function easeOutScroll (from: number, to: number, duration = 500, callback?) {
 export class ScrollView implements ComponentInterface {
   private _scrollLeft = 0
   private _scrollTop = 0
+  private anchorUpdatePending = false
+  private verticalAnchorVersion = 0
+  private horizontalAnchorVersion = 0
 
-  @Element() el: HTMLElement
+  @Element() el: HTMLElement & { __taroLegacyScrollAnchor?: boolean }
 
   @Prop() scrollX = false
   @Prop() scrollY = false
@@ -49,6 +54,7 @@ export class ScrollView implements ComponentInterface {
   @Prop({ attribute: 'scroll-left', reflect: true }) mpScrollLeft: number | string
   @Prop({ attribute: 'scroll-into-view', reflect: true }) mpScrollIntoView: string
   @Prop({ attribute: 'scroll-into-view-alignment' }) mpScrollIntoViewAlignment: 'start' | 'center' | 'end' | 'nearest'
+  @Prop({ attribute: 'scroll-into-view-offset' }) mpScrollIntoViewOffset?: number
   @Prop({ attribute: 'scroll-with-animation' }) animated = false
   @Prop() enhanced = false
   @Prop() showScrollbar = true
@@ -93,8 +99,32 @@ export class ScrollView implements ComponentInterface {
   }
 
   @Watch('mpScrollIntoView')
-  watchScrollIntoView (newVal) {
-    this.mpScrollIntoViewMethod(newVal)
+  watchScrollIntoView () {
+    if (this.el.__taroLegacyScrollAnchor && this.mpScrollIntoViewOffset == null && !this.anchorUpdatePending) {
+      this.mpScrollIntoViewMethod(this.mpScrollIntoView)
+      return
+    }
+    this.scheduleAnchorUpdate()
+  }
+
+  @Watch('mpScrollIntoViewOffset')
+  watchScrollIntoViewOffset () {
+    this.scheduleAnchorUpdate()
+  }
+
+  @Watch('mpScrollIntoViewAlignment')
+  watchScrollIntoViewAlignment () {
+    if (this.mpScrollIntoViewOffset != null) this.scheduleAnchorUpdate()
+  }
+
+  private scheduleAnchorUpdate () {
+    if (this.anchorUpdatePending) return
+    this.anchorUpdatePending = true
+    // React wrappers can set the anchor, offset and controlled coordinates in any order.
+    Promise.resolve().then(() => {
+      this.anchorUpdatePending = false
+      if (this.el.isConnected) this.mpScrollIntoViewMethod(this.mpScrollIntoView)
+    })
   }
 
   @Listen('scroll')
@@ -136,7 +166,8 @@ export class ScrollView implements ComponentInterface {
 
     if (this.scrollY && typeof top === 'number' && !isNaN(top) && top !== this._scrollTop) {
       if (animated) {
-        easeOutScroll(this._scrollTop, top, duration, pos => (this.el.scrollTop = pos))
+        const version = this.verticalAnchorVersion
+        easeOutScroll(this._scrollTop, top, duration, pos => (this.el.scrollTop = pos), () => this.verticalAnchorVersion === version)
       } else {
         this.el.scrollTop = top
       }
@@ -145,7 +176,8 @@ export class ScrollView implements ComponentInterface {
 
     if (this.scrollX && typeof left === 'number' && !isNaN(left) && left !== this._scrollLeft) {
       if (animated) {
-        easeOutScroll(this._scrollLeft, left, duration, pos => (this.el.scrollLeft = pos))
+        const version = this.horizontalAnchorVersion
+        easeOutScroll(this._scrollLeft, left, duration, pos => (this.el.scrollLeft = pos), () => this.horizontalAnchorVersion === version)
       } else {
         this.el.scrollLeft = left
       }
@@ -156,6 +188,23 @@ export class ScrollView implements ComponentInterface {
   @Method()
   async mpScrollIntoViewMethod(selector: string) {
     if (typeof selector === 'string' && selector) {
+      if (this.mpScrollIntoViewOffset != null) {
+        const target = Array.from(this.el.querySelectorAll<HTMLElement>('[id]')).find(node => node.id === selector)
+        if (target) {
+          if (this.scrollY) this.verticalAnchorVersion++
+          if (this.scrollX) this.horizontalAnchorVersion++
+          scrollIntoViewWithOffset(this.el, target, {
+            offset: Number.isFinite(this.mpScrollIntoViewOffset) ? this.mpScrollIntoViewOffset : 0,
+            scrollX: this.scrollX,
+            scrollY: this.scrollY,
+            alignment: this.mpScrollIntoViewAlignment,
+            behavior: this.animated ? 'smooth' : 'auto',
+          })
+          if (this.scrollY) this._scrollTop = this.el.scrollTop
+          if (this.scrollX) this._scrollLeft = this.el.scrollLeft
+        }
+        return
+      }
       // 未开启的滚动轴使用 nearest 避免原生 scrollIntoView 沿该轴滚动整页
       document.querySelector(`#${selector}`)?.scrollIntoView({
         behavior: this.animated ? 'smooth' : 'auto',
@@ -173,6 +222,7 @@ export class ScrollView implements ComponentInterface {
     this.mpScrollToMethod({
       top, left, animated
     })
+    if (this.mpScrollIntoViewOffset != null) this.mpScrollIntoViewMethod(this.mpScrollIntoView)
   }
 
   upperAndLower = debounce(() => {

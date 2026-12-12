@@ -1,0 +1,230 @@
+import { scrollIntoViewWithOffset } from '@tarojs/shared'
+import { fireEvent, render } from '@testing-library/react'
+import React from 'react'
+
+import ScrollView from '../src/components/scroll-view'
+
+describe('controlled anchor scrolling', () => {
+  let scrollTo: jest.Mock
+  let nativeScrollIntoView: jest.Mock
+  const originalIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo')
+  beforeEach(() => {
+    jest.useFakeTimers()
+    scrollTo = jest.fn()
+    nativeScrollIntoView = jest.fn()
+    Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', { configurable: true, value: nativeScrollIntoView })
+    Object.defineProperty(HTMLElement.prototype, 'scrollTo', { configurable: true, writable: true, value: scrollTo })
+    jest.spyOn(HTMLElement.prototype, 'getClientRects').mockImplementation(function () {
+      return { length: this.closest('[data-hidden="true"]') ? 0 : 1 } as DOMRectList
+    })
+    jest.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function () {
+      return { top: this.id === 'anchor' ? 150 : 0, left: 0, width: 100, height: 20 } as DOMRect
+    })
+  })
+  afterEach(() => {
+    jest.restoreAllMocks()
+    jest.useRealTimers()
+    if (original) Object.defineProperty(HTMLElement.prototype, 'scrollTo', original)
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo')
+    if (originalIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', originalIntoView)
+    else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+  })
+
+  it('keeps legacy anchor timing and does not reapply the same anchor without an offset', () => {
+    const content = <div id='anchor' />
+    const view = (animation: boolean, scrollTop?: number) => (
+      <ScrollView scrollY scrollIntoView='anchor' scrollWithAnimation={animation} scrollTop={scrollTop}>{content}</ScrollView>
+    )
+    const { container, rerender } = render(view(false))
+    expect(nativeScrollIntoView).toHaveBeenCalledTimes(1)
+    rerender(view(false, 400))
+    jest.advanceTimersByTime(10)
+    expect(container.firstElementChild!.scrollTop).toBe(400)
+    rerender(view(true, 400))
+    jest.advanceTimersByTime(500)
+    expect(container.firstElementChild!.scrollTop).toBe(400)
+    expect(nativeScrollIntoView).toHaveBeenCalledTimes(1)
+  })
+
+  it('retries the initial native anchor after its ancestor becomes visible', () => {
+    const view = (hidden: boolean) => (
+      <div data-hidden={hidden} style={{ display: hidden ? 'none' : 'block' }}>
+        <ScrollView scrollY scrollIntoView='anchor' scrollWithAnimation={false}><div id='anchor' /></ScrollView>
+      </div>
+    )
+    nativeScrollIntoView.mockImplementation(function () {
+      const root = this.parentElement
+      if (root.parentElement.style.display !== 'none') root.scrollTop = 150
+    })
+    const { container, rerender } = render(view(true))
+    const root = container.firstElementChild!.firstElementChild!
+    expect(root.scrollTop).toBe(0)
+    jest.advanceTimersByTime(100)
+    rerender(view(false))
+    jest.advanceTimersByTime(520)
+    expect(root.scrollTop).toBe(150)
+    expect(nativeScrollIntoView).toHaveBeenCalledTimes(2)
+  })
+
+  it.each([[undefined, false], [0, true]] as const)('keeps a hidden anchor retry after a coordinate update (offset=%s, strict=%s)', (offset, strict) => {
+    const view = (hidden: boolean, scrollTop?: number) => {
+      const page = <div data-hidden={hidden}>
+        <ScrollView scrollY scrollIntoView='anchor' scrollIntoViewOffset={offset} scrollIntoViewAlignment='start'
+          scrollWithAnimation={false} scrollTop={scrollTop}
+        ><div id='anchor' /></ScrollView>
+      </div>
+      return strict ? <React.StrictMode>{page}</React.StrictMode> : page
+    }
+    nativeScrollIntoView.mockImplementation(function () {
+      if (this.getClientRects().length) this.parentElement.scrollTop = 150
+    })
+    scrollTo.mockImplementation(function (options) { this.scrollTop = options.top })
+    const { container, rerender } = render(view(true))
+    const root = container.firstElementChild!.firstElementChild!
+    jest.advanceTimersByTime(60)
+    rerender(view(true, 0))
+    jest.advanceTimersByTime(60)
+    rerender(view(false, 0))
+    jest.advanceTimersByTime(500)
+    expect(root.scrollTop).toBe(150)
+  })
+
+  it('does not reapply an explicit anchor when only its animation preference changes', () => {
+    const view = (animation: boolean, scrollTop?: number) => (
+      <ScrollView scrollY scrollIntoView='anchor' scrollIntoViewOffset={0} scrollIntoViewAlignment='start'
+        scrollWithAnimation={animation} scrollTop={scrollTop}
+      ><div id='anchor' /></ScrollView>
+    )
+    const { container, rerender } = render(view(false))
+    scrollTo.mockImplementation(function (options) { this.scrollTop = options.top })
+    const root = container.firstElementChild!
+    const rect = HTMLElement.prototype.getBoundingClientRect as jest.Mock
+    rect.mockImplementation(function () {
+      return { top: this.id === 'anchor' ? 150 - root.scrollTop : 0, left: 0, width: 100, height: 20 } as DOMRect
+    })
+    jest.advanceTimersByTime(500)
+    expect(root.scrollTop).toBe(150)
+    rerender(view(false, 400))
+    jest.advanceTimersByTime(10)
+    expect(root.scrollTop).toBe(400)
+    rerender(view(true, 400))
+    jest.advanceTimersByTime(500)
+    expect(root.scrollTop).toBe(400)
+    expect(scrollTo).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([
+    [false, 0],
+    [true, 0],
+    [true, 40],
+  ])('does not let controlled scrolling override a new anchor (animated=%s, elapsed=%d)', (animation, elapsed) => {
+    const content = <div id='anchor' />
+    const view = (offset: number, scrollTop?: number) => (
+      <ScrollView scrollY scrollIntoView='anchor' scrollIntoViewAlignment='start'
+        scrollIntoViewOffset={offset} scrollWithAnimation={animation} scrollTop={scrollTop}
+      >{content}</ScrollView>
+    )
+    scrollTo.mockImplementation(function (options) { this.scrollTop = options.top })
+    const { container, rerender } = render(view(0))
+    const root = container.firstElementChild!
+    const rect = HTMLElement.prototype.getBoundingClientRect as jest.Mock
+    rect.mockImplementation(function () {
+      return { top: this.id === 'anchor' ? 150 - root.scrollTop : 0, left: 0, width: 100, height: 20 } as DOMRect
+    })
+    jest.advanceTimersByTime(500)
+    expect(root.scrollTop).toBe(150)
+    fireEvent.scroll(root)
+    rerender(view(0, 400))
+    jest.advanceTimersByTime(elapsed)
+    if (elapsed) expect(root.scrollTop).toBeGreaterThan(150)
+    rerender(view(20, 400))
+    expect(root.scrollTop).toBe(170)
+    jest.advanceTimersByTime(600)
+    expect(root.scrollTop).toBe(170)
+  })
+
+  it.each([
+    ['start', -400],
+    ['end', -250],
+    ['center', -325],
+    ['nearest', -250],
+  ] as const)('uses logical horizontal %s alignment in RTL', (alignment, left) => {
+    const container = document.createElement('div')
+    jest.spyOn(window, 'getComputedStyle').mockReturnValue({ direction: 'rtl' } as CSSStyleDeclaration)
+    const target = document.createElement('div')
+    container.appendChild(target)
+    Object.defineProperty(container, 'clientWidth', { value: 200 })
+    container.getBoundingClientRect = () => ({ left: 0, width: 200 }) as DOMRect
+    target.getBoundingClientRect = () => ({ left: -250, width: 50 }) as DOMRect
+    scrollIntoViewWithOffset(container, target, {
+      offset: 0, scrollX: true, scrollY: false, alignment, behavior: 'auto',
+    })
+    expect(scrollTo).toHaveBeenLastCalledWith({ left, behavior: 'auto' })
+  })
+
+  it('allows controlled coordinates after an unchanged anchor', () => {
+    const content = <div id='anchor' />
+    const { container, rerender } = render(
+      <ScrollView scrollY scrollWithAnimation={false} scrollIntoView='anchor' scrollIntoViewOffset={0} scrollIntoViewAlignment='start'>{content}</ScrollView>
+    )
+    jest.advanceTimersByTime(500)
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 150, behavior: 'auto' })
+    scrollTo.mockClear()
+    rerender(<ScrollView scrollY scrollWithAnimation={false} scrollIntoView='anchor' scrollIntoViewOffset={0} scrollIntoViewAlignment='start' scrollTop={400}>{content}</ScrollView>)
+    jest.advanceTimersByTime(10)
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(container.firstElementChild!.scrollTop).toBe(400)
+  })
+
+  it('falls back to controlled coordinates for an absent scoped anchor', () => {
+    const { container } = render(
+      <ScrollView scrollY scrollTop={300} scrollWithAnimation={false} scrollIntoView='missing' scrollIntoViewOffset={0} />
+    )
+    jest.advanceTimersByTime(500)
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(container.firstElementChild!.scrollTop).toBe(300)
+  })
+
+  it.each([0, 20])('keeps CSS scroll-padding with an explicit offset (%d)', offset => {
+    jest.spyOn(window, 'getComputedStyle').mockReturnValue({ scrollPaddingTop: '30%', scrollPaddingBottom: '10px' } as CSSStyleDeclaration)
+    const container = document.createElement('div')
+    const target = document.createElement('div')
+    target.id = 'anchor'
+    container.appendChild(target)
+    Object.defineProperty(container, 'clientHeight', { value: 100 })
+    scrollIntoViewWithOffset(container, target, { offset, scrollX: false, scrollY: true, alignment: 'start', behavior: 'auto' })
+    expect(scrollTo).toHaveBeenCalledWith({ top: 120 + offset, behavior: 'auto' })
+  })
+
+  it('converges nearest alignment in scaled containers and bypasses instance overrides', () => {
+    const container = document.createElement('div')
+    const target = document.createElement('div')
+    Object.defineProperties(container, {
+      offsetHeight: { value: 100 }, offsetWidth: { value: 100 }, clientHeight: { value: 100 },
+    })
+    container.getBoundingClientRect = () => ({ top: 0, left: 0, width: 200, height: 200 }) as DOMRect
+    target.getBoundingClientRect = () => ({
+      top: (300 - container.scrollTop) * 2, left: 0, width: 40, height: 40,
+    }) as DOMRect
+    scrollTo.mockImplementation(function (options) { this.scrollTop = options.top })
+    container.scrollTo = jest.fn(() => { throw new Error('adapter called') })
+    const options = { offset: 20, scrollY: true, scrollX: false, alignment: 'nearest' as const, behavior: 'auto' as const }
+    scrollIntoViewWithOffset(container, target, options)
+    const position = container.scrollTop
+    scrollIntoViewWithOffset(container, target, options)
+    expect(position).toBe(240)
+    expect(container.scrollTop).toBe(position)
+    expect(container.scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('cancels delayed initialization when the offset changes', () => {
+    const content = <div id='anchor' />
+    const { rerender } = render(<ScrollView scrollY scrollIntoView='anchor' scrollIntoViewOffset={0} scrollIntoViewAlignment='start'>{content}</ScrollView>)
+    jest.advanceTimersByTime(100)
+    rerender(<ScrollView scrollY scrollIntoView='anchor' scrollIntoViewOffset={200} scrollIntoViewAlignment='start'>{content}</ScrollView>)
+    jest.advanceTimersByTime(500)
+    expect(scrollTo).toHaveBeenCalledTimes(1)
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 350, behavior: 'smooth' })
+  })
+})
