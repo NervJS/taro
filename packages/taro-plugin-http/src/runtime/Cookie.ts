@@ -99,15 +99,22 @@ export class Cookie {
    * 判断 domain
    */
   $_checkDomain (host, cookieDomain) {
-    if (host === cookieDomain) return true
+    // Domain 属性带端口（非标准写法）时，沿用原来包含端口的匹配规则
+    if (/:\d+$/.test(cookieDomain)) return this.$_checkLegacyDomain(host, cookieDomain)
 
     // 与浏览器一致，Domain 属性只匹配主机名，不包含端口
-    const hostname = host.replace(/:\d+$/, '')
-    if (hostname === cookieDomain) return true
+    return this.$_checkLegacyDomain(host.replace(/:\d+$/, ''), cookieDomain)
+  }
 
-    const index = hostname.indexOf(`.${cookieDomain}`)
+  /**
+   * 原有的 domain 匹配规则（host 包含端口），用于旧版本存储的 cookie
+   */
+  $_checkLegacyDomain (host, cookieDomain) {
+    if (host === cookieDomain) return true
 
-    return index > 0 && cookieDomain.length + index + 1 === hostname.length
+    const index = host.indexOf(`.${cookieDomain}`)
+
+    return index > 0 && cookieDomain.length + index + 1 === host.length
   }
 
   /**
@@ -150,6 +157,7 @@ export class Cookie {
     if (cookie.domain) {
       // 判断 domain
       if (!this.$_checkDomain(host, cookie.domain)) return
+      cookie.hostOnly = false
     } else {
       // 使用 host 作为默认的 domain，并标记为 host-only cookie
       cookie.domain = host
@@ -204,8 +212,9 @@ export class Cookie {
     const domainList = Object.keys(map)
 
     for (const domainItem of domainList) {
-      // 判断 domain
+      // 判断 domain（原有规则能匹配的 host，新规则也一定能匹配）
       if (this.$_checkDomain(host, domainItem)) {
+        const legacyDomainMatched = this.$_checkLegacyDomain(host, domainItem)
         const domainMap = map[domainItem] || {}
         const pathList = Object.keys(domainMap)
 
@@ -219,8 +228,13 @@ export class Cookie {
 
               if (!cookie) return
 
-              // host-only cookie 只发送给完全相同的 host
-              if (cookie.hostOnly && cookie.domain !== host) return
+              if (cookie.hostOnly) {
+                // host-only cookie 只发送给完全相同的 host
+                if (cookie.domain !== host) return
+              } else if (cookie.hostOnly === undefined && !legacyDomainMatched) {
+                // 旧版本存储的 cookie 没有 hostOnly 标记，无法区分是否 host-only，沿用原来的匹配规则
+                return
+              }
 
               // 判断协议
               if (cookie.secure && protocol !== 'https:' && protocol !== 'wss:') return
