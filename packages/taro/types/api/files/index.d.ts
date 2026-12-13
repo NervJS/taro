@@ -149,7 +149,7 @@ declare module '../../index' {
       success?: (result: SuccessCallbackResult) => void
     }
     interface SuccessCallbackResult extends TaroGeneral.CallbackResult {
-      /** 文件保存时的时间戳，从1970/01/01 08:00:00 到该时刻的秒数 */
+      /** 文件保存时的时间戳，从1970/01/01 08:00:00 到该时刻的秒数。H5 返回文件的原始创建时间，覆盖保存时保持不变 */
       createTime: number
       /** 文件大小，单位 B */
       size: number
