@@ -12,6 +12,7 @@ import {
   STYLE_ISOLATION_APPLY_SHARED,
   STYLE_ISOLATION_SHARED,
 } from './miniPlugin'
+import { getSharedRuntimeGlobalObject, SHARED_ASYNC_ROOT, SHARED_GLOBAL_ASYNC } from './sharedRuntimeConstants'
 
 import type { RecursiveTemplate, UnRecursiveTemplate } from '@tarojs/shared/dist/template'
 import type { AppConfig, Config } from '@tarojs/taro'
@@ -22,13 +23,14 @@ type IOptions = IBaseMiniPluginResolvedOptions
 type TaroMiniPlugin = BaseMiniPlugin<any, any>
 
 export const subPackageIndieCustomWrapperRootsKey = '__taroSubPackageIndieCustomWrapperRoots'
+export const TARO_COMPONENT_META_BUILD_INFO_KEY = 'taroComponentMeta'
 
 export type SubPackageIndieConfig = NonNullable<AppConfig['subPackageIndie']>[number]
 export type NormalizedSubPackageIndieConfig = {
   mainPackageRoot: string
   subPackageRoots: string[]
   disableRecursiveComponentRoots: Set<string>
-  /** sourceRoot -> asyncRoot 映射，仅包含配置了 asyncSubPackage 的 root */
+  /** sourceRoot -> asyncRoot */
   asyncSubPackageRootMap: Map<string, string>
 }
 export type AsyncSubPackageRuntimeRoot = {
@@ -104,7 +106,8 @@ export default class SubPackageIndiePlugin {
       const root = this.isInSubPackageIndieRoot(componentName)
       if (!root) return
 
-      resolveData.dependencies.forEach((dependency: any) => {
+      // [rspack-compat] Rspack 的 resolveData 上可能没有 dependencies
+      resolveData.dependencies?.forEach((dependency: any) => {
         if (dependency.ids?.length > 0) {
           dependency.ids.forEach((id: string) => {
             const dashedName = this.toDashedComponentName(id)
@@ -278,7 +281,7 @@ export default class SubPackageIndiePlugin {
         if (indieMatch.isMainPackageRoot) {
           return {
             ...context,
-            importStatement: `@import ${JSON.stringify(urlToRequest('./app' + this.options.fileType.style))};\n`,
+            importStatement: this.buildMainRootAppStyleImport(page.name, indieMatch.root),
             shouldSkip: false,
             isMainPackageRoot: true,
           }
@@ -295,7 +298,7 @@ export default class SubPackageIndiePlugin {
       if (indieMatch.isMainPackageRoot) {
         return {
           ...context,
-          importStatement: `@import ${JSON.stringify(urlToRequest('./app' + this.options.fileType.style))};\n`,
+          importStatement: this.buildMainRootAppStyleImport(page.name, indieMatch.root),
           shouldSkip: false,
           isMainPackageRoot: true,
         }
@@ -303,6 +306,34 @@ export default class SubPackageIndiePlugin {
 
       return context
     })
+  }
+
+  /**
+   * mainPackageRoot 页面/组件 wxss 里 @import app 样式的语句。
+   * app 样式随 runtime chunks 落在归一化后的 mainPackageRoot，需按页面产物目录重算相对路径。
+   */
+  buildMainRootAppStyleImport (pageName: string, root: string): string {
+    const styleExt = this.options.fileType.style
+    const rel = path.posix.relative(path.posix.dirname(`${pageName}${styleExt}`), `${root}/app${styleExt}`)
+    return `@import ${JSON.stringify(urlToRequest(rel))};\n`
+  }
+
+  /**
+   * 生成注入 app.js 的递归组件注册函数。共享运行时下 @tarojs/runtime 被 external，
+   * 需在遍历 webpack 模块前先从共享全局读取 createRecursiveComponentConfig。
+   */
+  buildRecursiveComponentRegistrarExpr (): string {
+    const sharedRuntime = !!this.options.combination.config.sharedRuntime
+    let sharedLookup = ''
+    if (sharedRuntime) {
+      const globalObject = getSharedRuntimeGlobalObject(this.options.combination.config)
+      const globalKey = SHARED_GLOBAL_ASYNC
+      const g = `${globalObject}[${JSON.stringify(globalKey)}]`
+      sharedLookup =
+        `var g=typeof ${globalObject}!=="undefined"?${g}:undefined;` +
+        `if(g&&g["@tarojs/runtime"]&&typeof g["@tarojs/runtime"].createRecursiveComponentConfig==="function"){createRecursiveComponentConfig=g["@tarojs/runtime"].createRecursiveComponentConfig;}`
+    }
+    return `(typeof globalThis.__taroRegisterRecursiveComponent==="function"||(globalThis.__taroRegisterRecursiveComponent=function(componentName,forceCustomWrapper){let createRecursiveComponentConfig;${sharedLookup}if(typeof createRecursiveComponentConfig!=="function"){const cache=__webpack_require__.c||{};for(const key in cache){const exports=cache[key]&&cache[key].exports;if(exports&&typeof exports.createRecursiveComponentConfig==="function"){createRecursiveComponentConfig=exports.createRecursiveComponentConfig;break;}}}if(typeof createRecursiveComponentConfig!=="function"){const modules=__webpack_require__.m||{};for(const moduleId in modules){const moduleFactory=modules[moduleId];if(!moduleFactory||typeof moduleFactory!=="function")continue;const source=String(moduleFactory);if(source.indexOf("createRecursiveComponentConfig")===-1)continue;const exports=__webpack_require__(moduleId);if(exports&&typeof exports.createRecursiveComponentConfig==="function"){createRecursiveComponentConfig=exports.createRecursiveComponentConfig;break;}}}if(typeof createRecursiveComponentConfig!=="function"){throw new Error("Cannot find createRecursiveComponentConfig in webpack modules");}Component(createRecursiveComponentConfig(componentName,forceCustomWrapper));}))`
   }
 
   getRootRelativePath (fromPath: string, root: string, targetPath: string) {
@@ -316,9 +347,15 @@ export default class SubPackageIndiePlugin {
     return root
   }
 
-  parseIndieRootConfig (rootConfig: string | { path: string, disableRecursiveComponent?: boolean, asyncSubPackage?: { asyncRoot: string } }): { path: string, originalPath: string, disableRecursiveComponent: boolean, asyncRoot?: string } {
+  parseIndieRootConfig (rootConfig: string | { path: string | RegExp | Array<string | RegExp>, disableRecursiveComponent?: boolean, asyncSubPackage?: { asyncRoot: string | string[], maxSize?: number } }): { path: string, originalPath: string, disableRecursiveComponent: boolean, asyncRoot?: string } {
     if (typeof rootConfig === 'string') {
       return { path: this.normalizeIndieRoot(rootConfig), originalPath: rootConfig, disableRecursiveComponent: false }
+    }
+    if (typeof rootConfig.path !== 'string') {
+      throw new Error('[taro asyncSubPackage] 配置了 mainPackageRoot 时，path 只支持字符串')
+    }
+    if (Array.isArray(rootConfig.asyncSubPackage?.asyncRoot)) {
+      throw new Error('[taro asyncSubPackage] 配置了 mainPackageRoot 时，asyncRoot 只支持字符串')
     }
     return {
       path: this.normalizeIndieRoot(rootConfig.path),
@@ -341,6 +378,10 @@ export default class SubPackageIndiePlugin {
     const appPages = new Set(appConfig?.pages || [])
 
     this.subPackageIndieConfigsCache = subPackageIndie.map(({ mainPackageRoot, subPackageRoots = [] }: SubPackageIndieConfig) => {
+      if (mainPackageRoot == null) {
+        throw new Error('[taro asyncSubPackage] 配置项缺少 mainPackageRoot，请为每个 subPackageIndie 项配置主入口 root；文件级异步归属请改用顶层 asyncSubPackages。')
+      }
+
       const mainParsed = this.parseIndieRootConfig(mainPackageRoot)
       if (!appPages.has(mainParsed.originalPath) && this.options.logger?.quiet === false) {
         printLog(processTypeEnum.WARNING, 'subPackageIndie', `mainPackageRoot.path "${mainParsed.originalPath}" 未配置在 app.config 的 pages 中，请补充 pages: [..., "${mainParsed.originalPath}"]，否则主包入口页面文件不会生成。`)
@@ -354,6 +395,9 @@ export default class SubPackageIndiePlugin {
         disableRecursiveComponentRoots.add(mainParsed.path)
       }
       if (mainParsed.asyncRoot) {
+        if (this.options.combination?.config?.sharedRuntime && mainParsed.asyncRoot === SHARED_ASYNC_ROOT) {
+          throw new Error(`[taro asyncSubPackage] asyncRoot "${mainParsed.asyncRoot}" 与框架保留目录冲突，请换一个目录名`)
+        }
         asyncSubPackageRootMap.set(mainParsed.path, mainParsed.asyncRoot)
       }
 
@@ -362,6 +406,9 @@ export default class SubPackageIndiePlugin {
           disableRecursiveComponentRoots.add(sub.path)
         }
         if (sub.asyncRoot) {
+          if (this.options.combination?.config?.sharedRuntime && sub.asyncRoot === SHARED_ASYNC_ROOT) {
+            throw new Error(`[taro asyncSubPackage] asyncRoot "${sub.asyncRoot}" 与框架保留目录冲突，请换一个目录名`)
+          }
           asyncSubPackageRootMap.set(sub.path, sub.asyncRoot)
         }
       })
@@ -380,7 +427,10 @@ export default class SubPackageIndiePlugin {
   getAllIndieRoots (): string[] {
     if (!this.allIndieRootsCache) {
       this.allIndieRootsCache = Array.from(new Set(
-        this.getSubPackageIndieConfigs().flatMap(({ mainPackageRoot, subPackageRoots }) => [mainPackageRoot, ...subPackageRoots])
+        this.getSubPackageIndieConfigs().flatMap(({ mainPackageRoot, subPackageRoots }) => [
+          mainPackageRoot,
+          ...subPackageRoots,
+        ])
       ))
     }
 
@@ -429,7 +479,11 @@ export default class SubPackageIndiePlugin {
 
   getAllMainPackageRoots (): string[] {
     if (!this.allMainPackageRootsCache) {
-      this.allMainPackageRootsCache = Array.from(new Set(this.getSubPackageIndieConfigs().map(item => item.mainPackageRoot)))
+      this.allMainPackageRootsCache = Array.from(new Set(
+        this.getSubPackageIndieConfigs()
+          .map(item => item.mainPackageRoot)
+          .filter((root): root is string => !!root)
+      ))
     }
 
     return this.allMainPackageRootsCache
@@ -452,6 +506,8 @@ export default class SubPackageIndiePlugin {
     const configs = this.getSubPackageIndieConfigs()
 
     for (const config of configs) {
+      if (!config.mainPackageRoot) continue
+
       if (pageName.startsWith(config.mainPackageRoot + '/') || pageName === config.mainPackageRoot) {
         const match = {
           config,
@@ -496,6 +552,36 @@ export default class SubPackageIndiePlugin {
   getModuleResource (module: any): string | undefined {
     const resource = module?.resource || module?.rootModule?.resource
     return typeof resource === 'string' ? resource : undefined
+  }
+
+  getModuleComponentMeta (module: any) {
+    return module?.buildInfo?.[TARO_COMPONENT_META_BUILD_INFO_KEY] || module
+  }
+
+  collectResolvedRequestsFromModules (compilation: Compilation, modules?: Iterable<any>) {
+    if (!this.options.newBlended) return
+
+    const moduleGraph = compilation?.moduleGraph
+    if (!moduleGraph || typeof moduleGraph.getOutgoingConnections !== 'function') return
+
+    const targetModules = modules || compilation?.modules
+    if (!targetModules) return
+
+    for (const module of targetModules as Iterable<any>) {
+      const issuer = this.getModuleResource(module)
+      if (!issuer) continue
+
+      const connections = moduleGraph.getOutgoingConnections(module)
+      if (!connections) continue
+
+      for (const connection of connections) {
+        const request = connection?.dependency?.request
+        const resource = this.getModuleResource(connection?.module)
+        if (typeof request === 'string' && request && resource) {
+          this.setResolvedRequestResource(issuer, request, resource)
+        }
+      }
+    }
   }
 
   collectFlattenedModules (module: any, collected: Set<any>, visited = new Set<any>()) {
@@ -717,7 +803,8 @@ export default class SubPackageIndiePlugin {
     if (visited.has(visitKey)) return null
     visited.add(visitKey)
 
-    const exportBinding = module?.exportBindings?.[exportName]
+    const meta = this.getModuleComponentMeta(module)
+    const exportBinding = meta?.exportBindings?.[exportName]
     if (exportBinding) {
       if (exportBinding.kind === 'reexport' && exportBinding.source) {
         if (exportBinding.source === taroJsComponents) {
@@ -738,7 +825,7 @@ export default class SubPackageIndiePlugin {
       }
 
       if (exportBinding.kind === 'local' && exportBinding.local) {
-        const importedBinding = module?.importedBindings?.[exportBinding.local]
+        const importedBinding = meta?.importedBindings?.[exportBinding.local]
         if (importedBinding) {
           const resolvedName = this.resolveImportBindingToTaroComponentName(
             moduleResourceMap,
@@ -753,7 +840,7 @@ export default class SubPackageIndiePlugin {
       }
     }
 
-    for (const source of module?.exportAllSources || []) {
+    for (const source of meta?.exportAllSources || []) {
       if (source === taroJsComponents) {
         return exportName
       }
@@ -770,9 +857,10 @@ export default class SubPackageIndiePlugin {
 
   resolveUsedComponentRefToTaroComponentName (moduleResourceMap: Map<string, any>, module: any, componentRef: any) {
     if (!componentRef) return null
+    const meta = this.getModuleComponentMeta(module)
 
     if (componentRef.kind === 'identifier') {
-      const binding = module?.importedBindings?.[componentRef.name]
+      const binding = meta?.importedBindings?.[componentRef.name]
       if (!binding) {
         return componentRef.name
       }
@@ -782,7 +870,7 @@ export default class SubPackageIndiePlugin {
     }
 
     if (componentRef.kind === 'member') {
-      const binding = module?.importedBindings?.[componentRef.object]
+      const binding = meta?.importedBindings?.[componentRef.object]
       if (!binding) {
         return componentRef.property || null
       }
@@ -813,13 +901,15 @@ export default class SubPackageIndiePlugin {
     for (const module of this.getSubPackageIndieModules(compilation, root)) {
       if (this.shouldSkipSubPackageIndieModule(module, root)) continue
 
-      for (const elementName of module?.elementNameSet || []) {
+      const meta = this.getModuleComponentMeta(module)
+
+      for (const elementName of meta?.elementNameSet || []) {
         if (!this.miniPlugin.getComponentConfig().thirdPartyComponents.has(elementName)) {
           includes.add(elementName)
         }
       }
 
-      for (const binding of Object.values(module?.importedBindings || {})) {
+      for (const binding of Object.values(meta?.importedBindings || {})) {
         const resolvedComponentName = this.resolveImportBindingToTaroComponentName(
           moduleResourceMap,
           module,
@@ -834,7 +924,7 @@ export default class SubPackageIndiePlugin {
         }
       }
 
-      for (const componentRef of module?.usedComponentRefs || []) {
+      for (const componentRef of meta?.usedComponentRefs || []) {
         const resolvedComponentName = this.resolveUsedComponentRefToTaroComponentName(moduleResourceMap, module, componentRef)
         if (!resolvedComponentName) continue
 
@@ -894,7 +984,9 @@ export default class SubPackageIndiePlugin {
     for (const module of this.getSubPackageIndieModules(compilation, root)) {
       if (this.shouldSkipSubPackageIndieModule(module, root)) continue
 
-      for (const componentRef of module?.usedComponentRefs || []) {
+      const meta = this.getModuleComponentMeta(module)
+
+      for (const componentRef of meta?.usedComponentRefs || []) {
         const resolvedComponentName = this.resolveUsedComponentRefToTaroComponentName(moduleResourceMap, module, componentRef)
         if (resolvedComponentName === 'CustomWrapper') {
           return true
@@ -1255,6 +1347,7 @@ registerRecursiveComponent(${args.join(', ')})
     if (!fc?.content) return
 
     delete fc.content.subPackageIndie
+    delete fc.content.asyncSubPackages
     compilation.assets[this.miniPlugin.getConfigPath(appCfgName)] = new RawSource(JSON.stringify(fc.content, null, 2))
   }
 
@@ -1273,7 +1366,7 @@ registerRecursiveComponent(${args.join(', ')})
     if (appJsContent) {
       const { RawSource } = compiler.webpack.sources
       const originalSource = String((appJsContent as any).source?.() || String(appJsContent))
-      const registrarExpr = `(typeof globalThis.__taroRegisterRecursiveComponent==="function"||(globalThis.__taroRegisterRecursiveComponent=function(componentName,forceCustomWrapper){const cache=__webpack_require__.c||{};let createRecursiveComponentConfig;for(const key in cache){const exports=cache[key]&&cache[key].exports;if(exports&&typeof exports.createRecursiveComponentConfig==="function"){createRecursiveComponentConfig=exports.createRecursiveComponentConfig;break;}}if(typeof createRecursiveComponentConfig!=="function"){const modules=__webpack_require__.m||{};for(const moduleId in modules){const moduleFactory=modules[moduleId];if(!moduleFactory||typeof moduleFactory!=="function")continue;const source=String(moduleFactory);if(source.indexOf("createRecursiveComponentConfig")===-1)continue;const exports=__webpack_require__(moduleId);if(exports&&typeof exports.createRecursiveComponentConfig==="function"){createRecursiveComponentConfig=exports.createRecursiveComponentConfig;break;}}}if(typeof createRecursiveComponentConfig!=="function"){throw new Error("Cannot find createRecursiveComponentConfig in webpack modules");}Component(createRecursiveComponentConfig(componentName,forceCustomWrapper));}))`
+      const registrarExpr = this.buildRecursiveComponentRegistrarExpr()
       let patchedSource = originalSource
 
       if (/,\s*exports\.taroApp\s*=/.test(patchedSource)) {

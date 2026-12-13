@@ -10,11 +10,14 @@ import { bindDevLogger, bindProdLogger, printBuildError } from './logHelper'
 import { Prerender } from './prerender'
 import { formatOpenHost } from './utils'
 
+import type { IBundlerAdapter } from './adapter'
+
 export interface IRunH5BuildOptions<TConfig = any, TDevServerConfig = any> {
   appPath: string
   config: Record<string, any>
   bundlerConfig: TConfig
   isBuildNativeComp: boolean
+  adapter?: IBundlerAdapter
   createCompiler: (bundlerConfig: TConfig) => any
   createDevServer: (devServerOptions: TDevServerConfig, compiler: any) => any
   onCompilerCreated?: (compiler: any) => void
@@ -23,7 +26,7 @@ export interface IRunH5BuildOptions<TConfig = any, TDevServerConfig = any> {
 export async function runH5Build<TStats = any, TConfig extends Record<string, any> = any, TDevServerConfig extends Record<string, any> = any> (
   opts: IRunH5BuildOptions<TConfig, TDevServerConfig>
 ): Promise<TStats | void> {
-  const { appPath, config, bundlerConfig, isBuildNativeComp, createCompiler, createDevServer, onCompilerCreated } = opts
+  const { appPath, config, bundlerConfig, isBuildNativeComp, adapter, createCompiler, createDevServer, onCompilerCreated } = opts
   const { entry = {} } = config
   const errorLevel = (typeof config.compiler !== 'string' && config.compiler?.errorLevel) || 0
 
@@ -69,13 +72,22 @@ export async function runH5Build<TStats = any, TConfig extends Record<string, an
       const routerMode = routerConfig.mode || 'hash'
       const routerBasename = routerConfig.basename || '/'
       const { getH5DevServerOptions } = require('./devServer') as typeof import('./devServer')
-      const devServerOptions = await getH5DevServerOptions<TDevServerConfig>(appPath, config as any)
+      const devServerOptions = await getH5DevServerOptions<TDevServerConfig>(
+        appPath,
+        config as any,
+        adapter?.devServerHttpsOption ?? 'https'
+      )
       ;(bundlerConfig as Record<string, any>).devServer = devServerOptions
 
       const firstEntry = Object.keys(entry as Record<string, any>)[0]
       const pathname = isBuildNativeComp ? `/${firstEntry}.html` : '/'
+      const isHttps = Boolean(
+        devServerOptions?.https ||
+        devServerOptions?.server === 'https' ||
+        devServerOptions?.server?.type === 'https'
+      )
       const devUrl = formatUrl({
-        protocol: devServerOptions?.https ? 'https' : 'http',
+        protocol: isHttps ? 'https' : 'http',
         hostname: formatOpenHost(devServerOptions?.host),
         port: devServerOptions?.port,
         pathname: routerMode === 'browser' ? routerBasename : pathname
@@ -118,16 +130,17 @@ export async function runH5Build<TStats = any, TConfig extends Record<string, an
   }
 }
 
-export interface IRunMiniBuildOptions<TConfig = any> {
+export interface IRunMiniBuildOptions<TConfig = any, TStats = any> {
   config: Record<string, any>
   bundlerConfig: TConfig
   createCompiler: (bundlerConfig: TConfig) => any
+  beforeFinish?: (context: { config: Record<string, any>, stats: TStats }) => void | Promise<void>
 }
 
 export function runMiniBuild<TStats = any, TConfig = any> (
-  opts: IRunMiniBuildOptions<TConfig>
+  opts: IRunMiniBuildOptions<TConfig, TStats>
 ): Promise<TStats | void> {
-  const { config, bundlerConfig, createCompiler } = opts
+  const { config, bundlerConfig, createCompiler, beforeFinish } = opts
 
   return new Promise<TStats | void>((resolve, reject) => {
     if (config.withoutBuild) { return }
@@ -135,6 +148,7 @@ export function runMiniBuild<TStats = any, TConfig = any> (
     const compiler = createCompiler(bundlerConfig)
     const onBuildFinish = config.onBuildFinish
     let prerender: Prerender
+    let pendingBeforeFinish: Promise<void> = Promise.resolve()
 
     const onFinish = function (error: Error | null, stats: TStats | null) {
       if (typeof onBuildFinish !== 'function') { return }
@@ -156,6 +170,17 @@ export function runMiniBuild<TStats = any, TConfig = any> (
         return
       }
 
+      try {
+        const finishing = Promise.resolve(beforeFinish?.({ config, stats }))
+        // watchRun 等待实际子构建；失败仍交给本轮报告，但不能阻塞后续修复后的构建。
+        pendingBeforeFinish = finishing.catch(() => {})
+        await finishing
+      } catch (error) {
+        onFinish(error as Error, null)
+        reject(error)
+        return
+      }
+
       if (!isEmpty(config.prerender)) {
         prerender = prerender ?? new Prerender(config as any, bundlerConfig as any, stats as any, config.template)
         await prerender.render()
@@ -166,6 +191,9 @@ export function runMiniBuild<TStats = any, TConfig = any> (
     }
 
     if (config.isWatch) {
+      if (beforeFinish && compiler.hooks?.watchRun) {
+        compiler.hooks.watchRun.tapPromise({ name: 'taroBeforeFinish', stage: Number.NEGATIVE_INFINITY }, () => pendingBeforeFinish)
+      }
       compiler.watch({
         aggregateTimeout: 300,
         poll: undefined
