@@ -36,3 +36,21 @@ it('reports missing files and invalid algorithms through the failure path', asyn
   expect(fail).toHaveBeenCalledTimes(1)
   expect(complete).toHaveBeenCalledTimes(1)
 })
+
+it.each([
+  ['data:application/octet-stream,%FF', 1, '00594fd4f42ba43fc1ca0427a0576295'],
+  ['data:text/plain;base64,YQ', 1, '0cc175b9c0f1b6a831c399e269772661'],
+  ['data:text/plain;base64,YQ%3D%3D', 1, '0cc175b9c0f1b6a831c399e269772661'],
+  ['DATA:text/plain;BASE64,YQ', 1, '0cc175b9c0f1b6a831c399e269772661'],
+])('matches browser byte decoding for %s', async (filePath, size, digest) => {
+  await expect(getFileInfo({ filePath: String(filePath) })).resolves.toEqual({
+    errMsg: 'getFileInfo:ok', size, digest,
+  })
+})
+
+it('reads current content through an original saved URL after a write', async () => {
+  const fs = getFileSystemManager()
+  const path = fs.saveFileSync('data:text/plain,abc')
+  fs.appendFileSync(path, 'd')
+  await expect(getFileInfo({ filePath: path })).resolves.toMatchObject({ size: 4 })
+})
