@@ -170,11 +170,12 @@ function ScrollView (props: IProps) {
     const initial = !isInitializedRef.current
     isInitializedRef.current = true
     const id = props.scrollIntoView
-    const target = typeof id === 'string' && id
+    const findTarget = () => typeof id === 'string' && id
       ? (props.scrollIntoViewOffset !== undefined
         ? Array.from(root.querySelectorAll<HTMLElement>('[id]')).find(node => node.id === id)
         : document.querySelector(`#${id}`))
       : null
+    const target = findTarget()
     if (!target) {
       cancelHiddenAnchor()
       lastAppliedAnchorRef.current = null
@@ -205,7 +206,8 @@ function ScrollView (props: IProps) {
     if (target.getClientRects().length === 0) {
       // Keep the retry across coordinate-only updates and StrictMode effect replay.
       const retry = () => {
-        if (target.isConnected && target.getClientRects().length > 0) applyAnchor()
+        const currentTarget = findTarget()
+        if (currentTarget?.isConnected && currentTarget.getClientRects().length > 0) applyAnchor()
       }
       if (pendingHiddenAnchorRef.current) {
         pendingHiddenAnchorRef.current.retry = retry

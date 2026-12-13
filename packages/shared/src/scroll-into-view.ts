@@ -32,7 +32,24 @@ export function scrollIntoViewWithOffset (
   function scrollPadding (value: string | undefined, extent: number) {
     if (value?.endsWith('%')) return extent * Number.parseFloat(value) / 100
     if (value?.endsWith('px')) return Number.parseFloat(value)
-    return 0
+    if (!value || value === 'auto') return 0
+    // Computed scroll-padding can retain length-percentage expressions. Resolve
+    // those using layout, with the corresponding scrollport extent as the basis.
+    // Read computed width rather than a rect so transforms do not scale it twice.
+    const doc = container.ownerDocument
+    const host = doc.createElement('div')
+    const probe = doc.createElement('div')
+    host.style.cssText = `all:initial;position:fixed;visibility:hidden;pointer-events:none;contain:strict;width:${extent}px;height:0;left:0;top:0`
+    probe.style.cssText = 'all:initial;display:block;box-sizing:content-box;min-width:0;max-width:none'
+    probe.style.width = value
+    if (!probe.style.width) return 0
+    host.appendChild(probe)
+    ;(doc.body || doc.documentElement).appendChild(host)
+    try {
+      return Number.parseFloat(doc.defaultView?.getComputedStyle(probe).width || '') || 0
+    } finally {
+      host.remove()
+    }
   }
 
   const position: ScrollToOptions = { behavior }

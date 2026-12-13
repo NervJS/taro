@@ -90,6 +90,28 @@ describe('controlled anchor scrolling', () => {
     expect(root.scrollTop).toBe(150)
   })
 
+  it.each([undefined, 0])('requeries a replaced hidden anchor at retry time (offset=%s)', offset => {
+    const view = (hidden: boolean) => (
+      <div data-hidden={hidden}>
+        <ScrollView scrollY scrollIntoView='anchor' scrollIntoViewOffset={offset}
+          scrollIntoViewAlignment='start' scrollWithAnimation={false}
+        >{hidden ? <span id='anchor' /> : <div id='anchor' />}</ScrollView>
+      </div>
+    )
+    nativeScrollIntoView.mockImplementation(function () { this.parentElement.scrollTop = 150 })
+    scrollTo.mockImplementation(function (options) { this.scrollTop = options.top })
+    const { container, rerender } = render(view(true))
+    const root = container.firstElementChild!.firstElementChild!
+    const previous = root.firstElementChild!
+    // Ignore the legacy immediate attempt against a hidden node.
+    root.scrollTop = 0
+    jest.advanceTimersByTime(100)
+    rerender(view(false))
+    expect(previous.isConnected).toBe(false)
+    jest.advanceTimersByTime(500)
+    expect(root.scrollTop).toBe(150)
+  })
+
   it('does not reapply an explicit anchor when only its animation preference changes', () => {
     const view = (animation: boolean, scrollTop?: number) => (
       <ScrollView scrollY scrollIntoView='anchor' scrollIntoViewOffset={0} scrollIntoViewAlignment='start'
