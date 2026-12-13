@@ -222,6 +222,8 @@ type ITaroHooks = {
   createPullDownComponent: (el: any, path: string, framework: any, customWrapper?: any, stampId?: string) => any
   /** H5 获取原生 DOM 对象 */
   getDOMNode: (instance) => any
+  /** H5 component-owned element roots, without a document fallback. */
+  getComponentDOMRoots: (instance: unknown) => Element[]
   /**
    * @todo: multi
    * 修改 Taro DOM 序列化数据
@@ -322,6 +324,7 @@ export const hooks = new TaroHooks<ITaroHooks>({
   createPullDownComponent: TaroHook(HOOK_TYPE.SINGLE),
 
   getDOMNode: TaroHook(HOOK_TYPE.SINGLE),
+  getComponentDOMRoots: TaroHook(HOOK_TYPE.SINGLE),
 
   modifyHydrateData: TaroHook(HOOK_TYPE.SINGLE),
 

@@ -4,7 +4,8 @@ import path from 'node:path'
 import { chalk, fs, PLATFORMS, recursiveMerge, resolveMainFilePath } from '@tarojs/helper'
 import { isArray, isBoolean, isFunction, PLATFORM_TYPE } from '@tarojs/shared'
 
-import type { ICopyOptions, IMiniFilesConfig } from '@tarojs/taro/types/compile'
+import type { ICopyOptions, IMiniFilesConfig, PostcssOption } from '@tarojs/taro/types/compile'
+import type { IComponentConfig as ITaroComponentConfig } from '@tarojs/taro/types/compile/hooks'
 
 export const emptyTogglableObj = {
   enable: false,
@@ -368,10 +369,16 @@ export function getH5HtmlPluginArgs (
   const max = pxTransformOptions?.maxRootSize ?? 40
   const min = pxTransformOptions?.minRootSize ?? 20
   const baseFontSize = pxTransformOptions?.baseFontSize || (min > 1 ? min : 20)
-  const designWidth = (input => typeof pxTransformOptions.designWidth === 'function'
-    ? pxTransformOptions.designWidth(input)
-    : pxTransformOptions.designWidth)(baseFontSize)
-  const rootValue = baseFontSize / pxTransformOptions.deviceRatio![designWidth!] * 2
+  const designWidthOption = pxTransformOptions?.designWidth ?? 750
+  const deviceRatio = pxTransformOptions?.deviceRatio ?? {
+    640: 2.34 / 2,
+    750: 1,
+    828: 1.81 / 2
+  }
+  const designWidth = (input => typeof designWidthOption === 'function'
+    ? designWidthOption(input)
+    : designWidthOption)(baseFontSize)
+  const rootValue = baseFontSize / deviceRatio[designWidth!] * 2
   let htmlScript = ''
   if ((pxTransformOptions?.targetUnit ?? 'rem') === 'rem') {
     htmlScript = `!function(n){function f(){var e=n.document.documentElement,r=e.getBoundingClientRect(),width=r.width,height=r.height,arr=[width,height].filter(function(value){return Boolean(value)}),w=Math.min.apply(Math,arr),x=${rootValue}*w/${designWidth};e.style.fontSize=x>=${max}?"${max}px":x<=${min}?"${min}px":x+"px"}; n.addEventListener("resize",(function(){f();setTimeout(f,500)})),f()}(window);`
@@ -450,20 +457,31 @@ export function parseNativePluginConfig (sourceDir: string): {
   }
 }
 
-export interface IComponentConfig {
-  includes: Set<string>
-  exclude: Set<string>
-  includeAll: boolean
-  thirdPartyComponents: Map<string, Set<string>>
-  customRoutes: Set<string>
-}
+export type IComponentConfig = ITaroComponentConfig
 
 export function createComponentConfig (): IComponentConfig {
   return {
-    includes: new Set(['view', 'catch-view', 'static-view', 'pure-view', 'scroll-view', 'image', 'static-image', 'text', 'static-text']),
+    includes: new Set(['view', 'catch-view', 'static-view', 'pure-view', 'click-view', 'scroll-view', 'image', 'static-image', 'text', 'static-text']),
     exclude: new Set(),
-    includeAll: false,
     thirdPartyComponents: new Map(),
-    customRoutes: new Set()
+    includeAll: false,
+    scopedIncludes: new Map()
+  }
+}
+
+export function parsePostCSSOptions (postcssOption: Record<string, any> = {}) {
+  const defaultCssModuleOption: PostcssOption.cssModules = {
+    enable: false,
+    config: {
+      namingPattern: 'global',
+      generateScopedName: '[name]__[local]___[hash:base64:5]'
+    }
+  }
+
+  const cssModuleOption: PostcssOption.cssModules = recursiveMerge({}, defaultCssModuleOption, postcssOption.cssModules)
+
+  return {
+    postcssOption,
+    cssModuleOption
   }
 }
