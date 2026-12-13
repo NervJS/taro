@@ -4,6 +4,7 @@ import Prebundle from '@tarojs/webpack5-prebundle'
 import webpack from 'webpack'
 import WebpackDevServer from 'webpack-dev-server'
 
+import { webpackAdapter } from './adapter'
 import { H5Combination } from './webpack/H5Combination'
 
 import type { Configuration, Stats } from 'webpack'
@@ -44,6 +45,7 @@ export default async function build (appPath: string, rawConfig: IH5BuildConfig)
     config: combination.config,
     bundlerConfig: combination.chain.toConfig(),
     isBuildNativeComp: combination.isBuildNativeComp,
+    adapter: webpackAdapter,
     createCompiler: cfg => webpack(cfg),
     createDevServer: (devServerOpts, compiler) => new WebpackDevServer(devServerOpts, compiler),
     onCompilerCreated: compiler => prebundle?.postCompilerStart(compiler)
