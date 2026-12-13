@@ -12,15 +12,24 @@ export interface FileEntry {
   mime: string
   created: number
   modified: number
+  id?: string
   savedUrl?: string
 }
 export type FileTable = Record<string, FileEntry>
 export const now = () => Math.floor(Date.now() / 1000)
 export const isExternal = (path: string) => /^(blob:|data:|https?:)/i.test(path)
 
+export function fileIdentity () {
+  return typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+}
+
+export function savedIdentity (path: string) {
+  return /^data:/i.test(path) ? /#taro-saved-([a-zA-Z0-9-]+)$/.exec(path)?.[1] : undefined
+}
+
 export function pathName (path: string): string {
   if (typeof path !== 'string' || !path || path.includes('\0')) throw new Error('invalid file path')
-  if (/^data:.*#taro-saved-/.test(path)) return path
+  if (savedIdentity(path)) return path
   if (isExternal(path)) throw new Error('external URLs are read-only')
   const value = path.replace(/^taro-file:\/\/usr(?=\/|$)/, '/usr')
   if (/^[a-z][a-z\d+.-]*:/i.test(value)) throw new Error('invalid file path scheme')
@@ -55,7 +64,8 @@ export function commit (table: FileTable) {
 
 export function locate (table: FileTable, path: string): string {
   if (typeof path !== 'string' || !path) throw new Error('invalid file path')
-  const alias = Object.keys(table).find(key => table[key].savedUrl === path)
+  const identity = savedIdentity(path)
+  const alias = identity && Object.keys(table).find(key => savedIdentity(table[key].savedUrl || '') === identity)
   return alias || pathName(path)
 }
 
@@ -80,13 +90,12 @@ export function setFile (table: FileTable, path: string, data: Uint8Array, mime 
   const parent = key.slice(0, key.lastIndexOf('/'))
   entry(table, parent, true)
   const old = table[key]
-  table[key] = { data: fromByteArray(data), mime, created: old?.created ?? now(), modified: now(), savedUrl: old?.savedUrl }
-  if (old?.savedUrl) table[key].savedUrl = makeUrl(data, mime)
+  table[key] = { data: fromByteArray(data), mime, created: old?.created ?? now(), modified: now(), savedUrl: old?.savedUrl, id: old?.id || fileIdentity() }
+  if (old?.savedUrl) table[key].savedUrl = makeUrl(data, mime, savedIdentity(old.savedUrl))
   return key
 }
 
-export function makeUrl (data: Uint8Array, mime: string) {
-  const id = typeof crypto?.randomUUID === 'function' ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}`
+export function makeUrl (data: Uint8Array, mime: string, id = fileIdentity()) {
   return `data:${mime || 'application/octet-stream'};base64,${fromByteArray(data)}#taro-saved-${id}`
 }
 
@@ -116,7 +125,7 @@ function decodeDataBody (body: string) {
 }
 
 export function fromDataUrl (path: string) {
-  const match = /^data:([^,]*?),(.*)$/s.exec(path.split('#')[0])
+  const match = /^data:([^,]*?),(.*)$/is.exec(path.split('#')[0])
   if (!match) throw new Error('invalid data URL')
   const body = decodeDataBody(match[2])
   const data = /;base64$/i.test(match[1])
@@ -134,11 +143,11 @@ export function externalUrl (path: string) {
 }
 
 export function readSync (path: string): { data: Uint8Array, mime: string } {
-  if (!isExternal(path) || path.includes('#taro-saved-')) {
+  if (!isExternal(path) || savedIdentity(path)) {
     const { value } = entry(load(), path, false)
     return { data: bytes(value), mime: value.mime }
   }
-  if (path.startsWith('data:')) return fromDataUrl(path)
+  if (/^data:/i.test(path)) return fromDataUrl(path)
   const xhr = new XMLHttpRequest()
   xhr.open('GET', externalUrl(path), false)
   xhr.overrideMimeType('text/plain; charset=x-user-defined')
@@ -151,7 +160,7 @@ export function readSync (path: string): { data: Uint8Array, mime: string } {
 
 export function readAsync (path: string): Promise<{ data: Uint8Array, mime: string }> {
   if (typeof path !== 'string' || !path) return Promise.reject(new Error('invalid file path'))
-  if (!isExternal(path) || path.startsWith('data:')) return Promise.resolve().then(() => readSync(path))
+  if (!isExternal(path) || /^data:/i.test(path)) return Promise.resolve().then(() => readSync(path))
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest()
     const cleanup = () => { xhr.onload = xhr.onerror = xhr.onabort = xhr.ontimeout = xhr.onprogress = null }
