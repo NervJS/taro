@@ -1,5 +1,5 @@
 import {
-  addLeadingSlash, CONTEXT_ACTIONS, Current, document, eventCenter,
+  addLeadingSlash, bumpNearestCtxEpochForRoot, CONTEXT_ACTIONS, Current, document, eventCenter,
   eventHandler, getCurrentInstance, getOnHideEventKey, getOnReadyEventKey, getOnShowEventKey, getPageInstance, getPath,
   incrementId, injectPageInstance, ON_HIDE, ON_READY, ON_SHOW,
   removePageInstance, requestAnimationFrame, safeExecute, window
@@ -10,7 +10,7 @@ import { setReconciler } from './connect'
 import { reactMeta } from './react-meta'
 import { exposeSharedAppChildren, isClassComponent } from './utils'
 
-import type { Instance, TaroRootElement } from '@tarojs/runtime' // eslint-disable-line import/no-duplicates
+import type { Instance, TaroElement, TaroRootElement } from '@tarojs/runtime' // eslint-disable-line import/no-duplicates
 import type { MpInstance } from '@tarojs/runtime/dist/runtime.esm' // eslint-disable-line import/no-duplicates
 import type { AppInstance, PageInstance } from '@tarojs/taro'
 import type { Func } from '@tarojs/taro/types/compile'
@@ -19,6 +19,8 @@ import type React from 'react'
 declare const getCurrentPages: () => PageInstance[]
 
 const getNativeCompId = incrementId()
+// The child ref can change before unmount. Keep the node that actually received the native ctx.
+const nativeComponentNodes = new WeakMap<object, TaroElement>()
 let h: typeof React.createElement
 let ReactDOM
 let nativeComponentApp: AppInstance
@@ -62,7 +64,24 @@ function initNativeComponentEntry (params: InitNativeComponentEntryParams) {
       this.ctx.component = this
       const rootElement = this.root.current!
       rootElement.ctx = this.ctx
+      bumpNearestCtxEpochForRoot(rootElement)
       rootElement.performUpdate(true)
+    }
+
+    componentWillUnmount () {
+      const rootElement = this.root.current
+      const node = nativeComponentNodes.get(this)
+      nativeComponentNodes.delete(this)
+      if (node && node !== rootElement && node.ctx === this.ctx) {
+        node.ctx = null
+        const nodeRoot = node._root
+        if (nodeRoot !== rootElement) bumpNearestCtxEpochForRoot(nodeRoot)
+      }
+      if (rootElement && rootElement.ctx === this.ctx) {
+        rootElement.ctx = null
+        bumpNearestCtxEpochForRoot(rootElement)
+      }
+      if (this.ctx.component === this) this.ctx.component = null
     }
 
     render () {
@@ -511,6 +530,8 @@ export function createNativeComponentConfig (Component, react: typeof React, rea
 
             if (el) {
               el.ctx = ctx
+              if (ctx.component) nativeComponentNodes.set(ctx.component, el)
+              bumpNearestCtxEpochForRoot(el._root)
             }
           }
           // 时序兜底:组件在异步核就绪前被渲染时,mini-program 的 ready 早于本次(延迟的)mount

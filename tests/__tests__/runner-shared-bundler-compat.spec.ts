@@ -3,6 +3,10 @@ import * as fs from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 
+import { BundlerModule, createBundlerModule } from '@tarojs/runner-utils/bundler/config/BundlerModule'
+import { BundlerPlugin, createBundlerPlugin } from '@tarojs/runner-utils/bundler/config/BundlerPlugin'
+import { getH5DevServerOptions } from '@tarojs/runner-utils/bundler/devServer'
+import { runH5Build } from '@tarojs/runner-utils/bundler/runner'
 import MiniSplitChunksPlugin from '@tarojs/webpack5-runner/dist/plugins/MiniSplitChunksPlugin'
 import { WebpackModule } from '@tarojs/webpack5-runner/dist/webpack/WebpackModule'
 import WebpackPlugin from '@tarojs/webpack5-runner/dist/webpack/WebpackPlugin'
@@ -73,6 +77,9 @@ describe('shared bundler compatibility', () => {
       fs.copyFileSync(path.join(runnerUtilsRoot, 'package.json'), path.join(pkgDir, 'package.json'))
       fs.cpSync(path.join(runnerUtilsRoot, 'dist'), path.join(pkgDir, 'dist'), { recursive: true })
 
+      // 模板由各 runner 自带（getTemplateDir 为抽象方法），共享层不发布模板
+      expect(fs.existsSync(path.join(pkgDir, 'dist', 'template'))).toBe(false)
+
       const env = { ...process.env }
       delete env.NODE_PATH
       const nodeRes = spawnSync(process.execPath, ['-e', [
@@ -95,9 +102,12 @@ describe('shared bundler compatibility', () => {
       const checkFile = path.join(tmpDir, 'check.ts')
       fs.writeFileSync(checkFile, [
         "import * as rootPkg from '@tarojs/runner-utils'",
+        "import { BundlerModule as RuntimeModule } from '@tarojs/runner-utils/bundler/config/BundlerModule'",
+        "import { BundlerPlugin as RuntimePlugin } from '@tarojs/runner-utils/bundler/config/BundlerPlugin'",
         "import type { BundlerModule as M1 } from '@tarojs/runner-utils/bundler/config/BundlerModule'",
         "import type { BundlerModule as M2 } from '@tarojs/runner-utils/bundler/config/BundlerModule.js'",
         "import type { BundlerModule as M3 } from '@tarojs/runner-utils/bundler/config/BundlerModule.d.ts'",
+        'export const runtimeCheck = [RuntimeModule, RuntimePlugin, RuntimeModule.getLoader, RuntimePlugin.getPlugin]',
         'export type Check = [typeof rootPkg, M1, M2, M3]',
       ].join('\n'))
 
@@ -225,5 +235,118 @@ describe('shared bundler compatibility', () => {
         superApplySpy.mockRestore()
       }
     })
+  })
+
+  test('exports BundlerModule and BundlerPlugin as runtime classes', () => {
+    expect(typeof BundlerModule).toBe('function')
+    expect(typeof BundlerModule.getLoader).toBe('function')
+    expect(typeof BundlerPlugin).toBe('function')
+    expect(typeof BundlerPlugin.getPlugin).toBe('function')
+  })
+
+  test('supports legacy options in createBundlerModule and createBundlerPlugin', () => {
+    const FakeExtractPlugin = { loader: '/fake/extract-loader.js' }
+    const FakeCopyPlugin = class FakeCopy {}
+    const FakeBarPlugin = class FakeBar {}
+    const FakeDefinePlugin = class FakeDefine {}
+
+    const CustomModule = createBundlerModule({
+      resolveLoader: id => `/resolved/${id}`,
+      loadModule: id => (id === 'mini-css-extract-plugin' ? FakeExtractPlugin : {}),
+    })
+    expect(CustomModule.getLoader('css-loader').loader).toBe('/resolved/css-loader')
+    expect(CustomModule.getExtractCSSLoader()).toEqual({ loader: '/fake/extract-loader.js' })
+
+    const CustomPlugin = createBundlerPlugin({
+      bundler: { DefinePlugin: FakeDefinePlugin, ProvidePlugin: FakeDefinePlugin },
+      loadModule: id => {
+        if (id === 'copy-webpack-plugin') return FakeCopyPlugin
+        if (id === 'mini-css-extract-plugin') return FakeExtractPlugin
+        return {}
+      },
+      webpackBarPluginClass: FakeBarPlugin,
+    })
+    expect(CustomPlugin.getMiniCssExtractPlugin({}).plugin).toBe(FakeExtractPlugin)
+    expect(CustomPlugin.getWebpackBarPlugin({}).plugin).toBe(FakeBarPlugin)
+    expect(CustomPlugin.getDefinePlugin([{ A: '1' }]).plugin).toBe(FakeDefinePlugin)
+  })
+
+  test('supports legacy boolean 3rd argument in getH5DevServerOptions', async () => {
+    const appPath = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-runner-utils-compat-'))
+    try {
+      fs.mkdirSync(path.join(appPath, 'src'), { recursive: true })
+      fs.writeFileSync(path.join(appPath, 'src', 'app.config.js'), 'export default { pages: [] }\n')
+
+      const opts = await getH5DevServerOptions(appPath, {
+        sourceRoot: 'src',
+        outputRoot: 'dist',
+        publicPath: '/',
+        devServer: {
+          host: '127.0.0.1',
+          port: 10087,
+          https: true,
+        },
+      } as any, true)
+
+      expect(opts.server).toBe('https')
+      expect(opts.https).toBeUndefined()
+    } finally {
+      fs.rmSync(appPath, { recursive: true, force: true })
+    }
+  })
+
+  test('allows calling runH5Build in watch mode without adapter and defaults to webpack https option', async () => {
+    const appPath = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-runner-utils-compat-'))
+    try {
+      fs.mkdirSync(path.join(appPath, 'src'), { recursive: true })
+      fs.writeFileSync(path.join(appPath, 'src', 'app.config.js'), 'export default { pages: [] }\n')
+
+      let capturedDevServerOptions: Record<string, any> | undefined
+      const createCompiler = jest.fn(() => ({
+        hooks: {
+          emit: { tapAsync: jest.fn() },
+          done: { tap: jest.fn() },
+          failed: { tap: jest.fn() },
+          beforeCompile: { tap: jest.fn() },
+          invalid: { tap: jest.fn() },
+        },
+      }))
+      const startCallback = jest.fn((cb: () => void) => cb())
+      const createDevServer = jest.fn((devServerOptions: Record<string, any>) => {
+        capturedDevServerOptions = devServerOptions
+        return { startCallback }
+      })
+
+      await runH5Build({
+        appPath,
+        config: {
+          isWatch: true,
+          entry: { app: ['./src/app.ts'] },
+          sourceRoot: 'src',
+          outputRoot: 'dist',
+          publicPath: '/',
+          devServer: {
+            host: '127.0.0.1',
+            port: 10086,
+            open: false,
+          },
+        } as any,
+        bundlerConfig: {
+          output: { path: path.join(appPath, 'dist'), publicPath: '/' },
+          devServer: {},
+        },
+        isBuildNativeComp: false,
+        createCompiler,
+        createDevServer,
+      })
+
+      expect(createCompiler).toHaveBeenCalledTimes(1)
+      expect(createDevServer).toHaveBeenCalledTimes(1)
+      expect(startCallback).toHaveBeenCalledTimes(1)
+      expect(capturedDevServerOptions?.https).toBe(false)
+      expect(capturedDevServerOptions?.server).toBeUndefined()
+    } finally {
+      fs.rmSync(appPath, { recursive: true, force: true })
+    }
   })
 })
