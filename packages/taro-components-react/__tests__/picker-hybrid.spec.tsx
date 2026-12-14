@@ -221,6 +221,42 @@ it('shares a pending registration even if the last Picker closes before it compl
   expect(registrations('listenScreenChange')).toBe(1)
 })
 
+it('retries a timed-out listener on the next open and ignores its late failure', async () => {
+  let rejectOld: (error: Error) => void
+  bridge.mockResolvedValueOnce({ status: '0', data: { isFoldable: true } })
+    .mockImplementationOnce(() => new Promise((_resolve, reject) => { rejectOld = reject }))
+  const view = open()
+  await flush()
+  act(() => view.ref.current!.hidePicker())
+  act(() => jest.advanceTimersByTime(1600))
+  expect(registrations('listenFoldScreenChange')).toBe(1)
+  act(() => view.ref.current!.showPicker())
+  await flush()
+  expect(registrations('listenFoldScreenChange')).toBe(2)
+
+  rejectOld!(new Error('late failure'))
+  await flush()
+  act(() => view.ref.current!.hidePicker())
+  act(() => view.ref.current!.showPicker())
+  await flush()
+  expect(registrations('listenFoldScreenChange')).toBe(2)
+  expect(registrations('listenScreenChange')).toBe(1)
+})
+
+it('does not render the previous Hybrid viewport while reopening before confirmation', async () => {
+  const view = open()
+  await flush()
+  act(() => view.ref.current!.hidePicker())
+  size(390, 700)
+  mockViewProps.length = 0
+  bridge.mockImplementationOnce(() => new Promise(() => {}))
+  act(() => view.ref.current!.showPicker())
+  const overlay = mockViewProps.find(p => p.className?.startsWith('taro-picker__overlay'))
+  expect(overlay).toBeDefined()
+  expect(overlay.style?.width).toBeUndefined()
+  expect(safeProps()).toBeUndefined()
+})
+
 it.each(['throw', 'reject', 'status'])('retries only the failed native registration after %s', async mode => {
   bridge.mockResolvedValueOnce({ status: '0', data: { isFoldable: true } })
     .mockImplementationOnce(() => {
@@ -283,9 +319,9 @@ it('recovers on another Picker opening but does not restart endless polling in o
   delete (window as any).jmfe
   const first = open()
   await act(async () => { jest.advanceTimersByTime(1000); await Promise.resolve() })
-  const timers = jest.getTimerCount()
+  expect(jest.getTimerCount()).toBe(0)
   for (let i = 0; i < 5; i++) act(() => window.dispatchEvent(new Event('resize')))
-  expect(jest.getTimerCount()).toBe(timers)
+  expect(jest.getTimerCount()).toBe(0)
   ;(window as any).jmfe = { callNative: bridge }
   const second = open()
   await flush()
@@ -390,6 +426,7 @@ it('does not consume a newer queued event when an old timed-out probe rejects', 
   expect(bridge).toHaveBeenCalledTimes(2)
   await act(async () => { newFailure(new Error('current failure')); await Promise.resolve() })
   await flush()
+  expect(registrations('isFoldable')).toBe(3)
   size(390, 700)
   act(() => window.dispatchEvent(new Event('resize')))
   expect((view.container.querySelector('.taro-picker__overlay') as HTMLElement).style.width).toBe('390px')

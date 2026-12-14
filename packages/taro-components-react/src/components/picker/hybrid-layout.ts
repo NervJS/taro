@@ -26,6 +26,7 @@ interface SharedViewportState {
 
 // 独立组件产物会分别打包此模块，状态必须按同一个 WebView 共享。
 const SHARED_KEY = '__TARO_PICKER_HYBRID_VIEWPORT__'
+const BRIDGE_TIMEOUT = 1500
 function getSharedState(): SharedViewportState {
   const host = window as unknown as Record<
   string,
@@ -52,11 +53,21 @@ async function registerNativeListener(state: SharedViewportState, bridge: Bridge
   const registered = state.nativeListeners ??= new Set<string>()
   if (registered.has(method)) return
   registered.add(method)
+  let expired = false
+  const timer = setTimeout(() => {
+    expired = true
+    registered.delete(method)
+  }, BRIDGE_TIMEOUT)
   try {
     const result = await bridge.callNative('JDHybridScreenPlugin', method, {}, '0')
     if (result?.status === '0') return
-  } catch { /* 老宿主缺部分监听时仍使用 DOM resize。 */ }
-  registered.delete(method)
+  } catch {
+    // 老宿主缺部分监听时仍使用 DOM resize。
+  } finally {
+    clearTimeout(timer)
+  }
+  // 已超时的请求晚到时，不能删除后续订阅的新注册。
+  if (!expired) registered.delete(method)
 }
 
 function start(state: SharedViewportState) {
@@ -126,7 +137,7 @@ function start(state: SharedViewportState) {
       requestId += 1
       probing = false
       retryAfterFailure()
-    }, 1500)
+    }, BRIDGE_TIMEOUT)
     const finish = () => {
       if (disposed || id !== requestId) return false
       clearTimeout(requestTimer)
@@ -207,7 +218,10 @@ export function subscribeHybridPickerViewport(listener: Listener): () => void {
 export function useHybridPickerViewport(active: boolean): HybridPickerViewport | null {
   const [viewport, setViewport] = React.useState<HybridPickerViewport | null>(null)
   React.useEffect(() => {
-    if (!active) return
+    if (!active) {
+      setViewport(null)
+      return
+    }
     return subscribeHybridPickerViewport(setViewport)
   }, [active])
   return viewport
