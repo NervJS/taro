@@ -55,7 +55,13 @@ beforeEach(() => {
   bridge = jest.fn((_plugin, method) => Promise.resolve({ status: '0', data: method === 'isFoldable' ? { isFoldable: true } : {} }))
   ;(window as any).jmfe = { callNative: bridge }
 })
-afterEach(() => { cleanup(); delete (window as any).jmfe; jest.useRealTimers(); process.env.TARO_ENV = 'h5' })
+afterEach(() => {
+  cleanup()
+  delete (window as any).jmfe
+  delete (window as any).__TARO_PICKER_HYBRID_VIEWPORT__
+  jest.useRealTimers()
+  process.env.TARO_ENV = 'h5'
+})
 
 it('adapts the actual Taro Picker only while open, with CSS-safe spacing replacing native spacing', async () => {
   const ref = React.createRef<PickerRef>()
@@ -173,6 +179,68 @@ it('shares bridge initialization across Pickers and removes local listeners when
   act(() => second.ref.current!.hidePicker())
   events.forEach(([event, handler]) => expect(remove).toHaveBeenCalledWith(event, handler))
   add.mockRestore(); remove.mockRestore()
+})
+
+function registrations(method: string) {
+  return bridge.mock.calls.filter(call => call[1] === method).length
+}
+
+it('reuses native listeners across close, reopen and alternating Pickers in one WebView', async () => {
+  const first = open()
+  await flush()
+  act(() => first.ref.current!.hidePicker())
+  act(() => first.ref.current!.showPicker())
+  await flush()
+  const second = open()
+  await flush()
+  act(() => first.ref.current!.hidePicker())
+  act(() => second.ref.current!.hidePicker())
+  act(() => second.ref.current!.showPicker())
+  await flush()
+
+  expect(registrations('isFoldable')).toBe(3)
+  expect(registrations('listenFoldScreenChange')).toBe(1)
+  expect(registrations('listenScreenChange')).toBe(1)
+  size(420, 700)
+  act(() => window.dispatchEvent(new Event('onFoldScreenChanged')))
+  expect((second.container.querySelector('.taro-picker__overlay') as HTMLElement).style.width).toBe('420px')
+})
+
+it('shares a pending registration even if the last Picker closes before it completes', async () => {
+  let finish: (value: unknown) => void
+  bridge.mockResolvedValueOnce({ status: '0', data: { isFoldable: true } })
+    .mockImplementationOnce(() => new Promise(resolve => { finish = resolve }))
+  const view = open()
+  await flush()
+  act(() => view.ref.current!.hidePicker())
+  act(() => view.ref.current!.showPicker())
+  await flush()
+  expect(registrations('listenFoldScreenChange')).toBe(1)
+  finish!({ status: '0' })
+  await flush()
+  expect(registrations('listenScreenChange')).toBe(1)
+})
+
+it.each(['throw', 'reject', 'status'])('retries only the failed native registration after %s', async mode => {
+  bridge.mockResolvedValueOnce({ status: '0', data: { isFoldable: true } })
+    .mockImplementationOnce(() => {
+      if (mode === 'throw') throw new Error('unsupported')
+      if (mode === 'reject') return Promise.reject(new Error('registration failed'))
+      return Promise.resolve({ status: '1' })
+    })
+  const first = open()
+  await flush()
+  const second = open()
+  await flush()
+  expect(registrations('listenFoldScreenChange')).toBe(2)
+  expect(registrations('listenScreenChange')).toBe(1)
+
+  act(() => first.ref.current!.hidePicker())
+  act(() => second.ref.current!.hidePicker())
+  act(() => first.ref.current!.showPicker())
+  await flush()
+  expect(registrations('listenFoldScreenChange')).toBe(2)
+  expect(registrations('listenScreenChange')).toBe(1)
 })
 
 it.each([false, true])('ignores late isFoldable completion after closing/timeout (timeout=%s)', async (timeout) => {

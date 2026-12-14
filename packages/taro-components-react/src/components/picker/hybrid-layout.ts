@@ -18,6 +18,7 @@ type Bridge = {
 
 interface SharedViewportState {
   listeners: Set<Listener>
+  nativeListeners?: Set<string>
   viewport: HybridPickerViewport | null
   stop?: () => void
   refresh?: () => void
@@ -44,6 +45,18 @@ function publish(state: SharedViewportState, next: HybridPickerViewport | null) 
   ) { return }
   state.viewport = next
   listeners.forEach((listener) => listener(next))
+}
+
+// 宿主没有停止监听的接口。跨订阅周期保留成功和在途的注册，只重试失败的方法。
+async function registerNativeListener(state: SharedViewportState, bridge: Bridge, method: string) {
+  const registered = state.nativeListeners ??= new Set<string>()
+  if (registered.has(method)) return
+  registered.add(method)
+  try {
+    const result = await bridge.callNative('JDHybridScreenPlugin', method, {}, '0')
+    if (result?.status === '0') return
+  } catch { /* 老宿主缺部分监听时仍使用 DOM resize。 */ }
+  registered.delete(method)
 }
 
 function start(state: SharedViewportState) {
@@ -139,13 +152,13 @@ function start(state: SharedViewportState) {
           }
           confirmed = true
           retryPending = false
-          update()
-          // 本地事件已订阅。文档没有停止 native 监听的 API，不臆造关闭桥。
-          for (const method of ['listenFoldScreenChange', 'listenScreenChange']) {
-            try {
-              Promise.resolve(bridge.callNative('JDHybridScreenPlugin', method, {}, '0')).catch(() => {})
-            } catch { /* 老宿主缺部分监听时仍使用 DOM resize。 */ }
+          // 仅新订阅触发重试，避免 resize 等高频事件反复调用失败的桥。
+          state.refresh = () => {
+            registerNativeListener(state, bridge, 'listenFoldScreenChange')
+            registerNativeListener(state, bridge, 'listenScreenChange')
+            update()
           }
+          state.refresh()
         })
         .catch(() => {
           if (finish()) retryAfterFailure()
