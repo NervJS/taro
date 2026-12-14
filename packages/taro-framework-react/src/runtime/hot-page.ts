@@ -80,9 +80,19 @@ export function createHotPageConfig (component: Page, path: string, data: Record
         loaded.current = true
         const visible = Current.page === context.page && context.showOptions !== undefined
         runWithPage(context, () => {
-          safeExecute(tid, ON_LOAD, context.page.$taroParams)
-          if (visible) {
-            safeExecute(tid, ON_SHOW, context.showOptions)
+          try {
+            safeExecute(tid, ON_LOAD, context.page.$taroParams)
+            if (visible) {
+              safeExecute(tid, ON_SHOW, context.showOptions)
+            }
+          } catch (error) {
+            // effect 抛错后不会注册清理函数，须在子组件的 Hook 解绑前清理本次订阅。
+            try {
+              safeExecute(tid, 'onUnload')
+            } catch (unloadError) {
+              console.error(unloadError)
+            }
+            throw error
           }
         })
       }

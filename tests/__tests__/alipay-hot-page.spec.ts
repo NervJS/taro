@@ -289,6 +289,59 @@ test('unsubscribes each replaced page before loading the next one and unloads th
   }
 })
 
+test.each([
+  { hook: 'useLoad', unloadFails: false },
+  { hook: 'useDidShow', unloadFails: false },
+  { hook: 'useLoad', unloadFails: true }
+])('cleans up when $hook throws during a hot update (unloadFails=$unloadFails)', async ({ hook, unloadFails }) => {
+  const failure = new Error(hook)
+  const unloadError = new Error('unload failed')
+  const refresh = jest.fn()
+  const unload = jest.fn()
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+  const error = jest.spyOn(console, 'error').mockImplementation(() => {})
+
+  // A failing replacement must release subscriptions before React detaches its hooks.
+  function BrokenPage () {
+    useLoad(() => {
+      eventCenter.on('refreshOrder', refresh)
+      if (hook === 'useLoad') {
+        throw failure
+      }
+    })
+    useDidShow(() => { throw failure })
+    useUnload(() => {
+      eventCenter.off('refreshOrder', refresh)
+      unload()
+      if (unloadFails) {
+        throw unloadError
+      }
+    })
+    return null
+  }
+
+  const page = mountPage(() => 'initial')
+  try {
+    await page.show()
+    page.update(BrokenPage)
+    expect(warn).toHaveBeenCalledWith(failure)
+    if (unloadFails) {
+      expect(error).toHaveBeenCalledWith(unloadError)
+    }
+    eventCenter.trigger('refreshOrder')
+    expect(refresh).not.toHaveBeenCalled()
+    page.update(() => 'fixed')
+    expect(page.container.textContent).toBe('fixed')
+    page.unload()
+    expect(unload).toHaveBeenCalledTimes(1)
+  } finally {
+    eventCenter.off('refreshOrder', refresh)
+    page.unmount()
+    warn.mockRestore()
+    error.mockRestore()
+  }
+})
+
 test('pairs load and unload once per version under StrictMode, including class pages', () => {
   const calls = jest.fn()
   function First () {
