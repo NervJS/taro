@@ -172,6 +172,19 @@ describe.each([
     }
   })
 
+  test('should keep a reference added after the components were collected when it is not in a node_modules directory', () => {
+    // a native component copied as is (e.g. by copy.patterns), in a folder whose name only contains node_modules
+    const ref = '../../my_node_modules_backup/button/index'
+    addComponent('src/my_node_modules_backup/button')
+    addPage('home', {})
+
+    const { pageConfigs } = build(['home'], {}, plugin => {
+      plugin.filesConfig[plugin.getConfigFilePath('pages/home/index')].content.usingComponents.button = ref
+    })
+
+    expect(pageConfigs.home.usingComponents.button).toBe(ref)
+  })
+
   // HarmonyPlugin has no skipProcessUsingComponents option
   ;(name === 'MiniPlugin' ? test : test.skip)('should keep the reference when skipProcessUsingComponents is on', () => {
     addComponent('node_modules_backup/button')
