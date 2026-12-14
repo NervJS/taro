@@ -22,19 +22,34 @@ function importExtractedStyles () {
 }
 
 function preserveStyles () {
+  const stylesheets = new Set()
   return {
     name: 'preserve-styles',
+    buildStart () {
+      // Cached importers skip resolveId, but watch files must be registered on every build.
+      for (const id of stylesheets) this.addWatchFile(id)
+    },
     resolveId (source, importer) {
       if (!importer || !source.startsWith('.') || !source.endsWith('.css')) return null
 
-      const stylesheet = path.resolve(path.dirname(importer), source)
-      this.addWatchFile(stylesheet)
-      this.emitFile({
-        type: 'asset',
-        fileName: path.relative('src', stylesheet).split(path.sep).join('/'),
-        source: readFileSync(stylesheet),
-      })
-      return { id: stylesheet, external: 'relative' }
+      const id = path.resolve(path.dirname(importer), source)
+      stylesheets.add(id)
+      this.addWatchFile(id)
+      return { id, external: 'relative' }
+    },
+    buildEnd (error) {
+      if (error) return
+      for (const id of stylesheets) {
+        if (!this.getModuleInfo(id)) {
+          stylesheets.delete(id)
+          continue
+        }
+        this.emitFile({
+          type: 'asset',
+          fileName: path.relative('src', id).split(path.sep).join('/'),
+          source: readFileSync(id),
+        })
+      }
     },
   }
 }

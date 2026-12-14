@@ -23,6 +23,7 @@
     "clean": "rimraf ./dist",
     "dev": "pnpm run build -w",
     "test": "jest",
+    "test:build": "pnpm run build && node --test __tests__/water-flow-build.test.mjs",
     "test:ci": "jest --ci --runInBand"
   },
   "keywords": [],
