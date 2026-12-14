@@ -171,6 +171,21 @@ describe('DOM', () => {
   })
 
   describe('element', () => {
+    test('textContent 赋值不无限递归，行为与 TaroNode 一致', () => {
+      const node = document.createElement('div')
+      const child = document.createElement('span')
+      node.appendChild(child)
+      // TaroElement 的 setter 委托给父类：无论运行环境如何解析 super，
+      // 都不应递归回自身（#19756：super.textContent 在部分小程序运行时
+      // 解析回了 TaroElement 自己的 setter，启动即 RangeError）
+      expect(() => { node.textContent = 'hello' }).not.toThrow()
+      expect(node.childNodes.length).toBe(1)
+      expect(node.firstChild?.textContent).toBe('hello')
+      // 置空走 TaroNode 的清空分支
+      node.textContent = ''
+      expect(node.childNodes.length).toBe(0)
+    })
+
     test('tagName 是大写', () => {
       const node = document.createElement('div')
       expect(node.tagName).toBe('DIV')

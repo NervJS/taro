@@ -108,7 +108,12 @@ export class TaroElement extends TaroNode {
   }
 
   public set textContent (text: string) {
-    super.textContent = text
+    // super.textContent resolves back to this setter in some mini-program
+    // runtimes (Alipay: #19756), recursing until a RangeError kills the
+    // app at launch. Invoke TaroNode's accessor directly so the behaviour
+    // does not depend on how the runtime resolves super on transpiled
+    // classes.
+    Reflect.getOwnPropertyDescriptor(TaroNode.prototype, 'textContent')?.set?.call(this, text)
   }
 
   public hasAttribute (qualifiedName: string): boolean {
