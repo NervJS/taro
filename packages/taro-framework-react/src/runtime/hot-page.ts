@@ -1,7 +1,8 @@
-import { createPageConfig, Current, ON_LOAD, ON_SHOW, safeExecute } from '@tarojs/runtime'
+import { createPageConfig, Current, getPageInstance, ON_LOAD, ON_SHOW, safeExecute } from '@tarojs/runtime'
+import { hooks } from '@tarojs/shared'
 
 import { getRouterContext, reactMeta } from './react-meta'
-import { isClassComponent } from './utils'
+import { ensureIsArray, isClassComponent } from './utils'
 
 import type { PageConfig, PageContext, PageInstance, PageProps } from '@tarojs/runtime'
 import type React from 'react'
@@ -28,6 +29,25 @@ function runWithPage (context: PageContext, run: () => void) {
   } finally {
     Current.page = page
     Current.router = router
+  }
+}
+
+// 热替换时逐个清理旧订阅，避免一个卸载回调抛错中断后续清理或卸载新组件。
+function unloadHotPage (tid: string) {
+  const instance = getPageInstance(tid)
+  if (!instance) {
+    return
+  }
+  const handlers = hooks.call('getLifecycle', instance, 'onUnload')
+  if (!handlers) {
+    return
+  }
+  for (const handler of ensureIsArray(handlers)) {
+    try {
+      handler.call(instance)
+    } catch (error) {
+      console.error(error)
+    }
   }
 }
 
@@ -87,11 +107,7 @@ export function createHotPageConfig (component: Page, path: string, data: Record
             }
           } catch (error) {
             // effect 抛错后不会注册清理函数，须在子组件的 Hook 解绑前清理本次订阅。
-            try {
-              safeExecute(tid, 'onUnload')
-            } catch (unloadError) {
-              console.error(unloadError)
-            }
+            unloadHotPage(tid)
             throw error
           }
         })
@@ -100,7 +116,7 @@ export function createHotPageConfig (component: Page, path: string, data: Record
         // 跳过 StrictMode 的模拟卸载。原生退出时上下文已移除。
         const previous = contexts.get(tid)
         if (previous && mountedVersion !== version) {
-          runWithPage(previous, () => safeExecute(tid, 'onUnload'))
+          runWithPage(previous, () => unloadHotPage(tid))
         }
       }
     }, [])

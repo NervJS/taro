@@ -253,9 +253,12 @@ test('keeps the hidden page router and restores the foreground context after a h
   }
 })
 
-test('unsubscribes each replaced page before loading the next one and unloads the last page once', () => {
+test.each([false, true])('unsubscribes each replaced page and unloads the last page once (old unload throws: %s)', unloadFails => {
+  const failure = new Error('old unload failed')
+  const error = jest.spyOn(console, 'error').mockImplementation(() => {})
   const refresh = jest.fn()
   const lifecycle = jest.fn()
+  // Each version subscribes before the next replacement.
   const createPage = (version: string) => function Order () {
     const onRefresh = React.useCallback(() => refresh(version), [])
     useLoad(() => {
@@ -263,16 +266,25 @@ test('unsubscribes each replaced page before loading the next one and unloads th
       eventCenter.on('refreshOrder', onRefresh)
     })
     useUnload(() => {
+      if (unloadFails && version === 'v2') {
+        throw failure
+      }
+    })
+    useUnload(() => {
       lifecycle('unload', version)
       eventCenter.off('refreshOrder', onRefresh)
     })
-    return null
+    return version
   }
 
   const page = mountPage(createPage('v1'))
   try {
     page.update(createPage('v2'))
     page.update(createPage('v3'))
+    expect(page.container.textContent).toBe('v3')
+    if (unloadFails) {
+      expect(error).toHaveBeenCalledWith(failure)
+    }
     eventCenter.trigger('refreshOrder')
     expect(refresh.mock.calls).toEqual([['v3']])
     page.unload()
@@ -286,6 +298,7 @@ test('unsubscribes each replaced page before loading the next one and unloads th
   } finally {
     eventCenter.off('refreshOrder')
     page.unmount()
+    error.mockRestore()
   }
 })
 
@@ -295,6 +308,7 @@ test.each([
   { hook: 'useLoad', unloadFails: true }
 ])('cleans up when $hook throws during a hot update (unloadFails=$unloadFails)', async ({ hook, unloadFails }) => {
   const failure = new Error(hook)
+  const firstError = new Error('first unload failed')
   const unloadError = new Error('unload failed')
   const refresh = jest.fn()
   const unload = jest.fn()
@@ -311,6 +325,11 @@ test.each([
     })
     useDidShow(() => { throw failure })
     useUnload(() => {
+      if (unloadFails) {
+        throw firstError
+      }
+    })
+    useUnload(() => {
       eventCenter.off('refreshOrder', refresh)
       unload()
       if (unloadFails) {
@@ -326,6 +345,7 @@ test.each([
     page.update(BrokenPage)
     expect(warn).toHaveBeenCalledWith(failure)
     if (unloadFails) {
+      expect(error).toHaveBeenCalledWith(firstError)
       expect(error).toHaveBeenCalledWith(unloadError)
     }
     eventCenter.trigger('refreshOrder')
