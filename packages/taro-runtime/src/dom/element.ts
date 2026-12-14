@@ -108,7 +108,9 @@ export class TaroElement extends TaroNode {
   }
 
   public set textContent (text: string) {
-    super.textContent = text
+    // 不通过 super 赋值调用父类 setter：babel loose 模式下会编译成自身赋值，导致无限递归
+    const setter = Object.getOwnPropertyDescriptor(TaroNode.prototype, 'textContent')!.set!
+    setter.call(this, text)
   }
 
   public hasAttribute (qualifiedName: string): boolean {
