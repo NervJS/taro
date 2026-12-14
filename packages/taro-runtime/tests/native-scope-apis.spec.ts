@@ -393,11 +393,16 @@ describe('weapp native scope API adaptation', () => {
     expect(getScope).not.toHaveBeenCalled()
   })
 
-  test('a React native child can retry a scope API after its wrapper mounts', () => {
+  test.each([false, true])('a React native child resolves its scope only while mounted (instance.node=%s)', exposeNode => {
     const { taro, native } = makeApis()
     const ref = React.createRef<TaroElement>()
     const createContext = () => taro.createCanvasContext('target', ref.current)
+    let exposeRef = exposeNode
     class Child extends React.Component {
+      get node () {
+        return exposeRef ? ref.current : undefined
+      }
+
       componentDidMount () {
         expect(createContext).toThrow(/scope/i)
       }
@@ -414,11 +419,17 @@ describe('weapp native scope API adaptation', () => {
     config.created.call(ctx)
     try {
       config.attached.call(ctx)
+      const retained = ref.current!
       createContext()
       expect(native.createCanvasContext).toHaveBeenCalledOnce()
       expect(native.createCanvasContext).toHaveBeenCalledWith('target', ctx)
-    } finally {
+
+      exposeRef = false
       config.detached.call(ctx)
+      expect(retained.ctx).toBeFalsy()
+      expect(() => taro.createCanvasContext('target', retained)).toThrow(/scope/i)
+      expect(native.createCanvasContext).toHaveBeenCalledOnce()
+    } finally {
       TaroRenderer.unmountComponentAtNode(document.getElementById('app')!)
     }
   })

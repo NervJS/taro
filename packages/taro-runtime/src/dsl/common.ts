@@ -349,9 +349,10 @@ export function createComponentConfig (component: React.ComponentClass, componen
     [DETACHED] () {
       const path = getPath(id, { id: this.pageIdCache })
 
-      const componentElement = componentRoots.get(this)
-      componentRoots.delete(this)
       Current.app!.unmount!(path, () => {
+        // The mount callback may have run after detach was queued.
+        const componentElement = componentRoots.get(this)
+        componentRoots.delete(this)
         instances.delete(path)
         if (componentElement) {
           componentElement.ctx = null

@@ -261,6 +261,27 @@ describe.each(['weapp', 'jd'])('nearest ctx cache in %s', env => {
     expect(component.text._scope).toBeNull()
   })
 
+  test('clears the root when detach is queued before the mount callback runs', () => {
+    const component = createStandaloneComponent()
+    const callbacks: Array<() => void> = []
+    component.mount.mockImplementationOnce((_component, path, callback) => {
+      component.root.id = path
+      callbacks.push(callback)
+    })
+    component.unmount.mockImplementationOnce((_path, callback) => callbacks.push(callback))
+
+    component.attach()
+    component.detach()
+    const [finishMount, finishUnmount] = callbacks
+    finishMount()
+    expect(component.child._scope).toBe(component.ctx)
+    const epoch = component.root.nearestCtxEpoch
+    finishUnmount()
+    expect(component.root.ctx).toBeNull()
+    expect(component.root.nearestCtxEpoch).toBe(epoch + 1)
+    expect(component.child._scope).toBeNull()
+  })
+
   test('detaching one instance only invalidates its own root when the config is shared', () => {
     const config = createComponentConfig(class {} as any)
     const first = createStandaloneComponent(config)
