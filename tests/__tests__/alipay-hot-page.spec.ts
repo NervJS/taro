@@ -4,10 +4,12 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 
 import { createReactApp } from '../../packages/taro-framework-react/src/runtime/connect'
-import { useDidShow } from '../../packages/taro-framework-react/src/runtime/hooks'
+import { useDidShow, useLoad } from '../../packages/taro-framework-react/src/runtime/hooks'
 import { createHotPageConfig } from '../../packages/taro-framework-react/src/runtime/hot-page'
 import { reactMeta } from '../../packages/taro-framework-react/src/runtime/react-meta'
-import { Current, getPageInstance, removePageInstance, safeExecute } from '../../packages/taro-runtime'
+import { Current, document as taroDocument, getPageInstance, removePageInstance, safeExecute, TaroRootElement } from '../../packages/taro-runtime'
+
+import type { MpInstance } from '../../packages/taro-runtime'
 
 jest.mock('../../packages/taro-runtime/src/dom-external', () => ({}))
 jest.mock('../../packages/taro-runtime', () => {
@@ -110,7 +112,7 @@ function mountPage (Page) {
   const root = createRoot(container)
   const register = component => createHotPageConfig(component, 'index', {}, {}, runtime)
   const original = register(Page)
-  const id = 'index?stamp=1'
+  const instance = {} as MpInstance
   // Use a DOM host element for the mini-program renderer's root tag in jsdom.
   const react = {
     ...React,
@@ -119,23 +121,81 @@ function mountPage (Page) {
   class App extends React.Component<React.PropsWithChildren> {
     render () { return this.props.children }
   }
-  const app = flushSync(() => createReactApp(App, react, { createRoot: () => root }, {}))
-  flushSync(() => app.mount!((original as any).component, id, () => {}))
+  flushSync(() => createReactApp(App, react, { createRoot: () => root }, {}))
+  // Let the native onLoad bind the page context to the mini-program root.
+  const pageRoot = new TaroRootElement()
+  pageRoot.performUpdate = jest.fn()
+  const lookup = jest.spyOn(taroDocument, 'getElementById').mockReturnValue(pageRoot)
+  flushSync(() => original.onLoad!.call(instance, { orderId: '42' }))
+  const id = instance.$taroPath
   return {
     container,
     id,
+    onLoad: original.onLoad,
     update (next) {
       flushSync(() => {
         expect(register(next).onLoad).toBe(original.onLoad)
       })
     },
     unmount () {
+      lookup.mockRestore()
       root.unmount()
       removePageInstance(id)
-      Current.app = null
+      Current.app = Current.page = Current.router = null
     }
   }
 }
+
+test('restores useLoad data after replacing a mounted page without another native onLoad', () => {
+  const load = jest.fn()
+  const createPage = (version: string) => function Index () {
+    const [title, setTitle] = React.useState('')
+    useLoad(params => {
+      load(version, params)
+      setTitle('订单详情')
+    })
+    return React.createElement('span', { className: version }, title)
+  }
+
+  const page = mountPage(createPage('v1'))
+  try {
+    expect(page.container.innerHTML).toContain('<span class="v1">订单详情</span>')
+    // The page being updated may no longer be the current page.
+    Current.page = null
+    Current.router = null
+    const updated = createPage('v2')
+    page.update(updated)
+    expect(page.container.innerHTML).toContain('<span class="v2">订单详情</span>')
+    page.update(updated)
+    expect(page.onLoad).toHaveBeenCalledTimes(1)
+    expect(load.mock.calls).toEqual([
+      ['v1', expect.objectContaining({ orderId: '42' })],
+      ['v2', expect.objectContaining({ orderId: '42' })]
+    ])
+  } finally {
+    page.unmount()
+  }
+})
+
+test('uses the latest config for new instances without changing an already loaded page', () => {
+  const runtime = {}
+  const Page = () => null
+  const register = config => createHotPageConfig(Page, 'index', {}, config, runtime)
+  const first: Partial<MpInstance> = {}
+  const second: Partial<MpInstance> = {}
+  Current.app = { mount: jest.fn() }
+  try {
+    const original = register({ navigationBarTitleText: 'old', enableShareTimeline: true })
+    original.onLoad!.call(first, {})
+    const updated = register({ navigationBarTitleText: 'new' })
+    expect(updated.onLoad).toBe(original.onLoad)
+    updated.onLoad!.call(second, {})
+    expect(second.config).toEqual({ navigationBarTitleText: 'new' })
+    expect(first.config).toEqual({ navigationBarTitleText: 'old', enableShareTimeline: true })
+  } finally {
+    Current.app = Current.page = Current.router = null
+  }
+})
 
 test('replaces the class instance before registering hooks for a function page', () => {
   const oldShow = jest.fn()

@@ -1,9 +1,9 @@
-import { createPageConfig } from '@tarojs/runtime'
+import { createPageConfig, document, ON_LOAD, safeExecute } from '@tarojs/runtime'
 
 import { reactMeta } from './react-meta'
 import { isClassComponent } from './utils'
 
-import type { PageConfig, PageInstance, PageProps } from '@tarojs/runtime'
+import type { PageConfig, PageInstance, PageProps, TaroRootElement } from '@tarojs/runtime'
 import type React from 'react'
 
 type Page = React.ComponentType<PageProps> & Pick<PageInstance, 'onShareAppMessage' | 'onShareTimeline'> & {
@@ -13,7 +13,7 @@ type Page = React.ComponentType<PageProps> & Pick<PageInstance, 'onShareAppMessa
 
 type HotPages = Map<string, {
   options: PageInstance
-  update:(component: Page) => void
+  update: (component: Page, config: PageConfig) => void
 }>
 
 // 每次注册都使用独立的配置，避免 mixins 累积，并按当前页面声明更新分享入口。
@@ -36,7 +36,7 @@ export function createHotPageConfig (component: Page, path: string, data: Record
   const hotPages: HotPages = runtime[key] ||= new Map()
   const page = hotPages.get(path)
   if (page) {
-    page.update(component)
+    page.update(component, config)
     return getPageOptions(page.options, component, config)
   }
 
@@ -50,6 +50,20 @@ export function createHotPageConfig (component: Page, path: string, data: Record
   function HotPage (props: PageProps & { forwardedRef?: React.Ref<React.Component<PageProps>> }) {
     const { R } = reactMeta
     const PageComponent = R.useSyncExternalStore(subscribe, getSnapshot)
+    const { tid } = props
+    const lastComponent = R.useRef<Page>()
+    R.useLayoutEffect(() => {
+      if (!tid || lastComponent.current === PageComponent) {
+        return
+      }
+      lastComponent.current = PageComponent
+      // 首次挂载由原生 onLoad 分发并绑定 ctx。热替换后，等子组件注册完生命周期再用原页面参数初始化。
+      const page = document.getElementById<TaroRootElement>(tid)?.ctx
+      if (page) {
+        safeExecute(tid, ON_LOAD, page.$taroParams)
+      }
+    }, [PageComponent, tid])
+
     const refs = isClassComponent(R, PageComponent) ? { ref: props.forwardedRef } : {}
     return R.createElement(PageComponent, { ...props, ...refs })
   }
@@ -58,11 +72,12 @@ export function createHotPageConfig (component: Page, path: string, data: Record
   // 预留两个原生回调，允许热更新后再开启分享。
   HotPage.enableShareAppMessage = true
   HotPage.enableShareTimeline = true
-  const options = createPageConfig(HotPage, path, data, config)
+  const options = createPageConfig(HotPage, path, data, () => config)
   hotPages.set(path, {
     options,
-    update (next) {
+    update (next, nextConfig) {
       component = next
+      config = nextConfig
       // 本轮重试失败时新注册的订阅应等到下一次更新。
       Array.from(listeners).forEach(notify => notify())
     }

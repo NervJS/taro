@@ -90,7 +90,9 @@ export function getOnHideEventKey (path: string) {
   return path + '.' + ON_HIDE
 }
 
-export function createPageConfig (component: any, pageName?: string, data?: Record<string, unknown>, pageConfig?: PageConfig) {
+export function createPageConfig (component: any, pageName?: string, data?: Record<string, unknown>, pageConfig?: PageConfig | (() => PageConfig)) {
+  // 热更新可保留原生回调，在新页面加载时再读取当前配置。
+  const getPageConfig = () => isFunction(pageConfig) ? pageConfig() : pageConfig
   // 小程序 Page 构造器是一个傲娇小公主，不能把复杂的对象挂载到参数上
   const id = pageName ?? `taro_page_${pageId()}`
   const [
@@ -129,7 +131,7 @@ export function createPageConfig (component: any, pageName?: string, data?: Reco
       perf.start(PAGE_INIT)
 
       Current.page = this as any
-      this.config = pageConfig || {}
+      this.config = getPageConfig() || {}
 
       // this.$taroPath 是页面唯一标识
       const uniqueOptions = Object.assign({}, options, { $taroTimestamp: Date.now() })
@@ -292,7 +294,7 @@ export function createPageConfig (component: any, pageName?: string, data?: Reco
     if (component[lifecycle] ||
       component.prototype?.[lifecycle] ||
       component[lifecycle.replace(/^on/, 'enable')] ||
-      pageConfig?.[lifecycle.replace(/^on/, 'enable')]
+      getPageConfig()?.[lifecycle.replace(/^on/, 'enable')]
     ) {
       config[lifecycle] = function (...args) {
         const target = args[0]?.target
