@@ -1,0 +1,29 @@
+packages/taro-runtime/tests/nearest-ctx.spec.ts
+  s_526fb25287b779::t_0a5eacfda042a8 30,264-280
+packages/taro-runtime/README.md
+  s_526fb25287b779::t_b276612f887a09 62-65,89-91
+packages/taro-runtime/src/dsl/common.ts
+  s_526fb25287b779::t_b276612f887a09 324,335,337,352-353
+packages/taro-runtime/tests/native-scope-apis.spec.ts
+  s_526fb25287b779::t_0a5eacfda042a8 2,5,18-19,206-217,373-378,380-386,388,390-398,400
+  s_526fb25287b779::t_30539b8a75202d 389
+  s_526fb25287b779::t_47f6808fdf4356 7,379,387,399
+packages/taro-framework-react/src/runtime/connect-native.ts
+  s_526fb25287b779::t_b276612f887a09 2,65
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.7",
+  "base_commit_sha": "376a82267f00d65d56551b7f54fa8f1f2646e5ea",
+  "prompts": {},
+  "sessions": {
+    "s_526fb25287b779": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272a0-7c89-7fb0-a884-0907f15b7a15",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Muyouz <muyouz.233@gmail.com>"
+    }
+  }
+}
