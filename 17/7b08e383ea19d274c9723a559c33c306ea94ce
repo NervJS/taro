@@ -1,0 +1,23 @@
+packages/taro-components-advanced/__tests__/water-flow-build.test.mjs
+  s_526fb25287b779::t_66e333a4772a3a 1-15,21-52,56,58-65,70-74
+  s_526fb25287b779::t_cfef1cd3ac7536 16-20
+  s_526fb25287b779::t_eab02907014fa2 53-55,57
+packages/taro-components-advanced/rollup.config.mjs
+  s_526fb25287b779::t_cfef1cd3ac7536 39-41,47-52
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.5.7",
+  "base_commit_sha": "177b08e383ea19d274c9723a559c33c306ea94ce",
+  "prompts": {},
+  "sessions": {
+    "s_526fb25287b779": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a272a0-7c89-7fb0-a884-0907f15b7a15",
+        "model": "gpt-6.3-astra"
+      },
+      "human_author": "Muyouz <muyouz.233@gmail.com>"
+    }
+  }
+}
