@@ -4,12 +4,12 @@ import { flushSync } from 'react-dom'
 import { createRoot } from 'react-dom/client'
 
 import { createReactApp } from '../../packages/taro-framework-react/src/runtime/connect'
-import { useDidShow, useLoad } from '../../packages/taro-framework-react/src/runtime/hooks'
+import { useDidShow, useLoad, useRouter, useUnload } from '../../packages/taro-framework-react/src/runtime/hooks'
 import { createHotPageConfig } from '../../packages/taro-framework-react/src/runtime/hot-page'
 import { reactMeta } from '../../packages/taro-framework-react/src/runtime/react-meta'
-import { Current, document as taroDocument, getPageInstance, removePageInstance, safeExecute, TaroRootElement } from '../../packages/taro-runtime'
+import { Current, document as taroDocument, eventCenter, getCurrentInstance, getPageInstance, removePageInstance, safeExecute, TaroRootElement } from '../../packages/taro-runtime'
 
-import type { MpInstance } from '../../packages/taro-runtime'
+import type { MpInstance, PageInstance } from '../../packages/taro-runtime'
 
 jest.mock('../../packages/taro-runtime/src/dom-external', () => ({}))
 jest.mock('../../packages/taro-runtime', () => {
@@ -105,8 +105,19 @@ test('keeps mounted subscriptions across module reloads within the same Webpack 
   }
 })
 
+// Native onShow waits for the load promise before invoking the React hooks.
+async function showPage (config: PageInstance, instance: MpInstance) {
+  const previous = globalThis.IS_REACT_ACT_ENVIRONMENT
+  globalThis.IS_REACT_ACT_ENVIRONMENT = true
+  try {
+    await React.act(async () => { config.onShow!.call(instance) })
+  } finally {
+    globalThis.IS_REACT_ACT_ENVIRONMENT = previous
+  }
+}
+
 // Mount through Taro's PageWrapper so refs, lifecycle hooks and error recovery run together.
-function mountPage (Page) {
+function mountPage (Page, strict = false) {
   const runtime = {}
   const container = document.createElement('div')
   const root = createRoot(container)
@@ -119,19 +130,47 @@ function mountPage (Page) {
     createElement: ((type, ...args) => React.createElement(type === 'root' ? 'div' : type, ...args)) as typeof React.createElement
   }
   class App extends React.Component<React.PropsWithChildren> {
-    render () { return this.props.children }
+    render () {
+      return strict ? React.createElement(React.StrictMode, null, this.props.children) : this.props.children
+    }
   }
   flushSync(() => createReactApp(App, react, { createRoot: () => root }, {}))
   // Let the native onLoad bind the page context to the mini-program root.
-  const pageRoot = new TaroRootElement()
-  pageRoot.performUpdate = jest.fn()
-  const lookup = jest.spyOn(taroDocument, 'getElementById').mockReturnValue(pageRoot)
+  const roots = new Map<string, TaroRootElement>()
+  const lookup = jest.spyOn(taroDocument, 'getElementById').mockImplementation(id => {
+    if (!id) {
+      return null
+    }
+    if (!roots.has(id)) {
+      const pageRoot = new TaroRootElement()
+      pageRoot.performUpdate = jest.fn()
+      roots.set(id, pageRoot)
+    }
+    return roots.get(id)!
+  })
   flushSync(() => original.onLoad!.call(instance, { orderId: '42' }))
   const id = instance.$taroPath
   return {
     container,
     id,
+    instance,
     onLoad: original.onLoad,
+    show () {
+      return showPage(original, instance)
+    },
+    hide () {
+      original.onHide!.call(instance)
+    },
+    unload () {
+      flushSync(() => original.onUnload!.call(instance))
+    },
+    async openOther () {
+      const other = createHotPageConfig(() => null, 'other', {}, {}, runtime)
+      const next = {} as MpInstance
+      flushSync(() => other.onLoad!.call(next, { orderId: '99' }))
+      await showPage(other, next)
+      return () => flushSync(() => other.onUnload!.call(next))
+    },
     update (next) {
       flushSync(() => {
         expect(register(next).onLoad).toBe(original.onLoad)
@@ -140,7 +179,7 @@ function mountPage (Page) {
     unmount () {
       lookup.mockRestore()
       root.unmount()
-      removePageInstance(id)
+      roots.forEach((_, id) => removePageInstance(id))
       Current.app = Current.page = Current.router = null
     }
   }
@@ -151,7 +190,7 @@ test('restores useLoad data after replacing a mounted page without another nativ
   const createPage = (version: string) => function Index () {
     const [title, setTitle] = React.useState('')
     useLoad(params => {
-      load(version, params)
+      load(version, params, getCurrentInstance().router?.params.orderId)
       setTitle('订单详情')
     })
     return React.createElement('span', { className: version }, title)
@@ -167,11 +206,138 @@ test('restores useLoad data after replacing a mounted page without another nativ
     page.update(updated)
     expect(page.container.innerHTML).toContain('<span class="v2">订单详情</span>')
     page.update(updated)
+    expect(Current.page).toBeNull()
+    expect(Current.router).toBeNull()
     expect(page.onLoad).toHaveBeenCalledTimes(1)
     expect(load.mock.calls).toEqual([
-      ['v1', expect.objectContaining({ orderId: '42' })],
-      ['v2', expect.objectContaining({ orderId: '42' })]
+      ['v1', expect.objectContaining({ orderId: '42' }), '42'],
+      ['v2', expect.objectContaining({ orderId: '42' }), '42']
     ])
+  } finally {
+    page.unmount()
+  }
+})
+
+test('keeps the hidden page router and restores the foreground context after a hot update', async () => {
+  const load = jest.fn()
+  const show = jest.fn()
+  const createPage = (version: string) => function Order () {
+    const router = useRouter()
+    useLoad(params => {
+      const { page, router } = getCurrentInstance()
+      load(version, params.orderId, router?.params.orderId, page)
+    })
+    useDidShow(() => show(version))
+    return React.createElement('span', { className: version }, router?.params.orderId as string)
+  }
+
+  const page = mountPage(createPage('v1'))
+  try {
+    await page.show()
+    page.hide()
+    const closeOther = await page.openOther()
+    const { page: foreground, router } = Current
+    expect(router?.params.orderId).toBe('99')
+    page.update(createPage('v2'))
+    expect(page.container.innerHTML).toContain('<span class="v2">42</span>')
+    expect(load).toHaveBeenLastCalledWith('v2', '42', '42', page.instance)
+    expect(Current.page).toBe(foreground)
+    expect(Current.router).toBe(router)
+    expect(show.mock.calls).toEqual([['v1']])
+    closeOther()
+    await page.show()
+    expect(page.container.innerHTML).toContain('<span class="v2">42</span>')
+    expect(show.mock.calls).toEqual([['v1'], ['v2']])
+  } finally {
+    page.unmount()
+  }
+})
+
+test('unsubscribes each replaced page before loading the next one and unloads the last page once', () => {
+  const refresh = jest.fn()
+  const lifecycle = jest.fn()
+  const createPage = (version: string) => function Order () {
+    const onRefresh = React.useCallback(() => refresh(version), [])
+    useLoad(() => {
+      lifecycle('load', version)
+      eventCenter.on('refreshOrder', onRefresh)
+    })
+    useUnload(() => {
+      lifecycle('unload', version)
+      eventCenter.off('refreshOrder', onRefresh)
+    })
+    return null
+  }
+
+  const page = mountPage(createPage('v1'))
+  try {
+    page.update(createPage('v2'))
+    page.update(createPage('v3'))
+    eventCenter.trigger('refreshOrder')
+    expect(refresh.mock.calls).toEqual([['v3']])
+    page.unload()
+    eventCenter.trigger('refreshOrder')
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(lifecycle.mock.calls).toEqual([
+      ['load', 'v1'], ['unload', 'v1'],
+      ['load', 'v2'], ['unload', 'v2'],
+      ['load', 'v3'], ['unload', 'v3']
+    ])
+  } finally {
+    eventCenter.off('refreshOrder')
+    page.unmount()
+  }
+})
+
+test('pairs load and unload once per version under StrictMode, including class pages', () => {
+  const calls = jest.fn()
+  function First () {
+    useLoad(() => calls('first load'))
+    useUnload(() => calls('first unload'))
+    return null
+  }
+  class Second extends React.Component {
+    onLoad () { calls('second load') }
+    onUnload () { calls('second unload') }
+    render () { return null }
+  }
+
+  const page = mountPage(First, true)
+  try {
+    page.update(Second)
+    page.update(Second)
+    page.update(First)
+    page.unload()
+    expect(calls.mock.calls.flat()).toEqual([
+      'first load', 'first unload', 'second load', 'second unload', 'first load', 'first unload'
+    ])
+  } finally {
+    page.unmount()
+  }
+})
+
+test('replays useDidShow only after the native page has been shown', async () => {
+  const show = jest.fn()
+  const createPage = (version: string) => function Index () {
+    const [title, setTitle] = React.useState('')
+    useDidShow(() => {
+      show(version)
+      setTitle('订单详情')
+    })
+    return React.createElement('span', { className: version }, title)
+  }
+
+  const page = mountPage(createPage('initial'))
+  try {
+    page.update(createPage('v1'))
+    expect(show).not.toHaveBeenCalled()
+    await page.show()
+    expect(page.container.innerHTML).toContain('<span class="v1">订单详情</span>')
+    const updated = createPage('v2')
+    page.update(updated)
+    page.update(updated)
+    expect(page.container.innerHTML).toContain('<span class="v2">订单详情</span>')
+    expect(show.mock.calls).toEqual([['v1'], ['v2']])
   } finally {
     page.unmount()
   }

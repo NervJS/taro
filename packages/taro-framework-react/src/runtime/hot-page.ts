@@ -1,9 +1,9 @@
-import { createPageConfig, document, ON_LOAD, safeExecute } from '@tarojs/runtime'
+import { createPageConfig, Current, ON_LOAD, ON_SHOW, safeExecute } from '@tarojs/runtime'
 
-import { reactMeta } from './react-meta'
+import { getRouterContext, reactMeta } from './react-meta'
 import { isClassComponent } from './utils'
 
-import type { PageConfig, PageInstance, PageProps, TaroRootElement } from '@tarojs/runtime'
+import type { PageConfig, PageContext, PageInstance, PageProps } from '@tarojs/runtime'
 import type React from 'react'
 
 type Page = React.ComponentType<PageProps> & Pick<PageInstance, 'onShareAppMessage' | 'onShareTimeline'> & {
@@ -15,6 +15,21 @@ type HotPages = Map<string, {
   options: PageInstance
   update: (component: Page, config: PageConfig) => void
 }>
+
+type HotPageProps = PageProps & { forwardedRef?: React.Ref<React.Component<PageProps>> }
+
+// 只在同步分发生命周期时切换页面，避免后台页覆盖前台页的全局上下文。
+function runWithPage (context: PageContext, run: () => void) {
+  const { page, router } = Current
+  try {
+    Current.page = context.page
+    Current.router = context.router
+    run()
+  } finally {
+    Current.page = page
+    Current.router = router
+  }
+}
 
 // 每次注册都使用独立的配置，避免 mixins 累积，并按当前页面声明更新分享入口。
 function getPageOptions (options: PageInstance, component: Page, config: PageConfig) {
@@ -45,39 +60,65 @@ export function createHotPageConfig (component: Page, path: string, data: Record
     listeners.add(notify)
     return () => listeners.delete(notify)
   }
-  const getSnapshot = () => component
+  const contexts = new Map<string, PageContext>()
+  let version = 0
+  const getSnapshot = () => version
 
-  function HotPage (props: PageProps & { forwardedRef?: React.Ref<React.Component<PageProps>> }) {
+  // 随页面组件一起替换，确保父组件先执行清理，再解绑子组件的 Hook 和类实例。
+  function PageContent ({ PageComponent, ...props }: HotPageProps & { PageComponent: Page }) {
     const { R } = reactMeta
-    const PageComponent = R.useSyncExternalStore(subscribe, getSnapshot)
     const { tid } = props
-    const lastComponent = R.useRef<Page>()
+    const context = tid ? contexts.get(tid) : undefined
+    const mountedVersion = version
+    const loaded = R.useRef(false)
     R.useLayoutEffect(() => {
-      if (!tid || lastComponent.current === PageComponent) {
+      if (!tid) {
         return
       }
-      lastComponent.current = PageComponent
-      // 首次挂载由原生 onLoad 分发并绑定 ctx。热替换后，等子组件注册完生命周期再用原页面参数初始化。
-      const page = document.getElementById<TaroRootElement>(tid)?.ctx
-      if (page) {
-        safeExecute(tid, ON_LOAD, page.$taroParams)
+      // 首次挂载由原生 onLoad 分发，热替换时子组件已经注册好新的生命周期。
+      if (context && !loaded.current) {
+        loaded.current = true
+        const visible = Current.page === context.page && context.showOptions !== undefined
+        runWithPage(context, () => {
+          safeExecute(tid, ON_LOAD, context.page.$taroParams)
+          if (visible) {
+            safeExecute(tid, ON_SHOW, context.showOptions)
+          }
+        })
       }
-    }, [PageComponent, tid])
+      return () => {
+        // 跳过 StrictMode 的模拟卸载。原生退出时上下文已移除。
+        const previous = contexts.get(tid)
+        if (previous && mountedVersion !== version) {
+          runWithPage(previous, () => safeExecute(tid, 'onUnload'))
+        }
+      }
+    }, [])
 
     const refs = isClassComponent(R, PageComponent) ? { ref: props.forwardedRef } : {}
-    return R.createElement(PageComponent, { ...props, ...refs })
+    return R.createElement(getRouterContext().Provider, { value: context?.router ?? Current.router },
+      R.createElement(PageComponent, { ...props, ...refs }))
+  }
+
+  function HotPage (props: HotPageProps) {
+    const { R } = reactMeta
+    const key = R.useSyncExternalStore(subscribe, getSnapshot)
+    return R.createElement(PageContent, { ...props, key, PageComponent: component })
   }
 
   HotPage.__taroHotSubscribe = subscribe
   // 预留两个原生回调，允许热更新后再开启分享。
   HotPage.enableShareAppMessage = true
   HotPage.enableShareTimeline = true
-  const options = createPageConfig(HotPage, path, data, () => config)
+  const options = createPageConfig(HotPage, path, data, () => config, contexts)
   hotPages.set(path, {
     options,
     update (next, nextConfig) {
-      component = next
       config = nextConfig
+      if (component !== next) {
+        component = next
+        version++
+      }
       // 本轮重试失败时新注册的订阅应等到下一次更新。
       Array.from(listeners).forEach(notify => notify())
     }
