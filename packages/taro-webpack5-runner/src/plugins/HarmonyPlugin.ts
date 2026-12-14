@@ -845,11 +845,11 @@ export default class TaroHarmonyPlugin {
       const match = compPath.match(/(?:^|[\\/])node_modules([\\/].*)$/)
       if (!match) continue
 
-      // 能解析到文件的 `node_modules` 引用（例如 modifyMiniConfigs 钩子在组件收集之后加的）
-      // 和收集组件时一样指向实际的产物路径
+      // 指向已收集组件的 `node_modules` 引用（例如 modifyMiniConfigs 钩子在组件收集之后加的）
+      // 和收集组件时一样指向实际的产物路径；没收集的组件（如只由 copy.patterns 复制）不会生成该产物，保留下面的 /npm 回退
       if (filePath && (path.isAbsolute(compPath) || /^\.{1,2}[\\/]/.test(compPath))) {
         const componentPath = resolveMainFilePath(path.resolve(path.dirname(filePath), compPath))
-        if (fs.existsSync(componentPath)) {
+        if (Array.from(this.components).some(component => component.path === componentPath)) {
           usingComponents[key] = `/${this.getTargetFilePath(this.getComponentName(componentPath), '')}`
           continue
         }

@@ -172,6 +172,19 @@ describe.each([
     }
   })
 
+  test('should keep the /npm fallback for a reference added after the components were collected to a component that was not collected', () => {
+    // a native component that is only copied (e.g. by copy.patterns to dist/npm/pkg/button), never compiled
+    addComponent('npm-packages/node_modules/pkg/button')
+    addPage('home', {})
+
+    const { assets, pageConfigs } = build(['home'], {}, plugin => {
+      plugin.filesConfig[plugin.getConfigFilePath('pages/home/index')].content.usingComponents.button = '../../../npm-packages/node_modules/pkg/button/index'
+    })
+
+    expect(pageConfigs.home.usingComponents.button).toBe('/npm/pkg/button/index')
+    expect(assets).not.toHaveProperty(['npm-packages/npm/pkg/button/index.json'])
+  })
+
   test('should keep a reference added after the components were collected when it is not in a node_modules directory', () => {
     // a native component copied as is (e.g. by copy.patterns), in a folder whose name only contains node_modules
     const ref = '../../my_node_modules_backup/button/index'
