@@ -435,7 +435,13 @@ function equipTaskMethodsIntoPromise (task, promise) {
   })
 }
 
-function delayRef (taro, global, name: string, method: string) {
+// A native factory can return the same object again. Each method needs only one nextTick.
+const delayedMethods = {
+  exec: new WeakSet<object>(),
+  observe: new WeakSet<object>()
+}
+
+function delayRef (taro, global, name: string, method: keyof typeof delayedMethods) {
   return function (...args) {
     const res = global[name](...resolveNativeScopeArgs(name, args))
     if (process.env.TARO_ENV === 'weapp' && name === 'createSelectorQuery' && isFunction(res.in) && !scopedQueries.has(res)) {
@@ -446,10 +452,14 @@ function delayRef (taro, global, name: string, method: string) {
       }
       scopedQueries.add(res)
     }
+    const wrapped = delayedMethods[method]
+    if (wrapped.has(res)) return res
+
     const raw = res[method].bind(res)
     res[method] = function (...methodArgs) {
       taro.nextTick(() => raw(...methodArgs))
     }
+    wrapped.add(res)
     return res
   }
 }

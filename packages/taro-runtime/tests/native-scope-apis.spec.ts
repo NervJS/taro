@@ -299,6 +299,29 @@ describe('weapp native scope API adaptation', () => {
     expect(queryMethods[0].in).toHaveBeenCalledOnce()
   })
 
+  test.each([
+    ['createSelectorQuery', 'exec'],
+    ['createIntersectionObserver', 'observe']
+  ])('%s schedules %s only once when the native factory reuses an object', (factory, method) => {
+    const raw = vi.fn()
+    const instance = { [method]: raw }
+    const { taro, scheduled } = makeApis(true, { [factory]: () => instance })
+    const callback = vi.fn()
+    const args = method === 'exec' ? [callback] : ['#target', callback]
+
+    taro[factory]()
+    const reused = taro[factory]()
+    reused[method](...args)
+
+    expect(raw).not.toHaveBeenCalled()
+    expect(scheduled).toHaveLength(1)
+    scheduled.shift()!()
+    expect(raw).toHaveBeenCalledOnce()
+    expect(raw).toHaveBeenCalledWith(...args)
+    expect(raw.mock.instances[0]).toBe(instance)
+    expect(scheduled).toHaveLength(0)
+  })
+
   test('query.in preserves native instances, default arguments and the original method receiver', () => {
     const { taro, queryMethods } = makeApis()
     const query = taro.createSelectorQuery()
