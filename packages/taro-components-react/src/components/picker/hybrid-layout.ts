@@ -18,7 +18,7 @@ type Bridge = {
 
 interface SharedViewportState {
   listeners: Set<Listener>
-  nativeListeners?: Set<string>
+  nativeListeners?: Map<string, symbol | 'registered'>
   viewport: HybridPickerViewport | null
   stop?: () => void
   refresh?: () => void
@@ -50,24 +50,25 @@ function publish(state: SharedViewportState, next: HybridPickerViewport | null) 
 
 // 宿主没有停止监听的接口。跨订阅周期保留成功和在途的注册，只重试失败的方法。
 async function registerNativeListener(state: SharedViewportState, bridge: Bridge, method: string) {
-  const registered = state.nativeListeners ??= new Set<string>()
-  if (registered.has(method)) return
-  registered.add(method)
-  let expired = false
-  const timer = setTimeout(() => {
-    expired = true
-    registered.delete(method)
-  }, BRIDGE_TIMEOUT)
+  const listeners = state.nativeListeners ??= new Map<string, symbol | 'registered'>()
+  if (listeners.has(method)) return
+
+  const pending = Symbol(method)
+  listeners.set(method, pending)
+  const clearPending = () => {
+    if (listeners.get(method) === pending) listeners.delete(method)
+  }
+  const timer = setTimeout(clearPending, BRIDGE_TIMEOUT)
   try {
     const result = await bridge.callNative('JDHybridScreenPlugin', method, {}, '0')
-    if (result?.status === '0') return
+    // 即使原请求已超时，宿主确认成功后也无需再次注册。其他请求只能清理自己的在途标记。
+    if (result?.status === '0') listeners.set(method, 'registered')
   } catch {
     // 老宿主缺部分监听时仍使用 DOM resize。
   } finally {
     clearTimeout(timer)
+    clearPending()
   }
-  // 已超时的请求晚到时，不能删除后续订阅的新注册。
-  if (!expired) registered.delete(method)
 }
 
 function start(state: SharedViewportState) {

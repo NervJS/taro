@@ -243,6 +243,37 @@ it('retries a timed-out listener on the next open and ignores its late failure',
   expect(registrations('listenScreenChange')).toBe(1)
 })
 
+it.each(['none', 'failure', 'timeout'])('remembers a late listener success across opens (retry: %s)', async retry => {
+  let finishOld: (value: unknown) => void
+  let failRetry: (error: Error) => void
+  const foldable = { status: '0', data: { isFoldable: true } }
+  bridge.mockResolvedValueOnce(foldable)
+    .mockImplementationOnce(() => new Promise(resolve => { finishOld = resolve }))
+  const view = open()
+  await flush()
+  act(() => view.ref.current!.hidePicker())
+  act(() => jest.advanceTimersByTime(1600))
+
+  if (retry !== 'none') {
+    bridge.mockResolvedValueOnce(foldable)
+      .mockImplementationOnce(() => new Promise((_resolve, reject) => { failRetry = reject }))
+    act(() => view.ref.current!.showPicker())
+    await flush()
+    expect(registrations('listenFoldScreenChange')).toBe(2)
+    act(() => view.ref.current!.hidePicker())
+  }
+
+  finishOld!({ status: '0' })
+  await flush()
+  if (retry === 'failure') failRetry!(new Error('retry failed'))
+  if (retry === 'timeout') act(() => jest.advanceTimersByTime(1600))
+  await flush()
+  act(() => view.ref.current!.showPicker())
+  await flush()
+  expect(registrations('listenFoldScreenChange')).toBe(retry === 'none' ? 1 : 2)
+  expect(registrations('listenScreenChange')).toBe(1)
+})
+
 it('does not render the previous Hybrid viewport while reopening before confirmation', async () => {
   const view = open()
   await flush()
