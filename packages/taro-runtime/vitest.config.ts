@@ -5,6 +5,7 @@ import { defineConfig } from 'vitest/config'
 export default defineConfig({
   resolve: {
     alias: {
+      '@tarojs/runtime': resolve(__dirname, 'src/index.ts'),
       '@tarojs/shared': resolve(__dirname, '../shared/src/index.ts')
     }
   },

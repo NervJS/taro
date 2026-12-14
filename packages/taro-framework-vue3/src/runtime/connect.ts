@@ -1,6 +1,6 @@
 import { Current, getPath, injectPageInstance } from '@tarojs/runtime'
 import { ensure, hooks, isArray, isFunction } from '@tarojs/shared'
-import { provide } from 'vue'
+import { Fragment, provide } from 'vue'
 
 import { setDefaultDescriptor, setRouterParams } from './utils'
 
@@ -48,6 +48,31 @@ export function setReconciler () {
           )
         }
       }
+    })
+
+    hooks.tap('getComponentDOMRoots', instance => {
+      const component = (instance as ComponentPublicInstance | null)?.$
+      if (!component || component.isUnmounted) return []
+
+      let vnode = component.subTree
+      while (vnode?.component) vnode = vnode.component.subTree
+
+      if (vnode?.type !== Fragment) {
+        const root = vnode?.el
+        return root instanceof Element ? [root] : []
+      }
+
+      const { el: start, anchor: end } = vnode
+      if (!start?.parentNode || start.parentNode !== end?.parentNode) return []
+
+      // A multi-root component owns only the nodes between its fragment anchors.
+      const roots: Element[] = []
+      let node = start.nextSibling
+      while (node && node !== end) {
+        if (node instanceof Element) roots.push(node)
+        node = node.nextSibling
+      }
+      return node === end ? roots : []
     })
 
     hooks.tap('getDOMNode', el => {

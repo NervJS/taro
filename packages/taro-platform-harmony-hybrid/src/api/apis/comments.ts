@@ -548,12 +548,6 @@
  */
 
 /**
- * 创建离屏 canvas 实例
- *
- * @canNotUse createOffscreenCanvas
- */
-
-/**
  * 创建激励视频广告组件
  *
  * @canNotUse createRewardedVideoAd
@@ -1225,12 +1219,6 @@
  */
 
 /**
- * 为视图层预加载媒体资源文件
- *
- * @canNotUse preloadAssets
- */
-
-/**
  * 预加载下个页面所需要的 Skyline 运行环境
  *
  * @canNotUse preloadSkylineView
@@ -1288,12 +1276,6 @@
  * 预约视频号直播
  *
  * @canNotUse reserveChannelsLive
- */
-
-/**
- * 保存文件系统的文件到用户磁盘，仅在 PC 端支持
- *
- * @canNotUse saveFileToDisk
  */
 
 /**
