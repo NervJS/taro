@@ -23,6 +23,7 @@ type IOptions = IBaseMiniPluginResolvedOptions
 type TaroMiniPlugin = BaseMiniPlugin<any, any>
 
 export const subPackageIndieCustomWrapperRootsKey = '__taroSubPackageIndieCustomWrapperRoots'
+export const TARO_COMPONENT_META_BUILD_INFO_KEY = 'taroComponentMeta'
 
 export type SubPackageIndieConfig = NonNullable<AppConfig['subPackageIndie']>[number]
 export type NormalizedSubPackageIndieConfig = {
@@ -105,7 +106,8 @@ export default class SubPackageIndiePlugin {
       const root = this.isInSubPackageIndieRoot(componentName)
       if (!root) return
 
-      resolveData.dependencies.forEach((dependency: any) => {
+      // [rspack-compat] Rspack 的 resolveData 上可能没有 dependencies
+      resolveData.dependencies?.forEach((dependency: any) => {
         if (dependency.ids?.length > 0) {
           dependency.ids.forEach((id: string) => {
             const dashedName = this.toDashedComponentName(id)
@@ -552,6 +554,36 @@ export default class SubPackageIndiePlugin {
     return typeof resource === 'string' ? resource : undefined
   }
 
+  getModuleComponentMeta (module: any) {
+    return module?.buildInfo?.[TARO_COMPONENT_META_BUILD_INFO_KEY] || module
+  }
+
+  collectResolvedRequestsFromModules (compilation: Compilation, modules?: Iterable<any>) {
+    if (!this.options.newBlended) return
+
+    const moduleGraph = compilation?.moduleGraph
+    if (!moduleGraph || typeof moduleGraph.getOutgoingConnections !== 'function') return
+
+    const targetModules = modules || compilation?.modules
+    if (!targetModules) return
+
+    for (const module of targetModules as Iterable<any>) {
+      const issuer = this.getModuleResource(module)
+      if (!issuer) continue
+
+      const connections = moduleGraph.getOutgoingConnections(module)
+      if (!connections) continue
+
+      for (const connection of connections) {
+        const request = connection?.dependency?.request
+        const resource = this.getModuleResource(connection?.module)
+        if (typeof request === 'string' && request && resource) {
+          this.setResolvedRequestResource(issuer, request, resource)
+        }
+      }
+    }
+  }
+
   collectFlattenedModules (module: any, collected: Set<any>, visited = new Set<any>()) {
     if (!module || visited.has(module)) return
 
@@ -771,7 +803,8 @@ export default class SubPackageIndiePlugin {
     if (visited.has(visitKey)) return null
     visited.add(visitKey)
 
-    const exportBinding = module?.exportBindings?.[exportName]
+    const meta = this.getModuleComponentMeta(module)
+    const exportBinding = meta?.exportBindings?.[exportName]
     if (exportBinding) {
       if (exportBinding.kind === 'reexport' && exportBinding.source) {
         if (exportBinding.source === taroJsComponents) {
@@ -792,7 +825,7 @@ export default class SubPackageIndiePlugin {
       }
 
       if (exportBinding.kind === 'local' && exportBinding.local) {
-        const importedBinding = module?.importedBindings?.[exportBinding.local]
+        const importedBinding = meta?.importedBindings?.[exportBinding.local]
         if (importedBinding) {
           const resolvedName = this.resolveImportBindingToTaroComponentName(
             moduleResourceMap,
@@ -807,7 +840,7 @@ export default class SubPackageIndiePlugin {
       }
     }
 
-    for (const source of module?.exportAllSources || []) {
+    for (const source of meta?.exportAllSources || []) {
       if (source === taroJsComponents) {
         return exportName
       }
@@ -824,9 +857,10 @@ export default class SubPackageIndiePlugin {
 
   resolveUsedComponentRefToTaroComponentName (moduleResourceMap: Map<string, any>, module: any, componentRef: any) {
     if (!componentRef) return null
+    const meta = this.getModuleComponentMeta(module)
 
     if (componentRef.kind === 'identifier') {
-      const binding = module?.importedBindings?.[componentRef.name]
+      const binding = meta?.importedBindings?.[componentRef.name]
       if (!binding) {
         return componentRef.name
       }
@@ -836,7 +870,7 @@ export default class SubPackageIndiePlugin {
     }
 
     if (componentRef.kind === 'member') {
-      const binding = module?.importedBindings?.[componentRef.object]
+      const binding = meta?.importedBindings?.[componentRef.object]
       if (!binding) {
         return componentRef.property || null
       }
@@ -867,13 +901,15 @@ export default class SubPackageIndiePlugin {
     for (const module of this.getSubPackageIndieModules(compilation, root)) {
       if (this.shouldSkipSubPackageIndieModule(module, root)) continue
 
-      for (const elementName of module?.elementNameSet || []) {
+      const meta = this.getModuleComponentMeta(module)
+
+      for (const elementName of meta?.elementNameSet || []) {
         if (!this.miniPlugin.getComponentConfig().thirdPartyComponents.has(elementName)) {
           includes.add(elementName)
         }
       }
 
-      for (const binding of Object.values(module?.importedBindings || {})) {
+      for (const binding of Object.values(meta?.importedBindings || {})) {
         const resolvedComponentName = this.resolveImportBindingToTaroComponentName(
           moduleResourceMap,
           module,
@@ -888,7 +924,7 @@ export default class SubPackageIndiePlugin {
         }
       }
 
-      for (const componentRef of module?.usedComponentRefs || []) {
+      for (const componentRef of meta?.usedComponentRefs || []) {
         const resolvedComponentName = this.resolveUsedComponentRefToTaroComponentName(moduleResourceMap, module, componentRef)
         if (!resolvedComponentName) continue
 
@@ -948,7 +984,9 @@ export default class SubPackageIndiePlugin {
     for (const module of this.getSubPackageIndieModules(compilation, root)) {
       if (this.shouldSkipSubPackageIndieModule(module, root)) continue
 
-      for (const componentRef of module?.usedComponentRefs || []) {
+      const meta = this.getModuleComponentMeta(module)
+
+      for (const componentRef of meta?.usedComponentRefs || []) {
         const resolvedComponentName = this.resolveUsedComponentRefToTaroComponentName(moduleResourceMap, module, componentRef)
         if (resolvedComponentName === 'CustomWrapper') {
           return true
