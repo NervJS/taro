@@ -1,6 +1,7 @@
 import fs from 'fs'
 import os from 'os'
 import path from 'path'
+
 import { emptyDirectory } from '../utils'
 
 describe('emptyDirectory', () => {
@@ -43,7 +44,7 @@ describe('emptyDirectory', () => {
     fs.writeFileSync(path.join(root, 'cache', 'keep.txt'), 'keep')
     fs.writeFileSync(path.join(root, 'stale.txt'), 'stale')
 
-    const excludes = Object.freeze(/cache$/) as RegExp;
+    const excludes = Object.freeze(/cache$/) as RegExp
     expect(() => emptyDirectory(root, { excludes })).not.toThrow()
 
     expect(fs.existsSync(path.join(root, 'cache', 'keep.txt'))).toBe(true)
