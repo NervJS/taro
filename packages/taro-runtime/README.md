@@ -59,7 +59,10 @@ Taro 配置：
 - `canvasToTempFilePath(options, node)`、`canvasPutImageData(options, node)`、`canvasGetImageData(options, node)`
 - `createAudioContext(id, node)`、`createVideoContext(id, node)`、`createMapContext(id, node)`、`createLivePlayerContext(id, node)`
 
-**统一传 `ref.current` 不会自动创建原生作用域。** 显式 `CustomWrapper` 要在原生 `attached` 后完成实例绑定；需要递归壳 `comp` 的额外绑定时，可按实际定位需求配置页面的 `forceCustomWrapper: true`。当前 Webpack/Vite 构建只在非递归模板平台处理该配置，同一编译 root 内任一页开启会使该 root 的 `comp` 生效，独立分包按各自 root 计算。适配依赖这些已完成的原生实例绑定，并不意味着所有 `View` 都有独立作用域；已有 Page 绑定、只需要页面范围的场景无需一律开启。
+**传入 `ref.current` 不会自动创建原生作用域。** 显式 `CustomWrapper` 要在原生 `attached` 后才能绑定实例。已有 Page 绑定且只需要页面范围时，无需额外配置。如果需要为递归壳 `comp` 绑定原生实例，可在页面配置中开启 `forceCustomWrapper: true`。该配置只在不支持递归模板的平台生效，开启后也不会为每个 `View` 创建独立作用域。
+
+- **Webpack** 按编译 root 分别计算。同一 root 内任一页面开启，整个 root 的 `comp` 都会生效。独立分包单独计算。
+- **Vite** 对主包和所有分包使用同一个全局开关。任一页面开启都会影响主包和所有分包，包括独立分包。
 
 ```tsx
 import { useRef } from 'react'
@@ -83,7 +86,9 @@ export default function ScopeExample () {
 
 这里传入的是**作用域节点**：可以是目标自身，也可以是目标所在的容器，但解析结果是最近已绑定的原生 Component/Page，**不是任意 View 的 DOM 子树**。选择器或 id 必须落在该原生范围内；IO 的 `relativeTo` 与 `observe` 两个选择器也必须由同一原生范围覆盖。创建完成的原生 query/observer/context 固定作用域，节点移动后需要重新创建，不会自动重定位。
 
-真实 Taro 节点未挂载、已卸载、缺少原生 ctx，或位于尚未 attach 的 CustomWrapper 中时，同步入口抛错；Canvas Promise 入口调用 `fail`/`complete` 并拒绝 Promise，不会把节点直接交给原生或退回整页查询。`ref.current` 自身可能为 `null`，业务应先判空：原生 Page/Component、旧的省略参数及显式 `null`/`undefined` 行为不变，不会把 ref 对象或类 DOM 对象自动识别为节点，也不修改输入对象。
+真实 Taro 节点未挂载、已卸载、缺少原生 ctx，或位于尚未 attach 的 CustomWrapper 中时，不会把节点直接交给原生或退回整页查询。同步入口会抛错。Canvas Promise 入口会依次调用已提供的 `fail` 和 `complete`，并以作用域错误拒绝 Promise。如果 `fail` 抛出异常，`complete` 不会执行，Promise 会以该异常拒绝。
+
+`ref.current` 自身可能为 `null`，业务应先判空：原生 Page/Component、旧的省略参数及显式 `null`/`undefined` 行为不变，不会把 ref 对象或类 DOM 对象自动识别为节点，也不修改输入对象。
 
 此次转换仅启用 **weapp**。JD 尚无逐 API 原生契约验证，维持原样；H5/RN/tt/qq/swan/alipay/Harmony 等端的输入、返回和支持状态不变。可在原本支持对应节点参数的平台继续使用 `ref.current`，但这不是所有平台具备相同作用域语义的承诺：H5 Canvas/Video 主要查找容器后代，Map 仍按全局 mapId 注册表查找，本次不修复自身匹配差异，也不调整 Vue ref 行为。
 

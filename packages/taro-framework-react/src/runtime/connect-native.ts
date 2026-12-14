@@ -1,5 +1,5 @@
 import {
-  addLeadingSlash, CONTEXT_ACTIONS, Current, document, eventCenter,
+  addLeadingSlash, bumpNearestCtxEpochForRoot, CONTEXT_ACTIONS, Current, document, eventCenter,
   eventHandler, getCurrentInstance, getOnHideEventKey, getOnReadyEventKey, getOnShowEventKey, getPageInstance, getPath,
   incrementId, injectPageInstance, ON_HIDE, ON_READY, ON_SHOW,
   removePageInstance, requestAnimationFrame, safeExecute, window
@@ -62,6 +62,7 @@ function initNativeComponentEntry (params: InitNativeComponentEntryParams) {
       this.ctx.component = this
       const rootElement = this.root.current!
       rootElement.ctx = this.ctx
+      bumpNearestCtxEpochForRoot(rootElement)
       rootElement.performUpdate(true)
     }
 

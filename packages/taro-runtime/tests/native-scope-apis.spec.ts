@@ -1,7 +1,10 @@
 import { processApis } from '@tarojs/shared'
+import React from 'react'
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest'
 
+import { createNativeComponentConfig } from '../../taro-framework-react/src/runtime/connect-native'
 import { initNativeApi } from '../../taro-platform-weapp/src/apis'
+import TaroRenderer from '../../taro-react/src'
 import {
   bumpNearestCtxEpochForRoot,
   createComponentConfig,
@@ -11,6 +14,8 @@ import {
   hooks,
   TaroRootElement
 } from '../src/index'
+
+import type { TaroElement } from '../src/index'
 
 const syncApis = ['createCanvasContext', 'createAudioContext', 'createVideoContext', 'createMapContext', 'createLivePlayerContext']
 const canvasApis = ['canvasToTempFilePath', 'canvasPutImageData', 'canvasGetImageData']
@@ -198,6 +203,18 @@ describe('weapp native scope API adaptation', () => {
     expect(success).not.toHaveBeenCalled()
   })
 
+  test('a throwing Canvas fail callback rejects with its own error and skips complete', async () => {
+    const { taro, native } = makeApis()
+    const node = document.createElement('view')
+    const error = new Error('fail callback')
+    const fail = () => { throw error }
+    const complete = vi.fn()
+
+    await expect(taro.canvasGetImageData({ fail, complete }, node)).rejects.toBe(error)
+    expect(complete).not.toHaveBeenCalled()
+    expect(native.canvasGetImageData).not.toHaveBeenCalled()
+  })
+
   test('query and IO reject invalid scopes without widening to the page', () => {
     const { taro, native, scheduled } = makeApis()
     const node = document.createElement('view')
@@ -351,6 +368,36 @@ describe('weapp native scope API adaptation', () => {
     expect(task.abort).toHaveBeenCalledOnce()
     await promise
     expect(getScope).not.toHaveBeenCalled()
+  })
+
+  test('a React native child can retry a scope API after its wrapper mounts', () => {
+    const { taro, native } = makeApis()
+    const ref = React.createRef<TaroElement>()
+    const createContext = () => taro.createCanvasContext('target', ref.current)
+    class Child extends React.Component {
+      componentDidMount () {
+        expect(createContext).toThrow(/scope/i)
+      }
+
+      render () {
+        return React.createElement('view', { ref })
+      }
+    }
+
+    const config = createNativeComponentConfig(Child, React, TaroRenderer, {})
+    const ctx = { setData: vi.fn() }
+    vi.stubGlobal('getCurrentPages', () => [{ route: 'pages/index' }])
+    Current.app = null
+    config.created.call(ctx)
+    try {
+      config.attached.call(ctx)
+      createContext()
+      expect(native.createCanvasContext).toHaveBeenCalledOnce()
+      expect(native.createCanvasContext).toHaveBeenCalledWith('target', ctx)
+    } finally {
+      config.detached.call(ctx)
+      TaroRenderer.unmountComponentAtNode(document.getElementById('app')!)
+    }
   })
 
   test('standalone attach/detach fixes invalidate adapter scope resolution', () => {

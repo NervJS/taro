@@ -27,7 +27,7 @@ function createRoot (ctx: MpInstance | null = null) {
   return root
 }
 
-function createStandaloneComponent () {
+function createStandaloneComponent (config = createComponentConfig(class {} as any)) {
   const root = createRoot()
   const child = document.createElement('view')
   const text = document.createTextNode('text')
@@ -35,7 +35,6 @@ function createStandaloneComponent () {
   root.appendChild(child)
   document.body.appendChild(root)
   const ctx = createCtx()
-  const config = createComponentConfig(class {} as any)
   const [attached, detached] = hooks.call('getMiniLifecycleImpl')!.component
   const scopesAtUpdate: unknown[] = []
   const performUpdate = vi.spyOn(root, 'performUpdate').mockImplementation(() => {
@@ -260,6 +259,25 @@ describe.each(['weapp', 'jd'])('nearest ctx cache in %s', env => {
     expect(component.root._scope).toBeNull()
     expect(component.child._scope).toBeNull()
     expect(component.text._scope).toBeNull()
+  })
+
+  test('detaching one instance only invalidates its own root when the config is shared', () => {
+    const config = createComponentConfig(class {} as any)
+    const first = createStandaloneComponent(config)
+    first.attach()
+    const second = createStandaloneComponent(config)
+    second.attach()
+    expect(first.child._scope).toBe(first.ctx)
+    expect(second.child._scope).toBe(second.ctx)
+    const secondEpoch = second.root.nearestCtxEpoch
+
+    first.detach()
+
+    expect(first.child._scope).toBeNull()
+    expect(second.root.nearestCtxEpoch).toBe(secondEpoch)
+    expect(second.child._scope).toBe(second.ctx)
+    second.detach()
+    expect(second.child._scope).toBeNull()
   })
 
   test('resolves a new ctx when a standalone component attaches again', () => {
