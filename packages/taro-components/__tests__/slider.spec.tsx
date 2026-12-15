@@ -55,6 +55,44 @@ describe('Slider', () => {
     expect(page.root).toMatchSnapshot()
   })
 
+  it('keeps decimal steps exact', async () => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={0} max={1} step={0.1} value={0.3} />),
+    })
+
+    expect(page.root?.value).toEqual(0.3)
+  })
+
+  it('reaches max when max - min is a multiple of a decimal step', async () => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={0} max={0.3} step={0.1} value={0.3} />),
+    })
+    const track = page.root?.querySelector<AnyHTMLElement>('.weui-slider__track')
+
+    expect(page.root?.value).toEqual(0.3)
+    expect(track?.style.width).toEqual('100%')
+  })
+
+  it('snaps to the steps counted from a decimal min', async () => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={0.125} max={2} step={0.5} value={0.6} />),
+    })
+
+    expect(page.root?.value).toEqual(0.625)
+  })
+
+  it('keeps the value when step is 0', async () => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={0} max={100} step={0} value={37} />),
+    })
+
+    expect(page.root?.value).toEqual(37)
+  })
+
   it('events', async () => {
     const onChange = jest.fn()
     const onChanging = jest.fn()

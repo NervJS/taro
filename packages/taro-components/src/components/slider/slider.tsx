@@ -1,5 +1,11 @@
 import { Component, h, ComponentInterface, Prop, Event, EventEmitter, State, Watch, Host, Element } from '@stencil/core'
 
+function getDecimals (num: number) {
+  const [mantissa, exponent = '0'] = String(num).split('e')
+  const fraction = mantissa.split('.')[1] || ''
+  return Math.max(0, fraction.length - Number(exponent))
+}
+
 @Component({
   tag: 'taro-slider-core',
   styleUrl: './style/index.scss'
@@ -134,26 +140,14 @@ export class Slider implements ComponentInterface {
   // 根据步长 step 修改 value
   updateByStep (value: number) {
     const { max, min, step } = this
-    const steps = Math.floor((max - min) / step)
-    for (let i = 0; i <= steps; i++) {
-      const current = min + step * i
-      const next = i === steps ? null : min + step * (i + 1)
-
-      if (value === current) break
-
-      if (!next && value > current) {
-        // step 不能被 max - min 整除
-        value = current
-      }
-
-      if (next && value > current && value < next) {
-        if (value - current < step / 2) {
-          value = current
-        } else {
-          value = next
-        }
-        break
-      }
+    if (step > 0) {
+      // Allowed values are min, min + step, min + 2 * step, ... up to max.
+      // (0.3 - 0) / 0.1 is 2.9999999999999996, so round the quotient before flooring it,
+      // and round each value to the decimals of step and min, since 3 * 0.1 is 0.30000000000000004.
+      const steps = Math.floor(Number(((max - min) / step).toPrecision(12)))
+      const index = Math.min(Math.max(Math.round((value - min) / step), 0), steps)
+      const decimals = Math.min(Math.max(getDecimals(step), getDecimals(min)), 100)
+      value = Number((min + step * index).toFixed(decimals))
     }
 
     const percent = (value - min) / (max - min) * 100
