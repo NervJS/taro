@@ -1,0 +1,4 @@
+{
+  "badge": "auto-shared (minChunks: 2)",
+  "desc": "仅被 OnlySub1 与 OnlySub2 共同引用的纯异步组件与 JSON，未配置 test，自动抽离一份到 pages/shared-async。"
+}

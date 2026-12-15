@@ -646,3 +646,619 @@ describe('async subpackage node_modules, shared vendor & component consumer', ()
     expect(spy).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('async subpackage shared rules (minChunks / minSize)', () => {
+  function createCrossAsyncFixture () {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-async-shared-'))
+    tempDirs.push(dir)
+    const write = (relative: string, content: string) => {
+      const file = path.join(dir, relative)
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, content)
+    }
+
+    // 1. 纯异步跨分包共享三方库（async1 与 async2 共用，同步页不引用）
+    write('node_modules/@example/shared-vendor/package.json', '{"name":"@example/shared-vendor","main":"index.js"}\n')
+    write('node_modules/@example/shared-vendor/index.js', `export const SharedVendor = 'SHARED_VENDOR_MARK'\n`)
+
+    // 2. 同步+异步双侧共用三方库（page1 同步引用 + async1/async2 异步引用 -> 必须留在同步 vendors）
+    write('node_modules/@example/dual-vendor/package.json', '{"name":"@example/dual-vendor","main":"index.js"}\n')
+    write('node_modules/@example/dual-vendor/index.js', `export const DualVendor = 'DUAL_VENDOR_MARK'\n`)
+
+    // 3. 同步+异步双侧共用源码（page1 同步引用 + async1/async2 异步引用 -> 必须留在同步 common）
+    write('src/shared/dual-src.js', `export const DualSrc = 'DUAL_SRC_MARK'\n`)
+
+    // 4. 纯异步跨分包共享源码 + 样式（async1 与 async2 共用）
+    write('src/shared/cross-util.js', [
+      `import './cross-util.css'`,
+      `export const CrossUtil = 'CROSS_SRC_UTIL_MARK'`,
+    ].join('\n'))
+    write('src/shared/cross-util.css', `.cross-shared-style { color: purple; }\n`)
+
+    // 5. 仅 async1 内部多个 import() 共用的 helper（只属于 1 个异步分包 -> 必须留在 async1，不得被拆入 async-shared）
+    write('src/shared/only-async1-helper.js', `export const OnlyAsync1Helper = 'ONLY_ASYNC1_HELPER_MARK'\n`)
+
+    // 6. 业务分包页面与异步入口
+    write('src/pages/page1/index.js', [
+      `import { DualVendor } from '@example/dual-vendor'`,
+      `import { DualSrc } from '../../shared/dual-src'`,
+      `export const SYNC_USED = DualVendor + DualSrc`,
+      `export function load () { return Promise.all([import('./lazy-a'), import('./lazy-b')]) }`,
+    ].join('\n'))
+    write('src/pages/page1/lazy-a.js', [
+      `import { SharedVendor } from '@example/shared-vendor'`,
+      `import { DualVendor } from '@example/dual-vendor'`,
+      `import { DualSrc } from '../../shared/dual-src'`,
+      `import { CrossUtil } from '../../shared/cross-util'`,
+      `import { OnlyAsync1Helper } from '../../shared/only-async1-helper'`,
+      `export const LAZY_A = 'LAZY_A_MARK' + SharedVendor + DualVendor + DualSrc + CrossUtil + OnlyAsync1Helper`,
+    ].join('\n'))
+    write('src/pages/page1/lazy-b.js', [
+      `import { OnlyAsync1Helper } from '../../shared/only-async1-helper'`,
+      `export const LAZY_B = 'LAZY_B_MARK' + OnlyAsync1Helper`,
+    ].join('\n'))
+
+    write('src/pages/page2/index.js', [
+      `export function load () { return import('./lazy-c') }`,
+    ].join('\n'))
+    write('src/pages/page2/lazy-c.js', [
+      `import { SharedVendor } from '@example/shared-vendor'`,
+      `import { DualVendor } from '@example/dual-vendor'`,
+      `import { DualSrc } from '../../shared/dual-src'`,
+      `import { CrossUtil } from '../../shared/cross-util'`,
+      `export const LAZY_C = 'LAZY_C_MARK' + SharedVendor + DualVendor + DualSrc + CrossUtil`,
+    ].join('\n'))
+    return dir
+  }
+
+  function compileCrossAsync (
+    ruleInputs: any[],
+    options: { skipCrossSrc?: boolean } = {}
+  ): Promise<{ assets: Record<string, string>, errors: string[], warnings: string[], appJson: any }> {
+    const fixtureDir = createCrossAsyncFixture()
+    const sourceDir = path.join(fixtureDir, 'src')
+
+    if (options.skipCrossSrc) {
+      // 用于仅验证 node_modules 跨异步分包重复打包告警（不触发 src 跨分包未受管报错）
+      const lazyA = path.join(sourceDir, 'pages/page1/lazy-a.js')
+      const lazyC = path.join(sourceDir, 'pages/page2/lazy-c.js')
+      for (const file of [lazyA, lazyC]) {
+        const content = fs.readFileSync(file, 'utf-8')
+          .replace(`import { CrossUtil } from '../../shared/cross-util'\n`, '')
+          .replace(' + CrossUtil', '')
+        fs.writeFileSync(file, content)
+      }
+    }
+
+    const cacheGroups: any = {
+      default: false,
+      defaultVendors: false,
+      common: { chunks: 'all', minChunks: 2, name: 'common', priority: 1 },
+      vendors: {
+        chunks: 'all',
+        minChunks: 2,
+        name: 'vendors',
+        priority: 10,
+        test: (module: any) => /[\\/]node_modules[\\/]/.test(module?.resource || ''),
+      },
+    }
+
+    const appConfig: any = {
+      pages: [],
+      subPackages: [
+        { root: 'pages/page1', pages: ['index'] },
+        { root: 'pages/page2', pages: ['index'] },
+      ],
+    }
+
+    return new Promise((resolve, reject) => {
+      const compiler = webpack({
+        context: fixtureDir,
+        mode: 'development',
+        target: 'web',
+        cache: false,
+        devtool: false,
+        entry: {
+          'pages/page1/index': path.join(sourceDir, 'pages/page1/index.js'),
+          'pages/page2/index': path.join(sourceDir, 'pages/page2/index.js'),
+        },
+        output: {
+          path: path.join(fixtureDir, 'output'),
+          filename: '[name].js',
+          chunkFilename: '[name].js',
+        },
+        optimization: {
+          emitOnErrors: true,
+          minimize: false,
+          runtimeChunk: { name: 'runtime' },
+          splitChunks: {
+            chunks: 'all',
+            minSize: 0,
+            cacheGroups,
+          },
+        },
+        module: {
+          rules: [{
+            test: /\.css$/,
+            use: [MiniCssExtractPlugin.loader, runnerRequire.resolve('css-loader')],
+          }],
+        },
+        plugins: [new MiniCssExtractPlugin({ filename: '[name].wxss' })],
+      })
+      compiler.outputFileSystem = createFsFromVolume(new Volume())
+
+      const filesConfig: any = { app: { content: { ...appConfig } } }
+      const miniPlugin: any = {
+        appConfig,
+        appEntry: path.join(sourceDir, 'app.js'),
+        filesConfig,
+        options: {
+          sourceDir,
+          fileType: { style: '.wxss', templ: '.wxml', config: '.json' },
+          combination: { config: {} },
+        },
+        hooks: { afterGenerateFiles: new SyncHook(['compilation']) },
+        getConfigFilePath: () => path.join(sourceDir, 'app.json'),
+        getConfigPath: () => 'app.json',
+      }
+
+      const rules = normalizeAsyncSubPackageRules(ruleInputs)
+      const plugin = new AsyncSubPackagePlugin(miniPlugin)
+      plugin.updateAsyncRules(rules)
+      plugin.updateAsyncRuntimeRoots(
+        rules.flatMap(rule => rule.roots.map(asyncRoot => ({ sourceRoot: '', asyncRoot })))
+      )
+      plugin.apply(compiler)
+
+      compiler.hooks.compilation.tap('CrossAsyncRegistration', (compilation: any) => {
+        compilation.hooks.processAssets.tap({ name: 'CrossAsyncRegistration', stage: webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL }, () => {
+          miniPlugin.hooks.afterGenerateFiles.call(compilation)
+        })
+      })
+
+      compiler.run((error, stats) => {
+        if (error) return reject(error)
+        const json = stats.toJson({ all: false, errors: true, warnings: true })
+        const errors = (json.errors || []).map(item => item.message)
+        const warnings = (json.warnings || []).map(item => item.message)
+        const assets: Record<string, string> = {}
+        for (const asset of stats.compilation.getAssets()) {
+          assets[asset.name] = compiler.outputFileSystem.readFileSync(path.join(fixtureDir, 'output', asset.name), 'utf-8')
+        }
+        const appJson = JSON.parse(filesConfig.app.content ? JSON.stringify(filesConfig.app.content) : '{}')
+        compiler.close(closeError => closeError ? reject(closeError) : resolve({ assets, errors, warnings, appJson }))
+      })
+    })
+  }
+
+  test('extracts cross-async src and node_modules once into async-shared, keeps same-root & dual-used modules intact', async () => {
+    const { assets, errors, warnings, appJson } = await compileCrossAsync([
+      { test: /^src\/pages\/page1\//, root: 'async1' },
+      { test: /^src\/pages\/page2\//, root: 'async2' },
+      { minChunks: 2, root: 'async-shared' },
+    ])
+    expect(errors).toEqual([])
+    expect(warnings).toEqual([])
+
+    // 1. 跨异步分包共享的 src 与 node_modules 均仅打包 1 份，且落在 async-shared/
+    const crossSrc = jsAssets(assets, 'CROSS_SRC_UTIL_MARK')
+    const sharedVendor = jsAssets(assets, 'SHARED_VENDOR_MARK')
+    expect(crossSrc).toHaveLength(1)
+    expect(crossSrc[0].startsWith('async-shared/')).toBe(true)
+    expect(sharedVendor).toHaveLength(1)
+    expect(sharedVendor[0].startsWith('async-shared/')).toBe(true)
+
+    // 2. 仅 async1 内部两个 import() 共用的 helper 仍留在 async1/，不被误拆进 async-shared/
+    const onlyAsync1 = jsAssets(assets, 'ONLY_ASYNC1_HELPER_MARK')
+    expect(onlyAsync1.length).toBeGreaterThan(0)
+    expect(onlyAsync1.every(name => name.startsWith('async1/'))).toBe(true)
+
+    // 3. 同步 + 异步双侧共用的 vendors 与 src 仍留在同步包，不被 minChunks 抢走
+    const dualVendor = jsAssets(assets, 'DUAL_VENDOR_MARK')
+    const dualSrc = jsAssets(assets, 'DUAL_SRC_MARK')
+    expect(dualVendor).toHaveLength(1)
+    expect(dualVendor[0].startsWith('async')).toBe(false)
+    expect(dualSrc).toHaveLength(1)
+    expect(dualSrc[0].startsWith('async')).toBe(false)
+
+    // 4. 共享异步模块的样式正确回填到 page1 与 page2，并从 async-shared 移除
+    expect(assets['pages/page1/index.wxss']).toContain('.cross-shared-style')
+    expect(assets['pages/page2/index.wxss']).toContain('.cross-shared-style')
+    expect(Object.keys(assets).some(name => name.startsWith('async-shared/') && name.endsWith('.wxss'))).toBe(false)
+
+    // 5. app.json 注册 async-shared 且生成占位入口
+    expect(appJson.subPackages.some((item: any) => item.root === 'async-shared')).toBe(true)
+    expect(assets['async-shared/index.js']).toContain('require(')
+  }, 60000)
+
+  test('supports splitting shared async modules into separate vendor and common roots via test + minChunks', async () => {
+    const { assets, errors } = await compileCrossAsync([
+      { test: /^src\/pages\/page1\//, root: 'async1' },
+      { test: /^src\/pages\/page2\//, root: 'async2' },
+      { test: /^node_modules\//, minChunks: 2, root: 'async-vendors', priority: 10 },
+      { minChunks: 2, root: 'async-common', priority: 0 },
+    ])
+    expect(errors).toEqual([])
+
+    const sharedVendor = jsAssets(assets, 'SHARED_VENDOR_MARK')
+    const crossSrc = jsAssets(assets, 'CROSS_SRC_UTIL_MARK')
+    expect(sharedVendor).toHaveLength(1)
+    expect(sharedVendor[0].startsWith('async-vendors/')).toBe(true)
+    expect(crossSrc).toHaveLength(1)
+    expect(crossSrc[0].startsWith('async-common/')).toBe(true)
+  }, 60000)
+
+  test('supports external leading ../ sibling root on minChunks shared rule', async () => {
+    const { assets, errors, appJson } = await compileCrossAsync([
+      { test: /^src\/pages\/page1\//, root: '../async1' },
+      { test: /^src\/pages\/page2\//, root: '../async2' },
+      { minChunks: 2, root: '../async-shared' },
+    ])
+    expect(errors).toEqual([])
+
+    const crossSrc = jsAssets(assets, 'CROSS_SRC_UTIL_MARK')
+    const sharedVendor = jsAssets(assets, 'SHARED_VENDOR_MARK')
+    expect(crossSrc).toHaveLength(1)
+    expect(crossSrc[0].startsWith('../async-shared/')).toBe(true)
+    expect(sharedVendor).toHaveLength(1)
+    expect(sharedVendor[0].startsWith('../async-shared/')).toBe(true)
+    expect(assets['../async-shared/index.js']).toContain('require(')
+    expect(assets['runtime.js']).toContain('"../async-shared"')
+    expect(appJson.subPackages.some((item: any) => item.root === '../async-shared')).toBe(false)
+  }, 60000)
+
+  test('emits a warning when node_modules is duplicated across async subpackages without a shared rule', async () => {
+    const { assets, errors, warnings } = await compileCrossAsync([
+      { test: /^src\/pages\/page1\//, root: 'async1' },
+      { test: /^src\/pages\/page2\//, root: 'async2' },
+    ], { skipCrossSrc: true })
+    expect(errors).toEqual([])
+    expect(jsAssets(assets, 'SHARED_VENDOR_MARK')).toHaveLength(2)
+    expect(warnings.some(msg => msg.includes('@example/shared-vendor') && msg.includes('minChunks: 2'))).toBe(true)
+  }, 60000)
+
+  test('keeps small cross-async modules inlined without error when below shared rule minSize', async () => {
+    const { assets, errors, warnings } = await compileCrossAsync([
+      { test: /^src\/pages\/page1\//, root: 'async1' },
+      { test: /^src\/pages\/page2\//, root: 'async2' },
+      { minChunks: 2, minSize: 1024 * 1024, root: 'async-shared' },
+    ])
+    expect(errors).toEqual([])
+    expect(warnings).toEqual([])
+    // 未达 minSize 阈值，不生成 async-shared，模块各自保留在 async1 / async2
+    expect(assets['async-shared/index.js']).toBeUndefined()
+    expect(jsAssets(assets, 'CROSS_SRC_UTIL_MARK')).toHaveLength(2)
+    expect(jsAssets(assets, 'SHARED_VENDOR_MARK')).toHaveLength(2)
+  }, 60000)
+
+  test('extracts cross-async JSON modules and splits oversized shared pool across multiple roots via maxSize', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-async-json-maxsize-'))
+    tempDirs.push(dir)
+    const write = (relative: string, content: string) => {
+      const file = path.join(dir, relative)
+      fs.mkdirSync(path.dirname(file), { recursive: true })
+      fs.writeFileSync(file, content)
+    }
+
+    const pad = 'X'.repeat(600)
+    write('src/shared/cities.json', JSON.stringify({ mark: 'SHARED_JSON_DATA_MARK', payload: pad }))
+    write('src/shared/heavy-a.js', `export const HEAVY_A = 'HEAVY_SHARED_A_MARK_${pad}'\n`)
+    write('src/shared/heavy-b.js', `export const HEAVY_B = 'HEAVY_SHARED_B_MARK_${pad}'\n`)
+
+    write('src/pages/page1/index.js', `export function load () { return import('./lazy1') }\n`)
+    write('src/pages/page1/lazy1.js', [
+      `import cities from '../../shared/cities.json'`,
+      `import { HEAVY_A } from '../../shared/heavy-a'`,
+      `import { HEAVY_B } from '../../shared/heavy-b'`,
+      `export const L1 = cities.mark + HEAVY_A + HEAVY_B`,
+    ].join('\n'))
+
+    write('src/pages/page2/index.js', `export function load () { return import('./lazy2') }\n`)
+    write('src/pages/page2/lazy2.js', [
+      `import cities from '../../shared/cities.json'`,
+      `import { HEAVY_A } from '../../shared/heavy-a'`,
+      `import { HEAVY_B } from '../../shared/heavy-b'`,
+      `export const L2 = cities.mark + HEAVY_A + HEAVY_B`,
+    ].join('\n'))
+
+    const sourceDir = path.join(dir, 'src')
+    const appConfig: any = {
+      pages: [],
+      subPackages: [
+        { root: 'pages/page1', pages: ['index'] },
+        { root: 'pages/page2', pages: ['index'] },
+      ],
+    }
+
+    const result = await new Promise<{ assets: Record<string, string>, errors: string[], appJson: any }>((resolve, reject) => {
+      const compiler = webpack({
+        context: dir,
+        mode: 'development',
+        target: 'web',
+        cache: false,
+        devtool: false,
+        entry: {
+          'pages/page1/index': path.join(sourceDir, 'pages/page1/index.js'),
+          'pages/page2/index': path.join(sourceDir, 'pages/page2/index.js'),
+        },
+        output: {
+          path: path.join(dir, 'output'),
+          filename: '[name].js',
+          chunkFilename: '[name].js',
+        },
+        optimization: {
+          emitOnErrors: true,
+          minimize: false,
+          runtimeChunk: { name: 'runtime' },
+          splitChunks: {
+            chunks: 'all',
+            minSize: 0,
+            cacheGroups: {
+              default: false,
+              defaultVendors: false,
+              common: { chunks: 'all', minChunks: 2, name: 'common', priority: 1 },
+            },
+          },
+        },
+      })
+      compiler.outputFileSystem = createFsFromVolume(new Volume())
+
+      const filesConfig: any = { app: { content: { ...appConfig } } }
+      const miniPlugin: any = {
+        appConfig,
+        appEntry: path.join(sourceDir, 'app.js'),
+        filesConfig,
+        options: {
+          sourceDir,
+          fileType: { style: '.wxss', templ: '.wxml', config: '.json' },
+          combination: { config: {} },
+        },
+        hooks: { afterGenerateFiles: new SyncHook(['compilation']) },
+        getConfigFilePath: () => path.join(sourceDir, 'app.json'),
+        getConfigPath: () => 'app.json',
+      }
+
+      const rules = normalizeAsyncSubPackageRules([
+        { test: /^src\/pages\/page1\//, root: 'async1' },
+        { test: /^src\/pages\/page2\//, root: 'async2' },
+        // 总共享体积约 2KB，单包预算 1000B，需要 SplitChunksPlugin 按 maxSize 切分后再装箱到两个候选分包
+        { minChunks: 2, root: ['async-shared-1', 'async-shared-2', 'async-shared-3'], maxSize: 1000 },
+      ])
+      const plugin = new AsyncSubPackagePlugin(miniPlugin)
+      plugin.updateAsyncRules(rules)
+      plugin.updateAsyncRuntimeRoots(
+        rules.flatMap(rule => rule.roots.map(asyncRoot => ({ sourceRoot: '', asyncRoot })))
+      )
+      plugin.apply(compiler)
+
+      compiler.hooks.compilation.tap('JsonMaxSizeRegistration', (compilation: any) => {
+        compilation.hooks.processAssets.tap({ name: 'JsonMaxSizeRegistration', stage: webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL }, () => {
+          miniPlugin.hooks.afterGenerateFiles.call(compilation)
+        })
+      })
+
+      compiler.run((error, stats) => {
+        if (error) return reject(error)
+        const errors = (stats.toJson({ all: false, errors: true }).errors || []).map(item => item.message)
+        const assets: Record<string, string> = {}
+        for (const asset of stats.compilation.getAssets()) {
+          assets[asset.name] = compiler.outputFileSystem.readFileSync(path.join(dir, 'output', asset.name), 'utf-8')
+        }
+        const appJson = JSON.parse(filesConfig.app.content ? JSON.stringify(filesConfig.app.content) : '{}')
+        compiler.close(closeError => closeError ? reject(closeError) : resolve({ assets, errors, appJson }))
+      })
+    })
+
+    expect(result.errors).toEqual([])
+    const jsonAssets = jsAssets(result.assets, 'SHARED_JSON_DATA_MARK')
+    const heavyAAssets = jsAssets(result.assets, 'HEAVY_SHARED_A_MARK_')
+    const heavyBAssets = jsAssets(result.assets, 'HEAVY_SHARED_B_MARK_')
+    expect(jsonAssets).toHaveLength(1)
+    expect(heavyAAssets).toHaveLength(1)
+    expect(heavyBAssets).toHaveLength(1)
+    expect(jsonAssets[0]).toMatch(/^async-shared-[123]\//)
+    expect(heavyAAssets[0]).toMatch(/^async-shared-[123]\//)
+    expect(heavyBAssets[0]).toMatch(/^async-shared-[123]\//)
+    // 超出单包 1000B 预算后应拆到多个共享分包目录
+    const usedSharedRoots = new Set([jsonAssets[0], heavyAAssets[0], heavyBAssets[0]].map(name => name.split('/')[0]))
+    expect(usedSharedRoots.size).toBeGreaterThanOrEqual(2)
+    for (const root of usedSharedRoots) {
+      expect(result.appJson.subPackages.some((item: any) => item.root === root)).toBe(true)
+    }
+  }, 60000)
+
+  test('routes direct page import() of unmatched components via consumer-root minChunks >= 2 and minChunks: 1 fallback', async () => {
+    function compileDirectImportScenario (ruleInputs: any[]): Promise<{ assets: Record<string, string>, errors: string[], appJson: any }> {
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-async-direct-fallback-'))
+      tempDirs.push(dir)
+      const write = (relative: string, content: string) => {
+        const file = path.join(dir, relative)
+        fs.mkdirSync(path.dirname(file), { recursive: true })
+        fs.writeFileSync(file, content)
+      }
+
+      // 1. 常规规则命中的私有异步模块
+      write('src/pages/page1/async/a1.js', `export const A1 = 'REGULAR_A1_MARK'\n`)
+      write('src/pages/page2/async/a2.js', `export const A2 = 'REGULAR_A2_MARK'\n`)
+
+      // 2. 跨不同业务分包页面直接 import() 的未知组件（1A：消费分包根数 = 2 -> 进 async-shared）
+      write('src/components/unknown-shared/index.js', [
+        `import './index.css'`,
+        `export const UnknownShared = 'UNKNOWN_SHARED_MARK'`,
+      ].join('\n'))
+      write('src/components/unknown-shared/index.css', `.unknown-shared { color: teal; }\n`)
+
+      // 3. 同一业务分包（pages/page1）下两个页面直接 import() 的未知组件（消费分包根数 = 1 -> 不进 async-shared，可由 minChunks: 1 兜底）
+      write('src/components/same-subpkg-unknown/index.js', [
+        `import './index.css'`,
+        `export const SameSubpkgUnknown = 'SAME_SUBPKG_UNKNOWN_MARK'`,
+      ].join('\n'))
+      write('src/components/same-subpkg-unknown/index.css', `.same-subpkg-unknown { color: orange; }\n`)
+
+      // 4. 仅单个页面直接 import() 的未知组件（可由 minChunks: 1 兜底）
+      write('src/components/unknown-one/index.js', `export const UnknownOne = 'UNKNOWN_ONE_MARK'\n`)
+
+      // 5. 被 minChunks: 1 exclude 排除的模块（保留在默认输出，不进 async-fallback）
+      write('src/components/stay-in-main/index.js', `export const StayInMain = 'STAY_IN_MAIN_MARK'\n`)
+
+      write('src/pages/page1/index.js', [
+        `export function load () {`,
+        `  return Promise.all([`,
+        `    import('./async/a1'),`,
+        `    import('../../components/unknown-shared/index'),`,
+        `    import('../../components/same-subpkg-unknown/index'),`,
+        `    import('../../components/unknown-one/index'),`,
+        `    import('../../components/stay-in-main/index'),`,
+        `  ])`,
+        `}`,
+      ].join('\n'))
+      write('src/pages/page1/detail.js', [
+        `export function load () { return import('../../components/same-subpkg-unknown/index') }`,
+      ].join('\n'))
+      write('src/pages/page2/index.js', [
+        `export function load () {`,
+        `  return Promise.all([`,
+        `    import('./async/a2'),`,
+        `    import('../../components/unknown-shared/index'),`,
+        `  ])`,
+        `}`,
+      ].join('\n'))
+
+      const sourceDir = path.join(dir, 'src')
+      const appConfig: any = {
+        pages: [],
+        subPackages: [
+          { root: 'pages/page1', pages: ['index', 'detail'] },
+          { root: 'pages/page2', pages: ['index'] },
+        ],
+      }
+
+      return new Promise((resolve, reject) => {
+        const compiler = webpack({
+          context: dir,
+          mode: 'development',
+          target: 'web',
+          cache: false,
+          devtool: false,
+          entry: {
+            'pages/page1/index': path.join(sourceDir, 'pages/page1/index.js'),
+            'pages/page1/detail': path.join(sourceDir, 'pages/page1/detail.js'),
+            'pages/page2/index': path.join(sourceDir, 'pages/page2/index.js'),
+          },
+          output: {
+            path: path.join(dir, 'output'),
+            filename: '[name].js',
+            chunkFilename: '[name].js',
+          },
+          optimization: {
+            emitOnErrors: true,
+            minimize: false,
+            runtimeChunk: { name: 'runtime' },
+            splitChunks: {
+              chunks: 'all',
+              minSize: 0,
+              cacheGroups: {
+                default: false,
+                defaultVendors: false,
+                common: { chunks: 'all', minChunks: 2, name: 'common', priority: 1 },
+              },
+            },
+          },
+          module: {
+            rules: [{
+              test: /\.css$/,
+              use: [MiniCssExtractPlugin.loader, runnerRequire.resolve('css-loader')],
+            }],
+          },
+          plugins: [new MiniCssExtractPlugin({ filename: '[name].wxss' })],
+        })
+        compiler.outputFileSystem = createFsFromVolume(new Volume())
+
+        const filesConfig: any = { app: { content: { ...appConfig } } }
+        const miniPlugin: any = {
+          appConfig,
+          appEntry: path.join(sourceDir, 'app.js'),
+          filesConfig,
+          options: {
+            sourceDir,
+            fileType: { style: '.wxss', templ: '.wxml', config: '.json' },
+            combination: { config: {} },
+          },
+          hooks: { afterGenerateFiles: new SyncHook(['compilation']) },
+          getConfigFilePath: () => path.join(sourceDir, 'app.json'),
+          getConfigPath: () => 'app.json',
+        }
+
+        const rules = normalizeAsyncSubPackageRules(ruleInputs)
+        const plugin = new AsyncSubPackagePlugin(miniPlugin)
+        plugin.updateAsyncRules(rules)
+        plugin.updateAsyncRuntimeRoots(
+          rules.flatMap(rule => rule.roots.map(asyncRoot => ({ sourceRoot: '', asyncRoot })))
+        )
+        plugin.apply(compiler)
+
+        compiler.hooks.compilation.tap('DirectFallbackRegistration', (compilation: any) => {
+          compilation.hooks.processAssets.tap({ name: 'DirectFallbackRegistration', stage: webpack.Compilation.PROCESS_ASSETS_STAGE_ADDITIONAL }, () => {
+            miniPlugin.hooks.afterGenerateFiles.call(compilation)
+          })
+        })
+
+        compiler.run((error, stats) => {
+          if (error) return reject(error)
+          const errors = (stats.toJson({ all: false, errors: true }).errors || []).map(item => item.message)
+          const assets: Record<string, string> = {}
+          for (const asset of stats.compilation.getAssets()) {
+            assets[asset.name] = compiler.outputFileSystem.readFileSync(path.join(dir, 'output', asset.name), 'utf-8')
+          }
+          const appJson = JSON.parse(filesConfig.app.content ? JSON.stringify(filesConfig.app.content) : '{}')
+          compiler.close(closeError => closeError ? reject(closeError) : resolve({ assets, errors, appJson }))
+        })
+      })
+    }
+
+    // 1A：仅配置窄常规规则 + minChunks: 2
+    const res1A = await compileDirectImportScenario([
+      { test: /^src\/pages\/page1\/async\//, root: 'async1' },
+      { test: /^src\/pages\/page2\/async\//, root: 'async2' },
+      { minChunks: 2, root: 'async-shared' },
+    ])
+    expect(res1A.errors).toEqual([])
+    const shared1A = jsAssets(res1A.assets, 'UNKNOWN_SHARED_MARK')
+    expect(shared1A).toHaveLength(1)
+    expect(shared1A[0].startsWith('async-shared/')).toBe(true)
+    expect(res1A.assets['pages/page1/index.wxss']).toContain('.unknown-shared')
+    expect(res1A.assets['pages/page2/index.wxss']).toContain('.unknown-shared')
+    // 同业务分包两页共用（pages/page1/index + pages/page1/detail）消费分包根数为 1，不得进 async-shared
+    const sameSubpkg1A = jsAssets(res1A.assets, 'SAME_SUBPKG_UNKNOWN_MARK')
+    expect(sameSubpkg1A.every(name => !name.startsWith('async-shared/'))).toBe(true)
+
+    // 1B：追加 minChunks: 1 兜底规则（含 exclude）
+    const res1B = await compileDirectImportScenario([
+      { test: /^src\/pages\/page1\/async\//, root: 'async1' },
+      { test: /^src\/pages\/page2\/async\//, root: 'async2' },
+      { minChunks: 2, root: 'async-shared' },
+      { minChunks: 1, exclude: /^src\/components\/stay-in-main\//, root: 'async-fallback' },
+    ])
+    expect(res1B.errors).toEqual([])
+    // 常规规则与 minChunks: 2 不受 minChunks: 1 劫持
+    expect(jsAssets(res1B.assets, 'REGULAR_A1_MARK').every(name => name.startsWith('async1/'))).toBe(true)
+    expect(jsAssets(res1B.assets, 'REGULAR_A2_MARK').every(name => name.startsWith('async2/'))).toBe(true)
+    expect(jsAssets(res1B.assets, 'UNKNOWN_SHARED_MARK').every(name => name.startsWith('async-shared/'))).toBe(true)
+    // 同分包未知组件与单页未知组件被 minChunks: 1 兜底到 async-fallback，样式正确回填
+    const sameSubpkg1B = jsAssets(res1B.assets, 'SAME_SUBPKG_UNKNOWN_MARK')
+    const unknownOne1B = jsAssets(res1B.assets, 'UNKNOWN_ONE_MARK')
+    expect(sameSubpkg1B).toHaveLength(1)
+    expect(sameSubpkg1B[0].startsWith('async-fallback/')).toBe(true)
+    expect(unknownOne1B).toHaveLength(1)
+    expect(unknownOne1B[0].startsWith('async-fallback/')).toBe(true)
+    expect(res1B.assets['pages/page1/index.wxss']).toContain('.same-subpkg-unknown')
+    expect(res1B.assets['pages/page1/detail.wxss']).toContain('.same-subpkg-unknown')
+    expect(res1B.appJson.subPackages.some((item: any) => item.root === 'async-fallback')).toBe(true)
+    // exclude 排除的模块不进 async-fallback
+    const stayInMain1B = jsAssets(res1B.assets, 'STAY_IN_MAIN_MARK')
+    expect(stayInMain1B).toHaveLength(1)
+    expect(stayInMain1B[0].startsWith('async-fallback/')).toBe(false)
+  }, 60000)
+})
+
+

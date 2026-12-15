@@ -21,6 +21,8 @@ const PLUGIN_NAME = 'TaroAsyncSubPackagePlugin'
 const ASYNC_SUBPACKAGE_ENTRY = 'index'
 const COMMON_CACHE_GROUP_PATCHED = Symbol.for('taroAsyncSubPackageCommonCacheGroupPatched')
 const VENDORS_CACHE_GROUP_PATCHED = Symbol.for('taroAsyncSubPackageVendorsCacheGroupPatched')
+const SHARED_ASYNC_CACHE_GROUP_PREFIX = 'taroAsyncShared_'
+const SHARED_ASYNC_CHUNK_HINT_PREFIX = '__taro_async_shared_'
 const STYLE_IMPORT_REQUEST_REG = /^\s*(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^'")\s]+))/i
 
 function getModuleResource (module: any): string {
@@ -32,6 +34,12 @@ function isJavaScriptModule (module: any): boolean {
   const resource = getModuleResource(module)
   if (moduleType.startsWith('css') || REG_STYLE.test(resource)) return false
   return REG_SCRIPTS.test(resource)
+}
+
+function isJsonModule (module: any): boolean {
+  const moduleType = module?.type || ''
+  if (moduleType === 'json' || moduleType.startsWith('json/')) return true
+  return /\.json$/i.test(getModuleResource(module))
 }
 
 function getAsyncRootFromChunkName (chunkName: string | undefined, asyncRootMap: Map<string, string>): string | false {
@@ -266,6 +274,12 @@ export default class AsyncSubPackagePlugin {
   private blockedAsyncRootCompilations = new WeakSet<object>()
   private asyncChunkConsumers = new Map<string, string[]>()
   private asyncDependencyRuleCache = new WeakMap<any, NormalizedAsyncSubPackageRule | null | undefined>()
+  private asyncRegularTargetsCache = new WeakMap<any, Set<string>>()
+  private currentCompilation: any = null
+  private reportedSharedRuleConflicts = new Set<string>()
+  private sharedSplitChunksPlugins = new WeakMap<Compiler, any>()
+  private compilationPageEntryModules: Map<any, string> | null = null
+  private compilationPageCache = new WeakMap<any, Set<string>>()
 
   constructor (miniPlugin: TaroMiniPlugin, asyncRootMap?: Map<string, string>) {
     this.miniPlugin = miniPlugin
@@ -315,6 +329,7 @@ export default class AsyncSubPackagePlugin {
       this.appliedCompilers.add(compiler)
       compiler.hooks.compilation.tap(PLUGIN_NAME, (compilation: any) => {
         if (this.isChildCompilation(compilation)) return
+        this.currentCompilation = compilation
         this.asyncModuleCache = new WeakMap()
         this.asyncModuleSourceRootCache = new WeakMap()
         this.asyncChunkRootCache = new WeakMap()
@@ -322,6 +337,10 @@ export default class AsyncSubPackagePlugin {
         this.usedAsyncRoots = new Set()
         this.asyncChunkConsumers = new Map()
         this.asyncDependencyRuleCache = new WeakMap()
+        this.asyncRegularTargetsCache = new WeakMap()
+        this.reportedSharedRuleConflicts = new Set()
+        this.compilationPageEntryModules = null
+        this.compilationPageCache = new WeakMap()
         this.unnamedChunkKeys = new WeakMap()
         this.unnamedChunkKeySeq = 0
       })
@@ -446,6 +465,59 @@ export default class AsyncSubPackagePlugin {
       }
     }
     splitChunks.cacheGroups = cacheGroups
+
+    // 内置 SplitChunksPlugin 已在 webpack(options) 构造阶段固化 cacheGroups 键集合，
+    // 新增的共享异步分包规则必须通过独立 SplitChunksPlugin 实例挂到 optimizeChunks（stage 10）才能生效。
+    this.applySharedAsyncSplitChunksPlugin(compiler)
+  }
+
+  private applySharedAsyncSplitChunksPlugin (compiler: Compiler) {
+    const SplitChunksPlugin = compiler.webpack?.optimize?.SplitChunksPlugin
+    if (!SplitChunksPlugin) return
+
+    const sharedRules = this.getSharedAsyncRules()
+    const sharedCacheGroups: Record<string, any> = {
+      default: false,
+      defaultVendors: false,
+    }
+    for (const rule of sharedRules) {
+      const cacheGroup: Record<string, any> = {
+        chunks: 'async',
+        minChunks: rule.minChunks,
+        minSize: rule.minSize ?? 0,
+        minRemainingSize: 0,
+        maxAsyncRequests: Infinity,
+        maxInitialRequests: Infinity,
+        priority: 25,
+        idHint: `${SHARED_ASYNC_CHUNK_HINT_PREFIX}${rule.index}`,
+        reuseExistingChunk: true,
+        test: (module: any, context: any) => this.matchesSharedAsyncCacheGroup(rule, module, context),
+      }
+      if (rule.maxSize != null) {
+        // 将共享规则的 maxSize 同步透传给 SplitChunksPlugin，避免超大共享模块合集被打成单个超限 chunk 导致无法装箱。
+        cacheGroup.maxSize = rule.maxSize
+      }
+      sharedCacheGroups[`${SHARED_ASYNC_CACHE_GROUP_PREFIX}${rule.index}`] = cacheGroup
+    }
+
+    const pluginOptions = {
+      chunks: 'async',
+      minSize: 0,
+      minRemainingSize: 0,
+      maxAsyncRequests: Infinity,
+      maxInitialRequests: Infinity,
+      cacheGroups: sharedCacheGroups,
+    }
+    const existing = this.sharedSplitChunksPlugins.get(compiler)
+    if (existing) {
+      existing.options = new SplitChunksPlugin(pluginOptions).options
+      return
+    }
+    if (sharedRules.length === 0) return
+
+    const plugin = new SplitChunksPlugin(pluginOptions)
+    this.sharedSplitChunksPlugins.set(compiler, plugin)
+    plugin.apply(compiler)
   }
 
   private getCachedAsyncRootForModule (module: any, context: any): string | null | undefined {
@@ -457,8 +529,11 @@ export default class AsyncSubPackagePlugin {
 
   private isAsyncSubPackageModule (module: any, context: any): boolean {
     if (!this.isEnabled()) return false
+    if (this.asyncRules.length > 0) {
+      if (!isJavaScriptModule(module) && !isJsonModule(module) && !this.isStyleModule(module)) return false
+      return this.isPureAsyncModule(module, context)
+    }
     if (!isJavaScriptModule(module)) return false
-    if (this.asyncRules.length > 0) return this.isPureAsyncModule(module, context)
     const asyncRoot = this.getCachedAsyncRootForModule(module, context)
     return Boolean(asyncRoot)
   }
@@ -496,7 +571,7 @@ export default class AsyncSubPackagePlugin {
       }
       return
     }
-    if (isJavaScriptModule(module) || this.isStyleModule(module)) out.push(module)
+    if (isJavaScriptModule(module) || isJsonModule(module) || this.isStyleModule(module)) out.push(module)
   }
 
   private getModuleSourceResource (module: any): string | null {
@@ -505,10 +580,235 @@ export default class AsyncSubPackagePlugin {
     return getSourceRelativePath(resource, this.miniPlugin.options.sourceDir)
   }
 
+  private getRegularAsyncRules (): NormalizedAsyncSubPackageRule[] {
+    return this.asyncRules.filter(rule => rule.minChunks == null)
+  }
+
+  private getSharedAsyncRules (): NormalizedAsyncSubPackageRule[] {
+    return this.asyncRules.filter(rule => (rule.minChunks ?? 0) >= 2)
+  }
+
+  private getFallbackAsyncRules (): NormalizedAsyncSubPackageRule[] {
+    return this.asyncRules.filter(rule => rule.minChunks === 1)
+  }
+
   private resolveFileRuleForModule (module: any): NormalizedAsyncSubPackageRule | null {
+    const regularRules = this.getRegularAsyncRules()
+    if (!regularRules.length) return null
     const matchPaths = getModuleMatchPaths(module, this.miniPlugin.options.sourceDir)
     if (!matchPaths.length) return null
-    return resolveAsyncSubPackageRule(this.asyncRules, matchPaths)
+    return resolveAsyncSubPackageRule(regularRules, matchPaths)
+  }
+
+  private resolveSharedRuleForModule (module: any, crossTargetCount: number): NormalizedAsyncSubPackageRule | null {
+    const eligibleRules = this.getSharedAsyncRules().filter(rule => (rule.minChunks ?? Infinity) <= crossTargetCount)
+    if (!eligibleRules.length) return null
+    const matchPaths = getModuleMatchPaths(module, this.miniPlugin.options.sourceDir)
+    if (!matchPaths.length) return null
+    return resolveAsyncSubPackageRule(eligibleRules, matchPaths)
+  }
+
+  /**
+   * 计算模块沿异步 issuer 链可达的所有常规异步分包目标集合（用于判断跨异步分包复用次数）。
+   * 命中直接常规规则的节点立即收敛为其目标；未直接命中的节点通过 Tarjan SCC 汇总所有外部 issuer 的可达目标。
+   */
+  private getReachableRegularTargets (module: any, moduleGraph: any): Set<string> {
+    if (!module) return new Set()
+    const cached = this.asyncRegularTargetsCache.get(module)
+    if (cached) return cached
+
+    let nextIndex = 0
+    const indices = new Map<any, number>()
+    const lowlink = new Map<any, number>()
+    const onStack = new Set<any>()
+    const stack: any[] = []
+
+    const strongConnect = (current: any) => {
+      if (this.asyncRegularTargetsCache.has(current)) return
+
+      const direct = this.resolveFileRuleForModule(current)
+      if (direct) {
+        this.asyncRegularTargetsCache.set(current, new Set([this.getRuleTargetKey(direct)]))
+        return
+      }
+
+      const currentIndex = nextIndex++
+      indices.set(current, currentIndex)
+      lowlink.set(current, currentIndex)
+      stack.push(current)
+      onStack.add(current)
+
+      for (const issuerModule of this.getModuleIssuers(current, moduleGraph)) {
+        if (this.asyncRegularTargetsCache.has(issuerModule)) continue
+        const issuerDirect = this.resolveFileRuleForModule(issuerModule)
+        if (issuerDirect) {
+          this.asyncRegularTargetsCache.set(issuerModule, new Set([this.getRuleTargetKey(issuerDirect)]))
+          continue
+        }
+        if (!indices.has(issuerModule)) {
+          strongConnect(issuerModule)
+          lowlink.set(current, Math.min(lowlink.get(current)!, lowlink.get(issuerModule)!))
+        } else if (onStack.has(issuerModule)) {
+          lowlink.set(current, Math.min(lowlink.get(current)!, indices.get(issuerModule)!))
+        }
+      }
+
+      if (lowlink.get(current) === indices.get(current)) {
+        const scc: any[] = []
+        while (stack.length > 0) {
+          const node = stack.pop()!
+          onStack.delete(node)
+          scc.push(node)
+          if (node === current) break
+        }
+
+        const sccSet = new Set(scc)
+        const targets = new Set<string>()
+        for (const node of scc) {
+          for (const issuerModule of this.getModuleIssuers(node, moduleGraph)) {
+            if (sccSet.has(issuerModule)) continue
+            const issuerTargets = this.asyncRegularTargetsCache.get(issuerModule)
+            if (issuerTargets) {
+              for (const key of issuerTargets) targets.add(key)
+            }
+          }
+        }
+
+        for (const node of scc) {
+          this.asyncRegularTargetsCache.set(node, targets)
+        }
+      }
+    }
+
+    strongConnect(module)
+    return this.asyncRegularTargetsCache.get(module) || new Set()
+  }
+
+  private getCachedPageEntryModules (compilation: any): Map<any, string> {
+    if (!this.compilationPageEntryModules) {
+      this.compilationPageEntryModules = this.getPageEntryModules(compilation)
+    }
+    return this.compilationPageEntryModules
+  }
+
+  private getConsumerPackageRoot (pagePath: string): string {
+    const normalized = normalizePackagePath(pagePath)
+    const appConfig: any = this.miniPlugin.appConfig || {}
+    for (const subPackage of (appConfig.subPackages || appConfig.subpackages || [])) {
+      if (!subPackage?.root) continue
+      const subRoot = normalizePackagePath(subPackage.root)
+      if (normalized === subRoot || normalized.startsWith(`${subRoot}/`)) {
+        return `subpkg:${subRoot}`
+      }
+    }
+    const components: string[] = appConfig.components || []
+    if (components.some(comp => typeof comp === 'string' && normalizePackagePath(comp) === normalized)) {
+      return `comp:${normalized}`
+    }
+    return 'main'
+  }
+
+  /**
+   * 计算模块的跨分包复用数：
+   * - 若可达常规异步分包规则目标，按不同常规异步分包目标数统计；
+   * - 若未命中任何常规规则（例如业务页直接 import() 未知组件），退化为统计消费方归属分包根（subPackage / component / main）数量。
+   */
+  private getCrossAsyncTargetCount (module: any, moduleGraph: any, compilation?: any): number {
+    const regularTargets = this.getReachableRegularTargets(module, moduleGraph)
+    if (regularTargets.size > 0) return regularTargets.size
+    const comp = compilation || this.currentCompilation
+    if (!comp) return 0
+    const pageEntryModules = this.getCachedPageEntryModules(comp)
+    const pages = this.getPagePathsFromModule(module, moduleGraph, pageEntryModules, this.compilationPageCache)
+    if (pages.size === 0) return 0
+    const consumerRoots = new Set<string>()
+    for (const page of pages) consumerRoots.add(this.getConsumerPackageRoot(page))
+    return consumerRoots.size
+  }
+
+  private matchesSharedAsyncCacheGroup (rule: NormalizedAsyncSubPackageRule, module: any, context: any): boolean {
+    if (!this.isEnabled()) return false
+    if (!isJavaScriptModule(module) && !isJsonModule(module) && !this.isStyleModule(module)) return false
+    if (!this.isPureAsyncModule(module, context)) return false
+    const crossTargetCount = this.getCrossAsyncTargetCount(module, context?.moduleGraph)
+    if (crossTargetCount < (rule.minChunks ?? 2)) return false
+    try {
+      return this.resolveSharedRuleForModule(module, crossTargetCount) === rule
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      if (!this.reportedSharedRuleConflicts.has(message)) {
+        this.reportedSharedRuleConflicts.add(message)
+        this.currentCompilation?.errors?.push(error instanceof Error ? error : new Error(message))
+      }
+      return false
+    }
+  }
+
+  private getSharedRuleForChunk (chunk: any): NormalizedAsyncSubPackageRule | null {
+    const hints: Iterable<string> | undefined = chunk?.idNameHints
+    if (!hints) return null
+    for (const hint of hints) {
+      if (!hint.startsWith(SHARED_ASYNC_CHUNK_HINT_PREFIX)) continue
+      const ruleIndex = Number(hint.slice(SHARED_ASYNC_CHUNK_HINT_PREFIX.length))
+      const found = this.asyncRules.find(rule => rule.index === ruleIndex && (rule.minChunks ?? 0) >= 2)
+      if (found) return found
+    }
+    return null
+  }
+
+  private isBelowMatchedSharedRuleMinSize (module: any, targets: Set<string>): boolean {
+    if (targets.size < 2) return false
+    const sharedRule = this.resolveSharedRuleForModule(module, targets.size)
+    return Boolean(sharedRule && (sharedRule.minSize ?? 0) > 0)
+  }
+
+  private resolveSharedRuleForChunkFallback (chunk: any, relevantModules: any[], compilation: any): NormalizedAsyncSubPackageRule | null {
+    if (this.getSharedAsyncRules().length === 0) return null
+    let matched: NormalizedAsyncSubPackageRule | null = null
+    for (const module of relevantModules) {
+      const crossTargetCount = this.getCrossAsyncTargetCount(module, compilation.moduleGraph, compilation)
+      if (crossTargetCount < 2) return null
+      const sharedRule = this.resolveSharedRuleForModule(module, crossTargetCount)
+      if (!sharedRule) return null
+      if (matched && this.getRuleTargetKey(matched) !== this.getRuleTargetKey(sharedRule)) return null
+      matched = sharedRule
+    }
+    if (matched && this.getChunkSize(chunk, compilation.chunkGraph) < (matched.minSize ?? 0)) return null
+    return matched
+  }
+
+  private resolveFallbackRuleForChunk (chunk: any, relevantModules: any[], compilation: any): NormalizedAsyncSubPackageRule | null {
+    const fallbackRules = this.getFallbackAsyncRules()
+    if (fallbackRules.length === 0) return null
+    const srcModules = relevantModules.filter(module => this.getModuleSourceResource(module) != null)
+    const candidates = srcModules.length > 0 ? srcModules : relevantModules
+    let matched: NormalizedAsyncSubPackageRule | null = null
+    for (const module of candidates) {
+      const matchPaths = getModuleMatchPaths(module, this.miniPlugin.options.sourceDir)
+      if (!matchPaths.length) return null
+      const rule = resolveAsyncSubPackageRule(fallbackRules, matchPaths)
+      if (!rule) return null
+      if (matched && this.getRuleTargetKey(matched) !== this.getRuleTargetKey(rule)) {
+        throw new Error(
+          `[taro asyncSubPackage] 未命中常规规则的异步 chunk 同时命中了多个不同目标的兜底规则（minChunks: 1）：` +
+          `${matched.index + 1}、${rule.index + 1}。请调整 priority 或统一 root。`
+        )
+      }
+      matched = rule
+    }
+    if (matched && this.getChunkSize(chunk, compilation.chunkGraph) < (matched.minSize ?? 0)) return null
+    return matched
+  }
+
+  private emitDuplicatedVendorWarning (compilation: any, duplicatedVendors: Map<string, number>) {
+    const entries = Array.from(duplicatedVendors.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    const totalBytes = entries.reduce((sum, [, size]) => sum + size, 0)
+    const preview = entries.slice(0, 5).map(([name]) => name).join('、')
+    const suffix = entries.length > 5 ? ` 等共 ${entries.length} 个模块` : ''
+    compilation.warnings.push(new compilation.compiler.webpack.WebpackError(
+      `[${PLUGIN_NAME}] 检测到 ${entries.length} 个第三方模块（约 ${totalBytes} 字节）被多个异步分包重复打包：${preview}${suffix}。` +
+      "建议增加共享异步分包规则（如 { minChunks: 2, root: 'async-shared' }）以消除冗余体积。"
+    ))
   }
 
   private getRuleTargetKey (rule: NormalizedAsyncSubPackageRule): string {
@@ -938,9 +1238,10 @@ export default class AsyncSubPackagePlugin {
   }
 
   private assignAsyncChunksByRules (compilation: any, chunks: Iterable<any>) {
-    const pageEntryModules = this.getPageEntryModules(compilation)
-    const pageCache = new WeakMap<any, Set<string>>()
+    const pageEntryModules = this.getCachedPageEntryModules(compilation)
+    const pageCache = this.compilationPageCache
     const pending: Array<{ chunk: any, rule: NormalizedAsyncSubPackageRule, consumers: string[] }> = []
+    const duplicatedVendors = new Map<string, number>()
 
     for (const chunk of chunks) {
       if (chunk.hasRuntime?.() || chunk.canBeInitial?.()) continue
@@ -951,23 +1252,47 @@ export default class AsyncSubPackagePlugin {
 
       const consumers = this.getConsumerPagesForChunk(chunk, compilation, pageEntryModules, pageCache)
 
+      const hintedSharedRule = this.getSharedRuleForChunk(chunk)
+      if (hintedSharedRule) {
+        pending.push({ chunk, rule: hintedSharedRule, consumers })
+        continue
+      }
+
       const matchedRules = new Set<NormalizedAsyncSubPackageRule>()
       const unmanagedResources = new Set<string>()
+      let hasCrossTargetUnmanaged = false
       for (const module of relevantModules) {
         const rule = this.resolveFileRuleByDependency(module, compilation.moduleGraph)
         if (rule) {
           matchedRules.add(rule)
-        } else if (rule === null) {
+          continue
+        }
+        const targets = this.getReachableRegularTargets(module, compilation.moduleGraph)
+        if (this.isBelowMatchedSharedRuleMinSize(module, targets)) continue
+        if (rule === null) {
+          if (targets.size >= 2) hasCrossTargetUnmanaged = true
           unmanagedResources.add(this.getModuleSourceResource(module) || getModuleResource(module))
+        } else if (targets.size >= 2 && compilation.chunkGraph.getNumberOfModuleChunks(module) >= 2) {
+          const label = getModuleMatchPaths(module, this.miniPlugin.options.sourceDir)[0] || getModuleResource(module)
+          if (!duplicatedVendors.has(label)) {
+            duplicatedVendors.set(label, typeof module.size === 'function' ? (module.size() || 0) : 0)
+          }
         }
       }
-      if (matchedRules.size === 0) continue
+      if (matchedRules.size === 0) {
+        const fallbackSharedRule = this.resolveSharedRuleForChunkFallback(chunk, relevantModules, compilation) ||
+          this.resolveFallbackRuleForChunk(chunk, relevantModules, compilation)
+        if (fallbackSharedRule) pending.push({ chunk, rule: fallbackSharedRule, consumers })
+        continue
+      }
 
       if (unmanagedResources.size > 0) {
+        const suggestion = hasCrossTargetUnmanaged
+          ? "请为这些跨异步分包共享的模块配置共享异步分包规则（如 { minChunks: 2, root: 'async-shared' }），或补充 test 规则 / 调整依赖边界。"
+          : '请为这些模块补充 test 规则或调整依赖边界。'
         throw new Error(
           `[taro asyncSubPackage] 异步 chunk 同时包含已归属与未归属的源码模块，无法安全拆分：` +
-          `${Array.from(unmanagedResources).join('、')}。` +
-          '请为这些模块补充 test 规则或调整依赖边界。'
+          `${Array.from(unmanagedResources).join('、')}。${suggestion}`
         )
       }
 
@@ -977,11 +1302,16 @@ export default class AsyncSubPackagePlugin {
       if (targets.size > 1) {
         throw new Error(
           `[taro asyncSubPackage] 异步 chunk 同时命中了多个不同目标的规则，无法安全拆分：` +
-          `${Array.from(matchedRules).map(rule => rule.index + 1).join('、')}。请为共享模块补充 test 规则或调整依赖边界。`
+          `${Array.from(matchedRules).map(rule => rule.index + 1).join('、')}。` +
+          "请为共享模块配置共享异步分包规则（如 { minChunks: 2, root: 'async-shared' }），或补充 test 规则 / 调整依赖边界。"
         )
       }
 
       pending.push({ chunk, rule: matchedRules.values().next().value!, consumers })
+    }
+
+    if (duplicatedVendors.size > 0) {
+      this.emitDuplicatedVendorWarning(compilation, duplicatedVendors)
     }
 
     // 共享同一物理 root 的规则必须共用容量台账，避免各自填满预算。

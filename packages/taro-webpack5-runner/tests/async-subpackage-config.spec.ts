@@ -256,3 +256,48 @@ describe('node_modules and src/ logical path matching', () => {
     expect(() => normalizeAsyncSubPackageRules([{ test: 'a', root: './cart-async' }])).toThrow('合法相对目录')
   })
 })
+
+describe('shared async subpackage rules (minChunks / minSize)', () => {
+  test('allows omitting test when minChunks >= 1 and preserves minChunks / minSize', () => {
+    const rules = normalizeAsyncSubPackageRules([
+      { test: /^src\/page1\//, root: 'async1' },
+      { minChunks: 2, minSize: 1024, root: 'async-shared' },
+      { test: /^node_modules\//, minChunks: 3, root: ['async-v1', 'async-v2'], maxSize: 10000 },
+      { minChunks: 1, root: 'async-fallback' },
+    ])
+    expect(rules[1].test).toBeUndefined()
+    expect(rules[1].minChunks).toBe(2)
+    expect(rules[1].minSize).toBe(1024)
+    expect(rules[1].roots).toEqual(['async-shared'])
+    expect(rules[2].minChunks).toBe(3)
+    expect(rules[2].roots).toEqual(['async-v1', 'async-v2'])
+    expect(rules[3].test).toBeUndefined()
+    expect(rules[3].minChunks).toBe(1)
+    expect(rules[3].roots).toEqual(['async-fallback'])
+  })
+
+  test('requires test when minChunks is omitted', () => {
+    expect(() => normalizeAsyncSubPackageRules([
+      { root: 'async-shared' } as any,
+    ])).toThrow('未配置 minChunks，必须配置 test')
+  })
+
+  test('validates minChunks and minSize bounds', () => {
+    expect(() => normalizeAsyncSubPackageRules([{ minChunks: 0, root: 'async-shared' }])).toThrow('minChunks 必须是大于等于 1 的整数')
+    expect(() => normalizeAsyncSubPackageRules([{ minChunks: -1, root: 'async-shared' }])).toThrow('minChunks 必须是大于等于 1 的整数')
+    expect(() => normalizeAsyncSubPackageRules([{ minChunks: 1.5, root: 'async-shared' }])).toThrow('minChunks 必须是大于等于 1 的整数')
+    expect(() => normalizeAsyncSubPackageRules([{ minChunks: 2, minSize: -1, root: 'async-shared' }])).toThrow('minSize 必须是非负数')
+    expect(() => normalizeAsyncSubPackageRules([{ minChunks: 2, minSize: Number.NaN, root: 'async-shared' }])).toThrow('minSize 必须是非负数')
+  })
+
+  test('resolves shared rule with omitted test and respects include / exclude / priority', () => {
+    const rules = normalizeAsyncSubPackageRules([
+      { test: /^node_modules\//, minChunks: 2, root: 'async-vendors', priority: 10 },
+      { minChunks: 2, exclude: /^src\/ignored\//, root: 'async-common', priority: 0 },
+    ])
+    expect(resolveAsyncSubPackageRule(rules, 'node_modules/pkg/index.js')?.roots).toEqual(['async-vendors'])
+    expect(resolveAsyncSubPackageRule(rules, ['src/shared/util.ts', 'shared/util.ts'])?.roots).toEqual(['async-common'])
+    expect(resolveAsyncSubPackageRule(rules, ['src/ignored/a.ts', 'ignored/a.ts'])).toBeNull()
+  })
+})
+

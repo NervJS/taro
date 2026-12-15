@@ -1,0 +1,21 @@
+.fallback-panel {
+  margin-top: 20px;
+  padding: 20px;
+  border-radius: 12px;
+  background: #fff7ed;
+  border: 2px solid #ea580c;
+
+  .fallback-title {
+    display: block;
+    font-size: 28px;
+    font-weight: 600;
+    color: #9a3412;
+  }
+
+  .fallback-desc {
+    display: block;
+    margin-top: 8px;
+    font-size: 24px;
+    color: #7c2d12;
+  }
+}

@@ -357,8 +357,9 @@ declare module './index' {
     /**
      * 匹配模块路径（类比 webpack module.rules.test）。
      * 支持匹配项目源码（src/...，同时向后兼容相对 sourceDir 的旧写法）与三方包（node_modules/<pkg>/...），分隔符统一为 /。
+     * 配置了 `minChunks` 时可省略，默认匹配所有符合阈值的纯异步 `src/` 与 `node_modules/` 模块。
      */
-    test: AsyncResourceCondition
+    test?: AsyncResourceCondition
     /** 可选：进一步限定匹配范围。 */
     include?: AsyncResourceCondition
     /** 可选：命中即排除当前规则。 */
@@ -371,6 +372,17 @@ declare module './index' {
     root: string | string[]
     /** 多条规则命中时较大的优先，默认 0。 */
     priority?: number
+    /**
+     * 可选：共享/兜底异步分包引用次数阈值（须为 >= 1 的整数，类比 webpack splitChunks.cacheGroups.minChunks）。
+     * - `minChunks >= 2`：抽离被多个不同异步分包（或未命中常规规则时被多个不同消费分包）共同引用的纯异步模块（含 src / node_modules / json / 样式）。
+     * - `minChunks: 1`：作为最低优先级兜底规则，接收所有未命中常规 `test` 与 `minChunks >= 2` 规则的纯异步 chunk，防止漏配导致落入主包。
+     */
+    minChunks?: number
+    /**
+     * 可选：配合 `minChunks` 使用的最小抽离体积（单位：字节，默认 0）。
+     * 小于该体积的共享或兜底异步模块/chunk 不会被拆入该规则对应的异步分包。
+     */
+    minSize?: number
     /**
      * 每个物理目标的字节预算；归一化后存在多个不同 root 时必填。
      * 口径为 chunk 内模块的未压缩体积估算，不等于最终完整包体积。

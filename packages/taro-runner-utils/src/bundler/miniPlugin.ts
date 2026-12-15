@@ -492,6 +492,12 @@ export abstract class BaseMiniPlugin<
     return compiler.modifiedFiles
   }
 
+  private getRuntimeAppConfig (): Record<string, any> {
+    const runtimeAppConfig = { ...(this.appConfig as Record<string, any>) }
+    delete runtimeAppConfig.asyncSubPackages
+    return runtimeAppConfig
+  }
+
   getEntryLoaderConfig (
     miniType: META_TYPE,
     entryName: string,
@@ -506,7 +512,7 @@ export abstract class BaseMiniPlugin<
           framework,
           loaderMeta,
           prerender: this.prerenderPages.size > 0,
-          config: this.appConfig,
+          config: this.getRuntimeAppConfig(),
           runtimePath: this.options.runtimePath,
           behaviorsName: this.options.behaviorsName,
           blended: this.options.blended,
@@ -539,7 +545,7 @@ export abstract class BaseMiniPlugin<
           name: entryName,
           prerender: this.prerenderPages.has(entryName),
           config: this.filesConfig,
-          appConfig: this.appConfig,
+          appConfig: this.getRuntimeAppConfig(),
           runtimePath: this.options.runtimePath,
           behaviorsName: this.options.behaviorsName,
           hot: this.options.hot

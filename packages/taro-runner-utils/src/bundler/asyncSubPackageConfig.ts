@@ -10,22 +10,26 @@ export type AsyncResourceCondition =
   | Array<string | RegExp | AsyncResourcePredicate>
 
 export interface AsyncSubPackageRuleInput {
-  test: AsyncResourceCondition
+  test?: AsyncResourceCondition
   include?: AsyncResourceCondition
   exclude?: AsyncResourceCondition
   root: string | string[]
   priority?: number
+  minChunks?: number
+  minSize?: number
   maxSize?: number
 }
 
 export interface NormalizedAsyncSubPackageRule {
   id: string
   index: number
-  test: AsyncResourceCondition
+  test?: AsyncResourceCondition
   include?: AsyncResourceCondition
   exclude?: AsyncResourceCondition
   roots: string[]
   priority: number
+  minChunks?: number
+  minSize?: number
   maxSize?: number
 }
 
@@ -110,7 +114,20 @@ export function normalizeAsyncSubPackageRules (
   rules.forEach((rule, index) => {
     if (!rule || typeof rule !== 'object') fail(`第 ${index + 1} 条规则必须是对象`)
 
-    const test = normalizeCondition((rule as AsyncSubPackageRuleInput).test, index, 'test')
+    const minChunks = rule.minChunks
+    if (minChunks !== undefined && (!Number.isInteger(minChunks) || minChunks < 1)) {
+      fail(`第 ${index + 1} 条规则的 minChunks 必须是大于等于 1 的整数`)
+    }
+
+    const minSize = rule.minSize
+    if (minSize !== undefined && (!Number.isFinite(minSize) || minSize < 0)) {
+      fail(`第 ${index + 1} 条规则的 minSize 必须是非负数（单位：字节）`)
+    }
+
+    const rawTest = (rule as AsyncSubPackageRuleInput).test
+    const test = rawTest === undefined
+      ? (minChunks !== undefined ? undefined : fail(`第 ${index + 1} 条规则未配置 minChunks，必须配置 test`))
+      : normalizeCondition(rawTest, index, 'test')
     const include = (rule as AsyncSubPackageRuleInput).include !== undefined
       ? normalizeCondition((rule as AsyncSubPackageRuleInput).include!, index, 'include')
       : undefined
@@ -152,7 +169,7 @@ export function normalizeAsyncSubPackageRules (
       }
     }
 
-    result.push({ id: `rule-${index}`, index, test, include, exclude, roots, priority, maxSize })
+    result.push({ id: `rule-${index}`, index, test, include, exclude, roots, priority, minChunks, minSize, maxSize })
   })
 
   return result
@@ -270,13 +287,26 @@ export function extractNodeModulesLogicalPath (filePath: string): string | null 
   return normalized.slice(idx)
 }
 
+function extractCssModuleResource (module: any): string {
+  if (!String(module?.type || '').startsWith('css')) return ''
+  const rawId = typeof module?._identifier === 'string'
+    ? module._identifier
+    : (typeof module?.identifier === 'function' ? String(module.identifier()) : '')
+  if (!rawId) return ''
+  // mini-css-extract-plugin CssModule identifier 形如:
+  // "css|.../css-loader/dist/cjs.js!/path/to/file.css|0" 或 "...!/path/to/file.css"
+  const lastBang = rawId.lastIndexOf('!')
+  const tail = lastBang >= 0 ? rawId.slice(lastBang + 1) : rawId
+  return tail.replace(/\|\d+$/, '').replace(/\?.*$/, '').trim()
+}
+
 /**
  * 为规则匹配生成规范化候选路径：
  * - src/ 源码模块：返回 [src/<rel>, <rel>]（同时支持项目根相对写法与存量相对 sourceDir 写法）
  * - node_modules 模块：返回 [node_modules/<pkg>/<subpath>]（兼容 pnpm 嵌套与 monorepo workspace 软链）
  */
 export function getModuleMatchPaths (module: any, sourceDir: string): string[] {
-  const rawResource = (module?.resource || module?.nameForCondition?.() || '').replace(/\?.*$/, '')
+  const rawResource = (module?.resource || module?.nameForCondition?.() || extractCssModuleResource(module) || '').replace(/\?.*$/, '')
   if (!rawResource) return []
 
   const sourceRel = getSourceRelativePath(rawResource, sourceDir)
@@ -308,7 +338,7 @@ function matchesRuleConditionsForCandidates (
   rule: NormalizedAsyncSubPackageRule,
   candidates: string[]
 ): boolean {
-  if (!candidates.some(candidate => matchesCondition(rule.test, candidate))) return false
+  if (rule.test !== undefined && !candidates.some(candidate => matchesCondition(rule.test!, candidate))) return false
   if (rule.include && !candidates.some(candidate => matchesCondition(rule.include!, candidate))) return false
   if (rule.exclude && candidates.some(candidate => matchesCondition(rule.exclude!, candidate))) return false
   return true
