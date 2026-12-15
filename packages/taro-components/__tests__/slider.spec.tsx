@@ -84,6 +84,24 @@ describe('Slider', () => {
     expect(page.root?.value).toEqual(0.625)
   })
 
+  it('stops at the last step below a max that is just under a step', async () => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={0} max={0.9999999999999} step={0.1} value={0.9999999999999} />),
+    })
+
+    expect(page.root?.value).toEqual(0.9)
+  })
+
+  it('keeps steps smaller than 1e-100', async () => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={0} max={3e-101} step={1e-101} value={2e-101} />),
+    })
+
+    expect(page.root?.value).toEqual(2e-101)
+  })
+
   it('keeps the value when step is 0', async () => {
     page = await newSpecPage({
       components: [Slider],

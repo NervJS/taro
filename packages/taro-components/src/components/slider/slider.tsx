@@ -142,12 +142,19 @@ export class Slider implements ComponentInterface {
     const { max, min, step } = this
     if (step > 0) {
       // Allowed values are min, min + step, min + 2 * step, ... up to max.
-      // (0.3 - 0) / 0.1 is 2.9999999999999996, so round the quotient before flooring it,
-      // and round each value to the decimals of step and min, since 3 * 0.1 is 0.30000000000000004.
-      const steps = Math.floor(Number(((max - min) / step).toPrecision(12)))
+      // (0.3 - 0) / 0.1 is 2.9999999999999996, so a quotient within a few ulps of an integer
+      // counts as that integer, and each value is rounded to the decimals of step and min,
+      // since 3 * 0.1 is 0.30000000000000004.
+      const quotient = (max - min) / step
+      const nearest = Math.round(quotient)
+      const steps = Math.abs(quotient - nearest) <= 4 * Number.EPSILON * Math.max(1, Math.abs(quotient))
+        ? nearest
+        : Math.floor(quotient)
       const index = Math.min(Math.max(Math.round((value - min) / step), 0), steps)
-      const decimals = Math.min(Math.max(getDecimals(step), getDecimals(min)), 100)
-      value = Number((min + step * index).toFixed(decimals))
+      const decimals = Math.max(getDecimals(step), getDecimals(min))
+      const stepped = min + step * index
+      // toFixed only takes up to 100 digits
+      value = decimals <= 100 ? Number(stepped.toFixed(decimals)) : stepped
     }
 
     const percent = (value - min) / (max - min) * 100
