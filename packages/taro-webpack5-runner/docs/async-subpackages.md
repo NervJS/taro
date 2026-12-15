@@ -131,12 +131,14 @@ export default defineAppConfig({
 | `test` | `AsyncResourceCondition` | 是 | - | 匹配模块逻辑路径（统一 `/` 正斜杠，无前导 `/`）。支持匹配 `src/...`（向后兼容不带 `src/` 的存量写法）与 `node_modules/<pkg>/...`。字符串仅匹配完整路径或去掉脚本扩展名后的完整路径；目录/包匹配应使用正则表达式或断言函数。也支持上述条件的数组。 |
 | `include` | `AsyncResourceCondition` | 否 | - | 白名单范围收窄条件。 |
 | `exclude` | `AsyncResourceCondition` | 否 | - | 黑名单排除条件。 |
-| `root` | `string \| string[]` | 是 | - | 产物输出的目标分包路径（相对于 `outputRoot`）。支持前导 `../` 指向与 `outputRoot` 并列的外部异步分包（如 `'../cart-async'`），便于宿主小程序零主包侵入集成。传入数组表示候选分包池（必须配合 `maxSize` 使用）。 |
+| `root` | `string \| string[]` | 是 | - | 产物输出的目标分包路径（相对于 `outputRoot`）。支持任意多级前导 `../` 指向 `outputRoot` 外部的并列或跨层级异步分包（如 `'../cart-async'`、`'../../subpackages/cart-async'`），便于宿主小程序零主包侵入集成。传入数组表示候选分包池（必须配合 `maxSize` 使用）。 |
 | `priority` | `number` | 否 | `0` | 规则优先级。当多个规则同时命中某个源码模块时，数值较高者胜出。 |
 | `maxSize` | `number` | 否 | - | 目标分包的容量上限预算（单位：**字节 Bytes**）。当 `root` 为数组时**必填**。此预算按模块未压缩代码体积估算，并在构建最终产物时复核。 |
 
 > [!NOTE]
-> `root` 路径为业务自定义的存放分包路径（如 `pages/heavy-async`），但不可使用 Taro 框架底层保留字 `shared-async-v1`。
+> - `root` 路径为业务自定义的存放分包路径（如 `pages/heavy-async`），但不可使用 Taro 框架底层保留字 `shared-async-v1`。
+> - **直接打开 `dist` 独立运行（不接入宿主原生小程序）**：使用 `taro build --type weapp --new-blended`，`outputRoot` 保持默认（如 `'dist'`），`root` 不要带前导 `../`（例如 `'pages/cart-async'`）。构建会把异步分包与占位入口直接生成在 `dist/` 内并自动注册到 `dist/app.json`，开发者工具直接打开 `dist` 即可运行。
+> - **接入宿主原生小程序（零主包侵入）**：`root` 带前导 `../` 时，构建不会将该外部异步分包写入 `dist/app.json`，需由宿主小程序的 `app.json` 分别注册同步分包与异步分包（详见下方场景 4）。
 
 ### 4.3 典型场景示例
 
@@ -208,6 +210,8 @@ export default defineAppConfig({
 *构建效果*：产物直接输出为两个并列分包目录 `dist/cart/` 与 `dist/cart-async/`，`runtime.js` 自动生成 `require.async('../cart-async/...')`，且异步分包样式自动回填到购物车组件的 `.wxss` 中。
 - 若该项目仅作为纯组件交付、不希望分包产物包含 `app.js` 和 `app.json`，可直接使用 `taro build native-components --type weapp --new-blended` 构建。
 - 宿主其他原生页面复用该组件时，在页面 `.json` 中通过 `usingComponents`（跨分包时补 `componentPlaceholder`）声明，并在 WXML 中通过 `props="{{cartProps}}"` 传递属性。
+- **宿主同步/异步分包不在同级或深度不同时**：不要求同级，只要让编译期目录结构与宿主保持一致即可。通用配法为 `outputRoot: 'dist/<宿主同步分包root>'`，`asyncSubPackages[].root` 填 `path.posix.relative('<宿主同步分包root>', '<宿主异步分包root>')`（例如同步在 `pages/cart`、异步在 `subpackages/order/cart-async` 时，配 `outputRoot: 'dist/pages/cart'` 与 `root: '../../subpackages/order/cart-async'`）。注意 `outputRoot` 在 `dist/` 下的层级需不小于 `root` 中前导 `../` 的级数，避免产物写出 `dist/` 之外。
+- **通过自定义 `mv` 插件将 `dist/` 产物同步到宿主小程序时**：不要用旧的嵌套配置（`outputRoot: 'dist'` + `root: 'pages/cart-async'`）构建后再由脚本把异步目录硬拆到并列路径（会导致 `runtime.js` 中的 `require.async` 相对路径错位）。应按上述方式让同步/异步分包在 `dist/` 内先产出对应层级，`mv` 插件在 `onBuildFinish` 中分别原样拷贝同步目录（`ctx.paths.outputPath`）与异步目录（`path.resolve(ctx.paths.outputPath, asyncRoot)`）到宿主对应分包目录即可（完整示例见 `examples/async-subpackage-sibling/taro-project/plugin-mv/index.js`）。
 
 ---
 
