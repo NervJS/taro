@@ -20,7 +20,7 @@ import { addLeadingSlash } from '../utils/router'
 
 import type { TaroRootElement } from '../dom/root'
 import type { MpInstance, PageConfig, TFunc } from '../interface'
-import type { Instance, PageInstance, PageProps } from './instance'
+import type { Instance, PageContext, PageInstance, PageProps } from './instance'
 
 const instances = new Map<string, Instance>()
 const pageId = incrementId()
@@ -90,7 +90,15 @@ export function getOnHideEventKey (path: string) {
   return path + '.' + ON_HIDE
 }
 
-export function createPageConfig (component: any, pageName?: string, data?: Record<string, unknown>, pageConfig?: PageConfig) {
+export function createPageConfig (
+  component: any,
+  pageName?: string,
+  data?: Record<string, unknown>,
+  pageConfig?: PageConfig | (() => PageConfig),
+  pageContexts?: Map<string, PageContext>
+) {
+  // 热更新可保留原生回调，在新页面加载时再读取当前配置。
+  const getPageConfig = () => isFunction(pageConfig) ? pageConfig() : pageConfig
   // 小程序 Page 构造器是一个傲娇小公主，不能把复杂的对象挂载到参数上
   const id = pageName ?? `taro_page_${pageId()}`
   const [
@@ -119,6 +127,7 @@ export function createPageConfig (component: any, pageName?: string, data?: Reco
     if (!isUndefined(page.exitState)) {
       Current.router.exitState = page.exitState
     }
+    return Current.router
   }
   let loadResolver: (...args: unknown[]) => void
   let hasLoaded: Promise<void>
@@ -129,7 +138,7 @@ export function createPageConfig (component: any, pageName?: string, data?: Reco
       perf.start(PAGE_INIT)
 
       Current.page = this as any
-      this.config = pageConfig || {}
+      this.config = getPageConfig() || {}
 
       // this.$taroPath 是页面唯一标识
       const uniqueOptions = Object.assign({}, options, { $taroTimestamp: Date.now() })
@@ -142,7 +151,7 @@ export function createPageConfig (component: any, pageName?: string, data?: Reco
         this.$taroParams = uniqueOptions
       }
 
-      setCurrentRouter(this)
+      const router = setCurrentRouter(this)
 
       // 鸿蒙ASCF小程序特殊处理，完成 _taroInstance 初始化绑定
       getCurrentInstance()
@@ -161,6 +170,8 @@ export function createPageConfig (component: any, pageName?: string, data?: Reco
           }
 
           ensure(pageElement !== null, '没有找到页面实例。')
+          // 首次挂载完成后才允许热替换重放生命周期。同一路由的不同实例各自保存上下文。
+          pageContexts?.set($taroPath, { page: this, router })
           safeExecute($taroPath, ON_LOAD, this.$taroParams)
           loadResolver()
           if (process.env.TARO_PLATFORM !== 'web') {
@@ -188,6 +199,7 @@ export function createPageConfig (component: any, pageName?: string, data?: Reco
       if (process.env.TARO_PLATFORM !== 'web') {
         taroWindowProvider.trigger(CONTEXT_ACTIONS.DESTROY, $taroPath)
       }
+      pageContexts?.delete($taroPath)
       // 触发onUnload生命周期
       safeExecute($taroPath, ONUNLOAD)
       unmounting = true
@@ -218,12 +230,17 @@ export function createPageConfig (component: any, pageName?: string, data?: Reco
       hasLoaded.then(() => {
         // 设置 Current 的 page 和 router
         Current.page = this as any
-        setCurrentRouter(this)
+        const router = setCurrentRouter(this)
         // 恢复上下文信息
         if (process.env.TARO_PLATFORM !== 'web') {
           taroWindowProvider.trigger(CONTEXT_ACTIONS.RECOVER, this.$taroPath)
         }
         // 触发生命周期
+        const context = pageContexts?.get(this.$taroPath)
+        if (context) {
+          context.router = router
+          context.showOptions = options
+        }
         safeExecute(this.$taroPath, ON_SHOW, options)
         // 通过事件触发子组件的生命周期
         raf(() => eventCenter.trigger(getOnShowEventKey(id)))
@@ -240,6 +257,10 @@ export function createPageConfig (component: any, pageName?: string, data?: Reco
         Current.router = null
       }
       // 触发生命周期
+      const context = pageContexts?.get(this.$taroPath)
+      if (context) {
+        context.showOptions = undefined
+      }
       safeExecute(this.$taroPath, ON_HIDE)
       // 通过事件触发子组件的生命周期
       eventCenter.trigger(getOnHideEventKey(id))
@@ -292,7 +313,7 @@ export function createPageConfig (component: any, pageName?: string, data?: Reco
     if (component[lifecycle] ||
       component.prototype?.[lifecycle] ||
       component[lifecycle.replace(/^on/, 'enable')] ||
-      pageConfig?.[lifecycle.replace(/^on/, 'enable')]
+      getPageConfig()?.[lifecycle.replace(/^on/, 'enable')]
     ) {
       config[lifecycle] = function (...args) {
         const target = args[0]?.target
