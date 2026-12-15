@@ -342,7 +342,7 @@ export function createPageConfig (
 
 export function createComponentConfig (component: React.ComponentClass, componentName?: string, data?: Record<string, unknown>) {
   const id = componentName ?? `taro_component_${pageId()}`
-  let componentElement: TaroRootElement | null = null
+  const componentRoots = new WeakMap<MpInstance, TaroRootElement>()
   const [ATTACHED, DETACHED] = hooks.call('getMiniLifecycleImpl')!.component
 
   const config: any = {
@@ -353,12 +353,14 @@ export function createComponentConfig (component: React.ComponentClass, componen
       const path = getPath(id, { id: this.pageIdCache })
 
       Current.app!.mount!(component, path, () => {
-        componentElement = env.document.getElementById<TaroRootElement>(path)
+        const componentElement = env.document.getElementById<TaroRootElement>(path)
         ensure(componentElement !== null, '没有找到组件实例。')
+        componentRoots.set(this, componentElement)
         this.$taroInstances = instances.get(path)
         safeExecute(path, ON_LOAD)
         if (process.env.TARO_PLATFORM !== 'web') {
           componentElement.ctx = this
+          bumpNearestCtxEpochForRoot(componentElement)
           if (process.env.TARO_ENV !== 'tt' || !isEnableTTDom()) {
             componentElement.performUpdate(true)
           }
@@ -369,9 +371,13 @@ export function createComponentConfig (component: React.ComponentClass, componen
       const path = getPath(id, { id: this.pageIdCache })
 
       Current.app!.unmount!(path, () => {
+        // The mount callback may have run after detach was queued.
+        const componentElement = componentRoots.get(this)
+        componentRoots.delete(this)
         instances.delete(path)
         if (componentElement) {
           componentElement.ctx = null
+          bumpNearestCtxEpochForRoot(componentElement)
         }
       })
     },
