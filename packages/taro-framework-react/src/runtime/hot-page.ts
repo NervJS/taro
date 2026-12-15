@@ -89,36 +89,39 @@ export function createHotPageConfig (component: Page, path: string, data: Record
     const { R } = reactMeta
     const { tid } = props
     const context = tid ? contexts.get(tid) : undefined
-    const mountedVersion = version
     const loaded = R.useRef(false)
-    R.useLayoutEffect(() => {
-      if (!tid) {
+    const removing = R.useRef(false)
+
+    // React 18 StrictMode 会重放 layout effect，只有真实卸载才清理 insertion effect。
+    R.useInsertionEffect(() => {
+      removing.current = false
+      return () => { removing.current = true }
+    }, [])
+
+    // 在重放前注册清理，覆盖生命周期抛错和后续渲染失败。原生退出时上下文已移除。
+    R.useLayoutEffect(() => () => {
+      if (!tid || !removing.current) {
         return
       }
-      // 首次挂载由原生 onLoad 分发，热替换时子组件已经注册好新的生命周期。
-      if (context && !loaded.current) {
-        loaded.current = true
-        const visible = Current.page === context.page && context.showOptions !== undefined
-        runWithPage(context, () => {
-          try {
-            safeExecute(tid, ON_LOAD, context.page.$taroParams)
-            if (visible) {
-              safeExecute(tid, ON_SHOW, context.showOptions)
-            }
-          } catch (error) {
-            // effect 抛错后不会注册清理函数，须在子组件的 Hook 解绑前清理本次订阅。
-            unloadHotPage(tid)
-            throw error
-          }
-        })
+      const previous = contexts.get(tid)
+      if (previous) {
+        runWithPage(previous, () => unloadHotPage(tid))
       }
-      return () => {
-        // 跳过 StrictMode 的模拟卸载。原生退出时上下文已移除。
-        const previous = contexts.get(tid)
-        if (previous && mountedVersion !== version) {
-          runWithPage(previous, () => unloadHotPage(tid))
+    }, [])
+
+    // 首次挂载由原生 onLoad 分发，热替换时子组件已经注册好新的生命周期。
+    R.useLayoutEffect(() => {
+      if (!tid || !context || loaded.current) {
+        return
+      }
+      loaded.current = true
+      const visible = Current.page === context.page && context.showOptions !== undefined
+      runWithPage(context, () => {
+        safeExecute(tid, ON_LOAD, context.page.$taroParams)
+        if (visible) {
+          safeExecute(tid, ON_SHOW, context.showOptions)
         }
-      }
+      })
     }, [])
 
     const refs = isClassComponent(R, PageComponent) ? { ref: props.forwardedRef } : {}

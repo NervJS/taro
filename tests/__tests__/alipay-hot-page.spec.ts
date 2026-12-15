@@ -302,11 +302,66 @@ test.each([false, true])('unsubscribes each replaced page and unloads the last p
   }
 })
 
+test.each([false, true])('unsubscribes pages that fail to render after useLoad (StrictMode: %s)', strict => {
+  const refresh = jest.fn()
+  const unload = jest.fn()
+  const warn = jest.spyOn(console, 'warn').mockImplementation(() => {})
+  const error = jest.spyOn(console, 'error').mockImplementation(() => {})
+
+  // The load hook succeeds, then its state update triggers a failing render.
+  const createPage = (version: string) => function Order () {
+    const [title, setTitle] = React.useState('')
+    const onRefresh = React.useCallback(() => refresh(version), [])
+    useLoad(() => {
+      eventCenter.on('refreshOrder', onRefresh)
+      setTitle('订单详情')
+    })
+    useUnload(() => {
+      unload(version)
+      eventCenter.off('refreshOrder', onRefresh)
+    })
+    if (title && (version === 'v2' || version === 'v3')) {
+      throw new Error(version)
+    }
+    return title
+  }
+
+  const page = mountPage(createPage('v1'), strict)
+  try {
+    const root = page.container.firstElementChild
+    expect(root?.textContent).toBe('订单详情')
+    for (const version of ['v2', 'v3']) {
+      page.update(createPage(version))
+      expect(warn).toHaveBeenCalledWith(expect.objectContaining({ message: version }))
+      expect(unload).toHaveBeenLastCalledWith(version)
+      eventCenter.trigger('refreshOrder')
+      expect(refresh).not.toHaveBeenCalled()
+    }
+    page.update(createPage('v4'))
+    expect(page.onLoad).toHaveBeenCalledTimes(1)
+    // The mini-program instance keeps its original root as the setData target.
+    expect(page.container.firstElementChild).toBe(root)
+    expect(root?.textContent).toBe('订单详情')
+    eventCenter.trigger('refreshOrder')
+    expect(refresh.mock.calls).toEqual([['v4']])
+    page.unload()
+    eventCenter.trigger('refreshOrder')
+    expect(refresh).toHaveBeenCalledTimes(1)
+    expect(unload.mock.calls).toEqual([['v1'], ['v2'], ['v3'], ['v4']])
+  } finally {
+    eventCenter.off('refreshOrder')
+    page.unmount()
+    warn.mockRestore()
+    error.mockRestore()
+  }
+})
+
 test.each([
-  { hook: 'useLoad', unloadFails: false },
-  { hook: 'useDidShow', unloadFails: false },
-  { hook: 'useLoad', unloadFails: true }
-])('cleans up when $hook throws during a hot update (unloadFails=$unloadFails)', async ({ hook, unloadFails }) => {
+  { hook: 'useLoad', unloadFails: false, strict: false },
+  { hook: 'useDidShow', unloadFails: false, strict: false },
+  { hook: 'useLoad', unloadFails: true, strict: false },
+  { hook: 'useLoad', unloadFails: false, strict: true }
+])('cleans up when $hook throws during a hot update (unloadFails=$unloadFails, StrictMode=$strict)', async ({ hook, unloadFails, strict }) => {
   const failure = new Error(hook)
   const firstError = new Error('first unload failed')
   const unloadError = new Error('unload failed')
@@ -339,7 +394,7 @@ test.each([
     return null
   }
 
-  const page = mountPage(() => 'initial')
+  const page = mountPage(() => 'initial', strict)
   try {
     await page.show()
     page.update(BrokenPage)

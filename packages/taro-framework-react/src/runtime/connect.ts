@@ -146,7 +146,7 @@ export function connectReactPage (
       reactMeta.PageContext = R.createContext('')
     }
 
-    return class PageWrapper extends R.Component<PageProps, { hasError: boolean }> {
+    class PageWrapper extends R.Component<PageProps, { hasError: boolean }> {
       state = {
         hasError: false
       }
@@ -186,6 +186,9 @@ export function connectReactPage (
             ...refs
           }))
 
+        if (Page.__taroHotSubscribe) {
+          return children
+        }
         if (process.env.TARO_PLATFORM === 'web') {
           return h(
             'div',
@@ -199,6 +202,17 @@ export function connectReactPage (
             children
           )
         }
+      }
+    }
+
+    if (!Page.__taroHotSubscribe) {
+      return PageWrapper
+    }
+    // 错误边界会重建整个子树，热更新时将绑定原生页面的根节点保留在边界外。
+    return class HotPageRoot extends R.Component<PageProps> {
+      // 只让页面内容随错误恢复重新挂载。
+      render () {
+        return h('root', { id }, h(PageWrapper, this.props))
       }
     }
   }
