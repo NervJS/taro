@@ -90,7 +90,7 @@ module.exports = {
     // @TODO 待研究，考虑自定义 rule
     // Validate closing tag location in JSX
     // https://github.com/yannickcr/eslint-plugin-react/blob/master/docs/rules/jsx-closing-tag-location.md
-    // set off, beacuse this pattern will be warn, but can't be auto fixed(will lead to react/jsx-indent error)
+    // set off, because this pattern will be warn, but can't be auto fixed(will lead to react/jsx-indent error)
     // rightItems.push(<span className="clickable-icon">
     //   <a href={`/${pathResource.path}/tags/${tag.name}/release/edit`}>
     //     <Icon type="edit" />
