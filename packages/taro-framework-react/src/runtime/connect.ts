@@ -1,4 +1,4 @@
-import { CONTAINER, Current, document, getPageInstance, incrementId, injectPageInstance, PAGE_INIT, perf } from '@tarojs/runtime'
+import { CONTAINER, Current, document, getPageInstance, incrementId, injectPageInstance, PAGE_INIT, perf, removePageInstance } from '@tarojs/runtime'
 import { EMPTY_OBJ, ensure, hooks } from '@tarojs/shared'
 
 import { getReactComponentDOMRoots } from './component-dom-roots'
@@ -120,10 +120,22 @@ export function connectReactPage (
   R: typeof React,
   id: string
 ) {
-  return (Page: ReactPageComponent): React.ComponentClass<PageProps> => {
+  return (Page: ReactPageComponent & {
+    // 支付宝热更新页面提供的订阅入口。
+    __taroHotSubscribe?: (notify: () => void) => () => void
+  }): React.ComponentClass<PageProps> => {
     // eslint-disable-next-line dot-notation
     const isReactComponent = isClassComponent(R, Page)
-    const inject = (node?: Instance) => node && injectPageInstance(node, id)
+    let instance: Instance | null = null
+    // 热替换不会触发原生 onUnload，须在新页面注册生命周期前解绑旧实例。
+    const inject = (node: Instance | null) => {
+      if (node) {
+        injectPageInstance(node, id)
+      } else if (Page.__taroHotSubscribe && instance && getPageInstance(id) === instance) {
+        removePageInstance(id)
+      }
+      instance = node
+    }
     const refs = isReactComponent ? { ref: inject } : {
       forwardedRef: inject,
       // 兼容 react-redux 7.20.1+
@@ -134,10 +146,12 @@ export function connectReactPage (
       reactMeta.PageContext = R.createContext('')
     }
 
-    return class PageWrapper extends R.Component<PageProps, { hasError: boolean }> {
+    class PageWrapper extends R.Component<PageProps, { hasError: boolean }> {
       state = {
         hasError: false
       }
+
+      private unsubscribeHotUpdate?: () => void
 
       static getDerivedStateFromError (error: Error) {
         Current.app?.onError?.(error.message + error.stack)
@@ -151,6 +165,17 @@ export function connectReactPage (
           console.warn(error)
           console.error(info.componentStack)
         }
+        // 错误边界已卸载热更新组件，由仍挂载的外层页面等待下一次更新。
+        this.unsubscribeHotUpdate?.()
+        this.unsubscribeHotUpdate = Page.__taroHotSubscribe?.(() => {
+          this.unsubscribeHotUpdate?.()
+          this.unsubscribeHotUpdate = undefined
+          this.setState({ hasError: false })
+        })
+      }
+
+      componentWillUnmount () {
+        this.unsubscribeHotUpdate?.()
       }
 
       render () {
@@ -161,6 +186,9 @@ export function connectReactPage (
             ...refs
           }))
 
+        if (Page.__taroHotSubscribe) {
+          return children
+        }
         if (process.env.TARO_PLATFORM === 'web') {
           return h(
             'div',
@@ -174,6 +202,17 @@ export function connectReactPage (
             children
           )
         }
+      }
+    }
+
+    if (!Page.__taroHotSubscribe) {
+      return PageWrapper
+    }
+    // 错误边界会重建整个子树，热更新时将绑定原生页面的根节点保留在边界外。
+    return class HotPageRoot extends R.Component<PageProps> {
+      // 只让页面内容随错误恢复重新挂载。
+      render () {
+        return h('root', { id }, h(PageWrapper, this.props))
       }
     }
   }
