@@ -1,7 +1,8 @@
 import type { Component as Vue3Component } from '@vue/runtime-core'
 import type { Component, ComponentClass } from 'react'
+import type { Router } from '../current'
 import type { TaroElement } from '../dom/element'
-import type { KeyFrame, MpEvent, ScrollTimelineOption, TFunc } from '../interface'
+import type { KeyFrame, MpEvent, MpInstance, ScrollTimelineOption, TFunc } from '../interface'
 
 export interface Instance<T = Record<string, any>> extends Component<T>, Show, PageInstance {
   tid?: string
@@ -9,6 +10,13 @@ export interface Instance<T = Record<string, any>> extends Component<T>, Show, P
   $forceUpdate?(): void
   $nextTick?(cb: () => void): void
   $options: Instance
+}
+
+// 原生页面加载后保留的上下文。仅在 onShow 已分发且页面未隐藏时保留显示参数。
+export interface PageContext {
+  page: MpInstance
+  router: Router
+  showOptions?: Record<string, unknown>
 }
 
 export interface PageProps {
