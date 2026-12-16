@@ -21,7 +21,7 @@ import { urlToRequest } from 'loader-utils'
 import { SyncHook, SyncWaterfallHook } from 'tapable'
 
 import { normalizeAsyncSubPackageRules } from './asyncSubPackageConfig'
-import AsyncSubPackagePlugin from './asyncSubPackagePlugin'
+import AsyncSubPackagePlugin, { guardSplitChunksCacheGroups } from './asyncSubPackagePlugin'
 import { validatePrerenderPages } from './prerender'
 import { assertSharedRuntimeRootAvailable, SHARED_ASYNC_ROOT } from './sharedRuntimeConstants'
 import SubPackageIndiePlugin, { subPackageIndieCustomWrapperRootsKey } from './subPackageIndiePlugin'
@@ -303,6 +303,12 @@ export abstract class BaseMiniPlugin<
     this.appEntry = this.getAppEntry(compiler)
 
     this.applySubPackageIndiePlugin()
+
+    if (this.isWeappSubPackageIndieEnabled()) {
+      guardSplitChunksCacheGroups(compiler, (module, context) =>
+        Boolean(this.asyncSubPackagePlugin?.shouldExcludeFromSyncSplitChunks(module, context))
+      )
+    }
 
     const { combination, newBlended } = this.options
     const { onCompilerMake, modifyBuildAssets } = combination.config

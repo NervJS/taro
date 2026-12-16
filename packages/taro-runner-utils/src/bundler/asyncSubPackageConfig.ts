@@ -120,8 +120,13 @@ export function normalizeAsyncSubPackageRules (
     }
 
     const minSize = rule.minSize
-    if (minSize !== undefined && (!Number.isFinite(minSize) || minSize < 0)) {
-      fail(`第 ${index + 1} 条规则的 minSize 必须是非负数（单位：字节）`)
+    if (minSize !== undefined) {
+      if (minChunks === undefined) {
+        fail(`第 ${index + 1} 条规则配置了 minSize，必须同时配置 minChunks`)
+      }
+      if (!Number.isFinite(minSize) || minSize < 0) {
+        fail(`第 ${index + 1} 条规则的 minSize 必须是非负数（单位：字节）`)
+      }
     }
 
     const rawTest = (rule as AsyncSubPackageRuleInput).test
@@ -154,6 +159,9 @@ export function normalizeAsyncSubPackageRules (
     }
     if (roots.length > 1 && maxSize == null) {
       fail(`第 ${index + 1} 条规则配置了多个 root，必须同时配置 maxSize`)
+    }
+    if (minSize !== undefined && maxSize != null && minSize > maxSize) {
+      fail(`第 ${index + 1} 条规则的 minSize (${minSize}) 不能大于 maxSize (${maxSize})`)
     }
 
     for (const root of roots) {
@@ -294,10 +302,10 @@ function extractCssModuleResource (module: any): string {
     : (typeof module?.identifier === 'function' ? String(module.identifier()) : '')
   if (!rawId) return ''
   // mini-css-extract-plugin CssModule identifier 形如:
-  // "css|.../css-loader/dist/cjs.js!/path/to/file.css|0" 或 "...!/path/to/file.css"
+  // "css|.../css-loader/dist/cjs.js!/path/to/file.css|0" 或 "css|.../path/to/file.css|0|layer|supports|media}}}"
   const lastBang = rawId.lastIndexOf('!')
   const tail = lastBang >= 0 ? rawId.slice(lastBang + 1) : rawId
-  return tail.replace(/\|\d+$/, '').replace(/\?.*$/, '').trim()
+  return tail.replace(/\|.*$/, '').replace(/\?.*$/, '').trim()
 }
 
 /**
@@ -334,7 +342,7 @@ export function getModuleMatchPaths (module: any, sourceDir: string): string[] {
   return []
 }
 
-function matchesRuleConditionsForCandidates (
+export function matchesRuleConditionsForCandidates (
   rule: NormalizedAsyncSubPackageRule,
   candidates: string[]
 ): boolean {

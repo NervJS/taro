@@ -134,9 +134,9 @@ export default defineAppConfig({
 | `include` | `AsyncResourceCondition` | 否 | - | 白名单范围收窄条件。 |
 | `exclude` | `AsyncResourceCondition` | 否 | - | 黑名单排除条件。 |
 | `root` | `string \| string[]` | 是 | - | 产物输出的目标分包路径（相对于 `outputRoot`）。支持任意多级前导 `../` 指向 `outputRoot` 外部的并列或跨层级异步分包（如 `'../cart-async'`、`'../../subpackages/cart-async'`），便于宿主小程序零主包侵入集成。传入数组表示候选分包池（必须配合 `maxSize` 使用）。 |
-| `priority` | `number` | 否 | `0` | 规则优先级。当多个规则同时命中某个模块时，数值较高者胜出。 |
-| `minChunks` | `number` | 否 | - | 共享/兜底异步分包规则阈值（整数，须 `>= 1`）。`>= 2` 时，对被 `>= minChunks` 个**不同常规异步分包**共同引用的纯异步模块（JS / CSS / JSON，`src/` 与 `node_modules/` 均可）抽离一份到目标 `root`；若模块未命中任何常规规则（如页面直接 `import()` 未知组件），自动退化为按消费方归属分包根数量统计。设为 `1` 时作为全局纯异步兜底规则，仅承接未命中任何常规规则与 `minChunks >= 2` 规则的纯异步 chunk（可配合 `test`/`include`/`exclude`/`minSize` 收窄）。同步与异步双侧共用的模块仍留在同步包。 |
-| `minSize` | `number` | 否 | `0` | 共享/兜底异步分包规则的最小拆分体积阈值（单位：**字节 Bytes**，须 `>= 0`，按单个待拆分共享/兜底 chunk 总模块体积校验）。小于该阈值时不会单独拆出。 |
+| `priority` | `number` | 否 | `0` | 规则优先级。严格遵循分层顺序：**常规规则（未配 `minChunks`）> 共享规则（`minChunks >= 2`）> 兜底规则（`minChunks: 1`）**；同层级多条规则同时命中时，数值较高者胜出。 |
+| `minChunks` | `number` | 否 | - | 共享/兜底异步分包规则阈值（整数，须 `>= 1`）。`>= 2` 时，对被 `>= minChunks` 个**不同常规异步分包**（或不同消费分包根，支持两者混用）共同引用的纯异步模块（JS / CSS / JSON，`src/` 与 `node_modules/` 均可）抽离一份到目标 `root`。设为 `1` 时作为最低优先级兜底规则，仅承接未命中任何常规规则与 `minChunks >= 2` 规则的纯异步 chunk（`exclude` 对 chunk 内全部模块生效，`test`/`include` 匹配 chunk 根模块后私有样式与 helper 自动跟随）。同步与异步双侧共用的模块仍留在同步包。 |
+| `minSize` | `number` | 否 | `0` | 共享/兜底异步分包规则的最小拆分体积阈值（**必须配合 `minChunks` 使用**，单位：**字节 Bytes**，须 `>= 0` 且不大于 `maxSize`）。按异步分包内实际留存的 JS/JSON 模块体积估算校验（样式会搬迁回消费页，纯样式共享 chunk 不会生成空异步分包）；小于该阈值时不会拆入该规则对应的异步分包。 |
 | `maxSize` | `number` | 否 | - | 目标分包的容量上限预算（单位：**字节 Bytes**）。当 `root` 为数组时**必填**。此预算按模块未压缩代码体积估算，并在构建最终产物时复核。 |
 
 > [!NOTE]
@@ -235,14 +235,17 @@ export default defineAppConfig({
 
 ```typescript
 asyncSubPackages: [
-  { test: /^src\/pages\/page1\//, root: 'async1' },
-  { test: /^src\/pages\/page2\//, root: 'async2' },
+  { test: /^src\/pages\/page1\/async\//, root: 'async1' },
+  { test: /^src\/pages\/page2\/async\//, root: 'async2' },
   { test: /^node_modules\//, minChunks: 2, root: 'async-vendors', priority: 10 },
   { minChunks: 2, minSize: 10 * 1024, root: ['async-common-1', 'async-common-2'], maxSize: 1_500_000, priority: 0 },
   // 可选：兜底所有未命中常规规则与 minChunks >= 2 的纯异步 chunk，防止漏回主包
   { minChunks: 1, root: 'async-fallback' },
 ]
 ```
+
+> [!NOTE]
+> 若常规规则的 `test`（如 `/^src\/pages\/page1\//`）覆盖了页面入口文件本身，该页面内直接 `import()` 的未知模块会沿依赖跟随规则进入 `async1`，而不会落入 `minChunks: 1`；若希望仅页面内的 `async/` 子目录进 `async1`、其余页面直连的未知组件交由 `minChunks: 1` 兜底，请将常规规则 `test` 收窄为 `/^src\/pages\/page1\/async\//`。
 
 *构建效果*：
 - 仅被 `async1` 和 `async2` 共同引用的纯异步 `src/`、`node_modules/`、JSON 及对应样式，只打一份进入 `async-shared`（样式自动回填到所有消费页）；若配置了多候选 `root` + `maxSize`，超限共享池会自动切分并装箱。

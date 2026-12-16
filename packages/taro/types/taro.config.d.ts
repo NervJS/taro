@@ -370,17 +370,20 @@ declare module './index' {
      * 字符串表示固定目标；数组表示有序候选目标，由 maxSize 预算分配算法选择。
      */
     root: string | string[]
-    /** 多条规则命中时较大的优先，默认 0。 */
+    /**
+     * 同层级规则同时命中时数值较大者优先，默认 0。
+     * 规则解析严格遵循分层顺序：常规规则（未配置 `minChunks`）> 共享规则（`minChunks >= 2`）> 兜底规则（`minChunks: 1`），`priority` 仅在同层级规则间比较。
+     */
     priority?: number
     /**
      * 可选：共享/兜底异步分包引用次数阈值（须为 >= 1 的整数，类比 webpack splitChunks.cacheGroups.minChunks）。
-     * - `minChunks >= 2`：抽离被多个不同异步分包（或未命中常规规则时被多个不同消费分包）共同引用的纯异步模块（含 src / node_modules / json / 样式）。
-     * - `minChunks: 1`：作为最低优先级兜底规则，接收所有未命中常规 `test` 与 `minChunks >= 2` 规则的纯异步 chunk，防止漏配导致落入主包。
+     * - `minChunks >= 2`：抽离被多个不同异步分包（或不同消费分包根、及常规/直接消费混用场景）共同引用的纯异步模块（含 src / node_modules / json / 样式）。
+     * - `minChunks: 1`：作为最低优先级兜底规则，接收所有未命中常规 `test` 与 `minChunks >= 2` 规则的纯异步 chunk，防止漏配导致落入主包（`exclude` 对 chunk 内全部模块生效，`test`/`include` 匹配 chunk 根模块后私有样式与 helper 自动跟随）。
      */
     minChunks?: number
     /**
-     * 可选：配合 `minChunks` 使用的最小抽离体积（单位：字节，默认 0）。
-     * 小于该体积的共享或兜底异步模块/chunk 不会被拆入该规则对应的异步分包。
+     * 可选：必须与 `minChunks` 配合使用的最小抽离体积（单位：字节，默认 0，且不能大于 `maxSize`）。
+     * 按异步分包内实际留存的 JS/JSON 模块体积估算（样式会搬迁回消费页；纯样式共享 chunk 不会生成空异步分包）。小于该体积的共享或兜底 chunk 不会被拆入该规则对应的异步分包。
      */
     minSize?: number
     /**

@@ -299,5 +299,23 @@ describe('shared async subpackage rules (minChunks / minSize)', () => {
     expect(resolveAsyncSubPackageRule(rules, ['src/shared/util.ts', 'shared/util.ts'])?.roots).toEqual(['async-common'])
     expect(resolveAsyncSubPackageRule(rules, ['src/ignored/a.ts', 'ignored/a.ts'])).toBeNull()
   })
+
+  test('rejects minSize without minChunks and rejects minSize > maxSize', () => {
+    expect(() => normalizeAsyncSubPackageRules([
+      { test: /^src\/a\//, minSize: 1024, root: 'async-a' },
+    ])).toThrow('必须同时配置 minChunks')
+
+    expect(() => normalizeAsyncSubPackageRules([
+      { minChunks: 2, minSize: 2000, maxSize: 1000, root: ['async-a', 'async-b'] },
+    ])).toThrow('不能大于 maxSize')
+  })
+
+  test('extracts clean logical path from mini-css-extract-plugin CssModule identifier', () => {
+    const cssMod = {
+      type: 'css/mini-extract',
+      identifier: () => 'css|/proj/node_modules/css-loader/dist/cjs.js!/proj/src/shared/theme.css|0|layer|supports|media}}}',
+    }
+    expect(getModuleMatchPaths(cssMod, '/proj/src')).toEqual(['src/shared/theme.css', 'shared/theme.css'])
+  })
 })
 
