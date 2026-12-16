@@ -4,7 +4,7 @@ import { REG_SCRIPTS, REG_STYLE } from '@tarojs/helper'
 import postcss from 'postcss'
 
 import { createAsyncCommonChunkName, getAsyncRootAssetNames, getAsyncRootForModule, getSingleAsyncRootForModules, getSourceRootForResource, normalizePathForAsyncSubPackage } from './asyncSubPackage'
-import { allocateAsyncChunksShared, getModuleMatchPaths, getSourceRelativePath, resolveAsyncSubPackageRule } from './asyncSubPackageConfig'
+import { allocateAsyncChunksShared, getModuleMatchPaths, getSourceRelativePath, matchesCondition, matchesRuleConditionsForCandidates, resolveAsyncSubPackageRule } from './asyncSubPackageConfig'
 import { createSharedRuntimeWaitSource } from './asyncSubPackageRuntime'
 import { getSharedRuntimeGlobalObject, SHARED_GLOBAL_ASYNC } from './sharedRuntimeConstants'
 
@@ -19,8 +19,9 @@ type TaroMiniPlugin = BaseMiniPlugin<any, any>
 
 const PLUGIN_NAME = 'TaroAsyncSubPackagePlugin'
 const ASYNC_SUBPACKAGE_ENTRY = 'index'
-const COMMON_CACHE_GROUP_PATCHED = Symbol.for('taroAsyncSubPackageCommonCacheGroupPatched')
-const VENDORS_CACHE_GROUP_PATCHED = Symbol.for('taroAsyncSubPackageVendorsCacheGroupPatched')
+const SHARED_CACHE_GROUP_PATCHED = Symbol.for('taroAsyncSubPackageSharedCacheGroupPatched')
+const SHARED_ASYNC_CACHE_GROUP_PREFIX = 'taroAsyncShared_'
+const SHARED_ASYNC_CHUNK_HINT_PREFIX = '__taro_async_shared_'
 const STYLE_IMPORT_REQUEST_REG = /^\s*(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^'")\s]+))/i
 
 function getModuleResource (module: any): string {
@@ -32,6 +33,12 @@ function isJavaScriptModule (module: any): boolean {
   const resource = getModuleResource(module)
   if (moduleType.startsWith('css') || REG_STYLE.test(resource)) return false
   return REG_SCRIPTS.test(resource)
+}
+
+function isJsonModule (module: any): boolean {
+  const moduleType = module?.type || ''
+  if (moduleType === 'json' || moduleType.startsWith('json/')) return true
+  return /\.json$/i.test(getModuleResource(module))
 }
 
 function getAsyncRootFromChunkName (chunkName: string | undefined, asyncRootMap: Map<string, string>): string | false {
@@ -244,6 +251,230 @@ function createMiniAsyncSubPackageRuntimeModuleClass (
   }
 }
 
+interface GuardedCompilerState {
+  compilation: any
+  asyncOnlyCache: Map<any, boolean>
+}
+
+const guardedCompilerStates = new WeakMap<any, GuardedCompilerState>()
+
+function matchesChunksSpec (chunksSpec: any, chunk: any): boolean {
+  if (chunksSpec instanceof RegExp) {
+    chunksSpec.lastIndex = 0
+    return Boolean(chunk?.name && chunksSpec.test(chunk.name))
+  }
+  if (typeof chunksSpec === 'function') {
+    return Boolean(chunksSpec(chunk))
+  }
+  return false
+}
+
+function isAsyncOnlyChunksSpec (
+  chunksSpec: any,
+  state?: GuardedCompilerState,
+  module?: any,
+  context?: any
+): boolean {
+  if (chunksSpec === 'async') return true
+  if (chunksSpec === 'all' || chunksSpec === 'initial' || chunksSpec === undefined) return false
+  if (!(chunksSpec instanceof RegExp) && typeof chunksSpec !== 'function') return false
+
+  if (state?.compilation?.chunks) {
+    if (state.asyncOnlyCache.has(chunksSpec)) return state.asyncOnlyCache.get(chunksSpec)!
+    let hasInitialChunk = false
+    for (const chunk of state.compilation.chunks) {
+      if (!chunk?.canBeInitial?.()) continue
+      hasInitialChunk = true
+      try {
+        if (matchesChunksSpec(chunksSpec, chunk)) {
+          state.asyncOnlyCache.set(chunksSpec, false)
+          return false
+        }
+      } catch {
+        state.asyncOnlyCache.set(chunksSpec, false)
+        return false
+      }
+    }
+    if (hasInitialChunk) {
+      state.asyncOnlyCache.set(chunksSpec, true)
+      return true
+    }
+  }
+
+  // 独立单测（无真实 compilation）兜底：构造带典型名称与属性的探测 chunk。
+  const fakeInitial = {
+    canBeInitial: () => true,
+    hasRuntime: () => false,
+    isOnlyInitial: () => true,
+    name: 'pages/index/index',
+    id: 'pages/index/index',
+    groupsIterable: new Set(),
+  }
+  try {
+    if (matchesChunksSpec(chunksSpec, fakeInitial)) return false
+  } catch {
+    return false
+  }
+
+  if (context?.chunkGraph?.getModuleChunksIterable && module) {
+    const modChunks = Array.from(context.chunkGraph.getModuleChunksIterable(module) || []) as any[]
+    if (modChunks.length > 0) {
+      return modChunks.some(chunk => !chunk?.canBeInitial?.() && (() => {
+        try { return matchesChunksSpec(chunksSpec, chunk) } catch { return false }
+      })())
+    }
+  }
+
+  if (typeof chunksSpec === 'function') {
+    const fakeInitialSameName = {
+      ...fakeInitial,
+      name: 'pages/sub1/lazy-probe',
+      id: 'pages/sub1/lazy-probe',
+    }
+    const fakeAsync = {
+      canBeInitial: () => false,
+      hasRuntime: () => false,
+      isOnlyInitial: () => false,
+      name: 'pages/sub1/lazy-probe',
+      id: 'pages/sub1/lazy-probe',
+      groupsIterable: new Set(),
+    }
+    try {
+      return !matchesChunksSpec(chunksSpec, fakeInitial) &&
+        !matchesChunksSpec(chunksSpec, fakeInitialSameName) &&
+        Boolean(matchesChunksSpec(chunksSpec, fakeAsync))
+    } catch {
+      return false
+    }
+  }
+
+  return false
+}
+
+function isAsyncOnlyCacheGroup (
+  cacheGroup: any,
+  topLevelChunks: any,
+  state?: GuardedCompilerState,
+  module?: any,
+  context?: any
+): boolean {
+  const chunksSpec = cacheGroup?.chunks !== undefined
+    ? cacheGroup.chunks
+    : (typeof cacheGroup?.chunksFilter === 'function' ? cacheGroup.chunksFilter : topLevelChunks)
+  return isAsyncOnlyChunksSpec(chunksSpec, state, module, context)
+}
+
+function matchesOriginalCacheGroupTest (originalTest: any, module: any, context: any): boolean {
+  if (typeof originalTest === 'function') return Boolean(originalTest(module, context))
+  if (originalTest instanceof RegExp) {
+    originalTest.lastIndex = 0
+    const name = (typeof module?.nameForCondition === 'function' ? module.nameForCondition() : '') || getModuleResource(module)
+    return Boolean(name && originalTest.test(name))
+  }
+  if (typeof originalTest === 'string') {
+    const name = (typeof module?.nameForCondition === 'function' ? module.nameForCondition() : '') || getModuleResource(module)
+    return Boolean(name && name.startsWith(originalTest))
+  }
+  return originalTest !== false
+}
+
+function filterFunctionCacheGroupResult (
+  result: any,
+  topLevelChunks: any,
+  state?: GuardedCompilerState,
+  module?: any,
+  context?: any
+): any {
+  if (!result) return result
+  const list = Array.isArray(result) ? result : [result]
+  const kept = list.filter(item => item && isAsyncOnlyCacheGroup(item, topLevelChunks, state, module, context))
+  return Array.isArray(result) ? kept : kept[0]
+}
+
+/**
+ * 在 webpack 构造内置 SplitChunksPlugin（normalizeCacheGroups）前保护所有可能抽取同步包的用户/默认 cacheGroups，
+ * 防止纯异步模块在 splitChunks 阶段被提前抽进 common / vendors / 自定义同步组；显式 `chunks: 'async'` 组及仅命中异步 chunk 的自定义过滤器保持原样放行。
+ */
+export function guardSplitChunksCacheGroups (
+  compiler: Compiler,
+  shouldExclude: (module: any, context?: any) => boolean
+): void {
+  const splitChunks = compiler?.options?.optimization?.splitChunks
+  if (!splitChunks || splitChunks === false) return
+
+  let state = guardedCompilerStates.get(compiler)
+  if (!state) {
+    state = { compilation: null, asyncOnlyCache: new Map() }
+    guardedCompilerStates.set(compiler, state)
+    if (typeof compiler?.hooks?.compilation?.tap === 'function') {
+      compiler.hooks.compilation.tap(`${PLUGIN_NAME}:GuardCacheGroups`, (compilation: any) => {
+        if (compilation?.compiler?.isChild?.()) return
+        state!.compilation = compilation
+        state!.asyncOnlyCache = new Map()
+      })
+    }
+  }
+
+  if (typeof splitChunks.cacheGroups === 'function') {
+    const rawGetCacheGroups = splitChunks.cacheGroups as any
+    if (rawGetCacheGroups[SHARED_CACHE_GROUP_PATCHED]) return
+    const wrapped = (module: any, context?: any) => {
+      const result = rawGetCacheGroups(module, context)
+      if (!result || !shouldExclude(module, context)) return result
+      return filterFunctionCacheGroupResult(result, splitChunks.chunks, state, module, context)
+    }
+    Object.defineProperty(wrapped, SHARED_CACHE_GROUP_PATCHED, { value: true, enumerable: false })
+    splitChunks.cacheGroups = wrapped
+    return
+  }
+
+  const patchSharedCacheGroup = (cacheGroup: any) => {
+    if (!cacheGroup || cacheGroup === false || cacheGroup[SHARED_CACHE_GROUP_PATCHED]) return
+    const originalTest = cacheGroup.test
+    cacheGroup.test = (module: any, context: any) => {
+      // 只保护可能抽取到同步包的组，避免纯异步模块进入 common / vendors / 自定义同步组；
+      // 仅选择异步 chunk 的用户自定义 filter/RegExp 保持原样放行。
+      if (!isAsyncOnlyCacheGroup(cacheGroup, splitChunks.chunks, state, module, context) && shouldExclude(module, context)) {
+        return false
+      }
+      return matchesOriginalCacheGroupTest(originalTest, module, context)
+    }
+    // 同一插件实例多次 apply、或 webpack-chain 多次构建 options 时，避免对 test 反复套娃。
+    Object.defineProperty(cacheGroup, SHARED_CACHE_GROUP_PATCHED, { value: true, enumerable: false })
+  }
+
+  const cacheGroups = splitChunks.cacheGroups || {}
+  for (const [key, rawCacheGroup] of Object.entries(cacheGroups)) {
+    if (!rawCacheGroup) continue
+    if (key === 'asyncSubPackage' || key.startsWith(SHARED_ASYNC_CACHE_GROUP_PREFIX)) continue
+
+    if (typeof rawCacheGroup === 'function') {
+      if ((rawCacheGroup as any)[SHARED_CACHE_GROUP_PATCHED]) continue
+      const wrapped = (module: any, context?: any) => {
+        const result = rawCacheGroup(module, context)
+        if (!result || !shouldExclude(module, context)) return result
+        return filterFunctionCacheGroupResult(result, splitChunks.chunks, state, module, context)
+      }
+      Object.defineProperty(wrapped, SHARED_CACHE_GROUP_PATCHED, { value: true, enumerable: false })
+      ;(cacheGroups as any)[key] = wrapped
+      continue
+    }
+
+    if (rawCacheGroup instanceof RegExp || typeof rawCacheGroup === 'string') {
+      if (splitChunks.chunks === 'async') continue
+      const cacheGroup = ((cacheGroups as any)[key] = { test: rawCacheGroup })
+      patchSharedCacheGroup(cacheGroup)
+      continue
+    }
+
+    if (typeof rawCacheGroup === 'object') {
+      if ((rawCacheGroup as any).chunks === 'async') continue
+      patchSharedCacheGroup(rawCacheGroup)
+    }
+  }
+  splitChunks.cacheGroups = cacheGroups
+}
+
 /**
  * 异步分包插件：集中处理 asyncSubPackage 的 chunk 归属、运行时加载补丁、异步分包入口和 app.json 注册。
  *
@@ -266,6 +497,12 @@ export default class AsyncSubPackagePlugin {
   private blockedAsyncRootCompilations = new WeakSet<object>()
   private asyncChunkConsumers = new Map<string, string[]>()
   private asyncDependencyRuleCache = new WeakMap<any, NormalizedAsyncSubPackageRule | null | undefined>()
+  private asyncCrossTargetsCache = new WeakMap<any, Set<string>>()
+  private currentCompilation: any = null
+  private reportedSharedRuleConflicts = new Set<string>()
+  private sharedSplitChunksPlugins = new WeakMap<Compiler, any>()
+  private compilationPageEntryModules: Map<any, string> | null = null
+  private compilationPageCache = new WeakMap<any, Set<string>>()
 
   constructor (miniPlugin: TaroMiniPlugin, asyncRootMap?: Map<string, string>) {
     this.miniPlugin = miniPlugin
@@ -315,6 +552,7 @@ export default class AsyncSubPackagePlugin {
       this.appliedCompilers.add(compiler)
       compiler.hooks.compilation.tap(PLUGIN_NAME, (compilation: any) => {
         if (this.isChildCompilation(compilation)) return
+        this.currentCompilation = compilation
         this.asyncModuleCache = new WeakMap()
         this.asyncModuleSourceRootCache = new WeakMap()
         this.asyncChunkRootCache = new WeakMap()
@@ -322,6 +560,10 @@ export default class AsyncSubPackagePlugin {
         this.usedAsyncRoots = new Set()
         this.asyncChunkConsumers = new Map()
         this.asyncDependencyRuleCache = new WeakMap()
+        this.asyncCrossTargetsCache = new WeakMap()
+        this.reportedSharedRuleConflicts = new Set()
+        this.compilationPageEntryModules = null
+        this.compilationPageCache = new WeakMap()
         this.unnamedChunkKeys = new WeakMap()
         this.unnamedChunkKeySeq = 0
       })
@@ -393,45 +635,28 @@ export default class AsyncSubPackagePlugin {
 
   // ==================== Async SplitChunks ====================
 
-  // ==================== Async SplitChunks ====================
-
   // 此处直接改写共享的 compiler.options.optimization.splitChunks.cacheGroups，
   // 生效前提是 SplitChunksPlugin 在其 normalizeCacheGroups 阶段（compiler.thisCompilation 前）
   // 读取并且引用同一组对象；webpack 升级时请确认该读取时机没有发生变化，
   // 并顺带核对 SplitChunksPlugin README 中 cacheGroups 归一化文档。
+  shouldExcludeFromSyncSplitChunks (module: any, context?: any): boolean {
+    const effectiveContext = context?.chunkGraph
+      ? context
+      : {
+        chunkGraph: context?.chunkGraph || this.currentCompilation?.chunkGraph,
+        moduleGraph: context?.moduleGraph || this.currentCompilation?.moduleGraph,
+      }
+    return this.isPureAsyncSubPackageModule(module, effectiveContext)
+  }
+
   private setupAsyncSplitChunks (compiler: Compiler) {
+    guardSplitChunksCacheGroups(compiler, (module, context) => this.shouldExcludeFromSyncSplitChunks(module, context))
+
     const splitChunks = compiler.options.optimization?.splitChunks
-    if (!splitChunks) return
-
-    const matchesOriginalCacheGroupTest = (originalTest: any, module: any, context: any): boolean => {
-      if (typeof originalTest === 'function') return Boolean(originalTest(module, context))
-      if (originalTest instanceof RegExp) {
-        originalTest.lastIndex = 0
-        return originalTest.test(getModuleResource(module))
-      }
-      return originalTest !== false
-    }
-
-    const patchSharedCacheGroup = (cacheGroup: any, patchedSymbol: symbol) => {
-      if (!cacheGroup || cacheGroup === false || cacheGroup[patchedSymbol]) return
-      const originalTest = cacheGroup.test
-      cacheGroup.test = (module: any, context: any) => {
-        // 只保护纯 asyncSubPackage 模块，避免被默认 common/vendors 抽到同步包。
-        // 被 initial chunk 与 async chunk 同时引用的共享模块（含三方库）仍交给 common/vendors 只打一份在同步包。
-        if (this.isPureAsyncSubPackageModule(module, context)) return false
-        return matchesOriginalCacheGroupTest(originalTest, module, context)
-      }
-      // 同一插件实例多次 apply、或 webpack-chain 多次构建 options 时，避免对 test 反复套娃。
-      Object.defineProperty(cacheGroup, patchedSymbol, { value: true, enumerable: false })
-    }
-
-    const cacheGroups = splitChunks.cacheGroups || {}
-    patchSharedCacheGroup((cacheGroups as any).common, COMMON_CACHE_GROUP_PATCHED)
-    patchSharedCacheGroup((cacheGroups as any).vendors, VENDORS_CACHE_GROUP_PATCHED)
-
     // 纯规则模式没有 sourceRoot -> asyncRoot 映射，legacy 共享 cache group 不做事，直接跳过。
-    if (this.asyncRules.length === 0) {
-      (cacheGroups as any).asyncSubPackage = {
+    if (splitChunks && splitChunks !== false && this.asyncRules.length === 0 && typeof splitChunks.cacheGroups !== 'function') {
+      const cacheGroups = splitChunks.cacheGroups || {}
+      ;(cacheGroups as any).asyncSubPackage = {
         chunks: 'async',
         minChunks: 2,
         minSize: 0,
@@ -444,8 +669,64 @@ export default class AsyncSubPackagePlugin {
         },
         test: (module: any, context: any) => this.isAsyncSubPackageModule(module, context),
       }
+      splitChunks.cacheGroups = cacheGroups
     }
-    splitChunks.cacheGroups = cacheGroups
+
+    // 内置 SplitChunksPlugin 已在 webpack(options) 构造阶段固化 cacheGroups 键集合，
+    // 新增的共享异步分包规则必须通过独立 SplitChunksPlugin 实例挂到 optimizeChunks（stage 10）才能生效，
+    // 且即使用户显式关闭 optimization.splitChunks = false 仍应独立运行。
+    this.applySharedAsyncSplitChunksPlugin(compiler)
+  }
+
+  private applySharedAsyncSplitChunksPlugin (compiler: Compiler) {
+    const SplitChunksPlugin = compiler.webpack?.optimize?.SplitChunksPlugin
+    if (!SplitChunksPlugin) return
+
+    const sharedRules = this.getSharedAsyncRules()
+    const sharedCacheGroups: Record<string, any> = {
+      default: false,
+      defaultVendors: false,
+    }
+    for (const rule of sharedRules) {
+      const cacheGroup: Record<string, any> = {
+        chunks: 'async',
+        // matchesSharedAsyncCacheGroup 已按 crossTargetCount >= rule.minChunks 做语义过滤，
+        // 这里设为 1 以支持单个跨页 direct import() chunk 内按 rules 拆分，以及嵌套动态 import() 共享抽离。
+        minChunks: 1,
+        minSize: rule.minSize ?? 0,
+        minRemainingSize: 0,
+        maxAsyncRequests: Infinity,
+        maxInitialRequests: Infinity,
+        priority: rule.priority,
+        idHint: `${SHARED_ASYNC_CHUNK_HINT_PREFIX}${rule.index}`,
+        reuseExistingChunk: true,
+        test: (module: any, context: any) => this.matchesSharedAsyncCacheGroup(rule, module, context),
+      }
+      if (rule.maxSize != null) {
+        // 将共享规则的 maxSize 同步透传给 SplitChunksPlugin，避免超大共享模块合集被打成单个超限 chunk 导致无法装箱。
+        cacheGroup.maxSize = rule.maxSize
+      }
+      sharedCacheGroups[`${SHARED_ASYNC_CACHE_GROUP_PREFIX}${rule.index}`] = cacheGroup
+    }
+
+    const pluginOptions = {
+      chunks: 'async',
+      minSize: 0,
+      minRemainingSize: 0,
+      maxAsyncRequests: Infinity,
+      maxInitialRequests: Infinity,
+      cacheGroups: sharedCacheGroups,
+    }
+    const existing = this.sharedSplitChunksPlugins.get(compiler)
+    if (existing) {
+      existing.options = new SplitChunksPlugin(pluginOptions).options
+      return
+    }
+    if (sharedRules.length === 0) return
+
+    const plugin = new SplitChunksPlugin(pluginOptions)
+    this.sharedSplitChunksPlugins.set(compiler, plugin)
+    plugin.apply(compiler)
   }
 
   private getCachedAsyncRootForModule (module: any, context: any): string | null | undefined {
@@ -457,8 +738,11 @@ export default class AsyncSubPackagePlugin {
 
   private isAsyncSubPackageModule (module: any, context: any): boolean {
     if (!this.isEnabled()) return false
+    if (this.asyncRules.length > 0) {
+      if (!isJavaScriptModule(module) && !isJsonModule(module) && !this.isStyleModule(module)) return false
+      return this.isPureAsyncModule(module, context)
+    }
     if (!isJavaScriptModule(module)) return false
-    if (this.asyncRules.length > 0) return this.isPureAsyncModule(module, context)
     const asyncRoot = this.getCachedAsyncRootForModule(module, context)
     return Boolean(asyncRoot)
   }
@@ -496,7 +780,7 @@ export default class AsyncSubPackagePlugin {
       }
       return
     }
-    if (isJavaScriptModule(module) || this.isStyleModule(module)) out.push(module)
+    if (isJavaScriptModule(module) || isJsonModule(module) || this.isStyleModule(module)) out.push(module)
   }
 
   private getModuleSourceResource (module: any): string | null {
@@ -505,10 +789,373 @@ export default class AsyncSubPackagePlugin {
     return getSourceRelativePath(resource, this.miniPlugin.options.sourceDir)
   }
 
+  private getRegularAsyncRules (): NormalizedAsyncSubPackageRule[] {
+    return this.asyncRules.filter(rule => rule.minChunks == null)
+  }
+
+  private getSharedAsyncRules (): NormalizedAsyncSubPackageRule[] {
+    return this.asyncRules.filter(rule => (rule.minChunks ?? 0) >= 2)
+  }
+
+  private getFallbackAsyncRules (): NormalizedAsyncSubPackageRule[] {
+    return this.asyncRules.filter(rule => rule.minChunks === 1)
+  }
+
   private resolveFileRuleForModule (module: any): NormalizedAsyncSubPackageRule | null {
+    const regularRules = this.getRegularAsyncRules()
+    if (!regularRules.length) return null
     const matchPaths = getModuleMatchPaths(module, this.miniPlugin.options.sourceDir)
     if (!matchPaths.length) return null
-    return resolveAsyncSubPackageRule(this.asyncRules, matchPaths)
+    return resolveAsyncSubPackageRule(regularRules, matchPaths)
+  }
+
+  private reportSharedRuleConflict (conflictKey: string, error: unknown, compilation?: any): void {
+    const targetCompilation = compilation || this.currentCompilation
+    const message = error instanceof Error ? error.message : String(error)
+    if (!this.reportedSharedRuleConflicts.has(conflictKey)) {
+      this.reportedSharedRuleConflicts.add(conflictKey)
+      targetCompilation?.errors?.push(error instanceof Error ? error : new Error(message))
+    }
+  }
+
+  private getMatchingSharedRulesForModule (
+    module: any,
+    crossTargetCount: number
+  ): { rules: NormalizedAsyncSubPackageRule[], matchPaths: string[] } {
+    const eligibleRules = this.getSharedAsyncRules().filter(rule => (rule.minChunks ?? Infinity) <= crossTargetCount)
+    if (!eligibleRules.length) return { rules: [], matchPaths: [] }
+    const matchPaths = getModuleMatchPaths(module, this.miniPlugin.options.sourceDir)
+    if (!matchPaths.length) return { rules: [], matchPaths: [] }
+    const rules = eligibleRules
+      .filter(rule => matchesRuleConditionsForCandidates(rule, matchPaths))
+      .sort((a, b) => b.priority - a.priority || a.index - b.index)
+    return { rules, matchPaths }
+  }
+
+  private hasPriorityTierConflict (
+    priority: number,
+    matchedRules: NormalizedAsyncSubPackageRule[],
+    matchPaths: string[],
+    compilation?: any
+  ): boolean {
+    const samePriority = matchedRules.filter(item => item.priority === priority)
+    if (samePriority.length <= 1) return false
+    const firstKey = this.getRuleTargetKey(samePriority[0])
+    const conflicting = samePriority.some(item => this.getRuleTargetKey(item) !== firstKey)
+    if (!conflicting) return false
+    const conflictKey = `shared-conflict:${samePriority.map(item => item.index).sort((a, b) => a - b).join(',')}`
+    this.reportSharedRuleConflict(conflictKey, new Error(
+      `[taro asyncSubPackage] 文件 "${matchPaths[0]}" 同时命中规则 ${samePriority.map(item => item.index + 1).join('、')}，` +
+      '最高 priority 并列但目标配置不同，请调整 priority 或统一 root'
+    ), compilation)
+    return true
+  }
+
+  /**
+   * 统一计算模块沿异步 issuer 链可达的跨异步分包目标集合：
+   * - 命中常规异步分包规则的节点立即收敛为 `regular:<targetKey>`；
+   * - 未命中任何常规规则但直达业务页面/组件入口的节点收敛为 `consumer:<packageRoot>`；
+   * - 通过 Tarjan SCC 合并所有外部 issuer 的目标集，避免“常规 + 未匹配/兜底消费方混用”时误短路漏计。
+   */
+  private getReachableAsyncTargets (module: any, moduleGraph: any, compilation?: any): Set<string> {
+    if (!module) return new Set()
+    const cached = this.asyncCrossTargetsCache.get(module)
+    if (cached) return cached
+
+    const comp = compilation || this.currentCompilation
+    const pageEntryModules = comp ? this.getCachedPageEntryModules(comp) : new Map<any, string>()
+
+    let nextIndex = 0
+    const indices = new Map<any, number>()
+    const lowlink = new Map<any, number>()
+    const onStack = new Set<any>()
+    const stack: any[] = []
+
+    const strongConnect = (current: any) => {
+      if (this.asyncCrossTargetsCache.has(current)) return
+
+      const direct = this.resolveFileRuleForModule(current)
+      if (direct) {
+        this.asyncCrossTargetsCache.set(current, new Set([`regular:${this.getRuleTargetKey(direct)}`]))
+        return
+      }
+      const directPage = pageEntryModules.get(current)
+      if (directPage) {
+        this.asyncCrossTargetsCache.set(current, new Set([`consumer:${this.getConsumerPackageRoot(directPage)}`]))
+        return
+      }
+
+      const currentIndex = nextIndex++
+      indices.set(current, currentIndex)
+      lowlink.set(current, currentIndex)
+      stack.push(current)
+      onStack.add(current)
+
+      for (const issuerModule of this.getModuleIssuers(current, moduleGraph)) {
+        if (this.asyncCrossTargetsCache.has(issuerModule)) continue
+        const issuerDirect = this.resolveFileRuleForModule(issuerModule)
+        if (issuerDirect) {
+          this.asyncCrossTargetsCache.set(issuerModule, new Set([`regular:${this.getRuleTargetKey(issuerDirect)}`]))
+          continue
+        }
+        const issuerDirectPage = pageEntryModules.get(issuerModule)
+        if (issuerDirectPage) {
+          this.asyncCrossTargetsCache.set(issuerModule, new Set([`consumer:${this.getConsumerPackageRoot(issuerDirectPage)}`]))
+          continue
+        }
+        if (!indices.has(issuerModule)) {
+          strongConnect(issuerModule)
+          lowlink.set(current, Math.min(lowlink.get(current)!, lowlink.get(issuerModule)!))
+        } else if (onStack.has(issuerModule)) {
+          lowlink.set(current, Math.min(lowlink.get(current)!, indices.get(issuerModule)!))
+        }
+      }
+
+      if (lowlink.get(current) === indices.get(current)) {
+        const scc: any[] = []
+        while (stack.length > 0) {
+          const node = stack.pop()!
+          onStack.delete(node)
+          scc.push(node)
+          if (node === current) break
+        }
+
+        const sccSet = new Set(scc)
+        const targets = new Set<string>()
+        for (const node of scc) {
+          for (const issuerModule of this.getModuleIssuers(node, moduleGraph)) {
+            if (sccSet.has(issuerModule)) continue
+            const issuerTargets = this.asyncCrossTargetsCache.get(issuerModule)
+            if (issuerTargets) {
+              for (const key of issuerTargets) targets.add(key)
+            }
+          }
+        }
+
+        for (const node of scc) {
+          this.asyncCrossTargetsCache.set(node, targets)
+        }
+      }
+    }
+
+    strongConnect(module)
+    return this.asyncCrossTargetsCache.get(module) || new Set()
+  }
+
+  private getCachedPageEntryModules (compilation: any): Map<any, string> {
+    if (!this.compilationPageEntryModules) {
+      this.compilationPageEntryModules = this.getPageEntryModules(compilation)
+    }
+    return this.compilationPageEntryModules
+  }
+
+  private getConsumerPackageRoot (pagePath: string): string {
+    const normalized = normalizePackagePath(pagePath)
+    const appConfig: any = this.miniPlugin.appConfig || {}
+    for (const subPackage of (appConfig.subPackages || appConfig.subpackages || [])) {
+      if (!subPackage?.root) continue
+      const subRoot = normalizePackagePath(subPackage.root)
+      if (normalized === subRoot || normalized.startsWith(`${subRoot}/`)) {
+        return `subpkg:${subRoot}`
+      }
+    }
+    const components: string[] = appConfig.components || []
+    if (components.some(comp => typeof comp === 'string' && normalizePackagePath(comp) === normalized)) {
+      return `comp:${normalized}`
+    }
+    return 'main'
+  }
+
+  /**
+   * 计算模块的跨异步分包复用数（兼容常规异步分包、直接页面/组件消费及两者混用场景）。
+   */
+  private getCrossAsyncTargetCount (module: any, moduleGraph: any, compilation?: any): number {
+    return this.getReachableAsyncTargets(module, moduleGraph, compilation).size
+  }
+
+  private matchesSharedAsyncCacheGroup (rule: NormalizedAsyncSubPackageRule, module: any, context: any): boolean {
+    if (!this.isEnabled()) return false
+    if (!isJavaScriptModule(module) && !isJsonModule(module) && !this.isStyleModule(module)) return false
+    if (!this.isPureAsyncModule(module, context)) return false
+    const crossTargetCount = this.getCrossAsyncTargetCount(module, context?.moduleGraph)
+    if (crossTargetCount < (rule.minChunks ?? 2)) return false
+    const { rules: matchedRules, matchPaths } = this.getMatchingSharedRulesForModule(module, crossTargetCount)
+    if (!matchedRules.includes(rule)) return false
+    // SplitChunksPlugin 阶段只拦截最高 priority 层的同级冲突；若更高优先级的 minSize 规则明确命中大模块，
+    // 不提前因低优先级层并列而误报冲突（若小模块降级到底层且层内冲突，会在 assignAsyncChunksByRules 阶段检出）。
+    if (this.hasPriorityTierConflict(matchedRules[0].priority, matchedRules, matchPaths)) return false
+    return true
+  }
+
+  private getSharedRuleForChunk (chunk: any): NormalizedAsyncSubPackageRule | null {
+    const hints: Iterable<string> | undefined = chunk?.idNameHints
+    if (!hints) return null
+    let best: NormalizedAsyncSubPackageRule | null = null
+    for (const hint of hints) {
+      if (!hint.startsWith(SHARED_ASYNC_CHUNK_HINT_PREFIX)) continue
+      const ruleIndex = Number(hint.slice(SHARED_ASYNC_CHUNK_HINT_PREFIX.length))
+      const found = this.asyncRules.find(rule => rule.index === ruleIndex && (rule.minChunks ?? 0) >= 2)
+      if (!found) continue
+      if (!best || found.priority > best.priority || (found.priority === best.priority && found.index < best.index)) {
+        best = found
+      }
+    }
+    return best
+  }
+
+  private getModuleChunkSetKey (module: any, chunkGraph: any): string {
+    const chunks = Array.from(chunkGraph?.getModuleChunksIterable?.(module) || [])
+    return chunks.map(chunk => this.getChunkKey(chunk)).sort().join('\u0000')
+  }
+
+  private getTierCandidateJsSize (
+    rule: NormalizedAsyncSubPackageRule,
+    targetChunkSetKey: string,
+    relevantModules: any[],
+    compilation: any
+  ): number {
+    let candidateJsSize = 0
+    for (const candidate of relevantModules) {
+      if (String(candidate?.type || '').startsWith('css')) continue
+      if (this.getModuleChunkSetKey(candidate, compilation.chunkGraph) !== targetChunkSetKey) continue
+      const candidateTargets = this.getReachableAsyncTargets(candidate, compilation.moduleGraph, compilation)
+      if (candidateTargets.size < (rule.minChunks ?? 2)) continue
+      const candidatePaths = getModuleMatchPaths(candidate, this.miniPlugin.options.sourceDir)
+      if (!candidatePaths.length || !matchesRuleConditionsForCandidates(rule, candidatePaths)) continue
+      if (typeof candidate.size === 'function') candidateJsSize += candidate.size() || 0
+    }
+    return candidateJsSize
+  }
+
+  private isBelowMatchedSharedRuleMinSize (
+    module: any,
+    targets: Set<string>,
+    relevantModules: any[],
+    compilation: any
+  ): boolean {
+    if (targets.size < 2) return false
+    const { rules: matchedRules, matchPaths } = this.getMatchingSharedRulesForModule(module, targets.size)
+    if (matchedRules.length === 0) return false
+
+    const targetChunkSetKey = this.getModuleChunkSetKey(module, compilation.chunkGraph)
+    const priorities = Array.from(new Set(matchedRules.map(rule => rule.priority)))
+    for (const priority of priorities) {
+      const tierRules = matchedRules.filter(rule => rule.priority === priority)
+      const hasEligibleRule = tierRules.some(rule => {
+        const minSize = rule.minSize ?? 0
+        if (minSize <= 0) return true
+        return this.getTierCandidateJsSize(rule, targetChunkSetKey, relevantModules, compilation) >= minSize
+      })
+      if (!hasEligibleRule) continue
+      if (this.hasPriorityTierConflict(priority, matchedRules, matchPaths, compilation)) {
+        return true
+      }
+      return false
+    }
+    return true
+  }
+
+  private resolveSharedRuleForChunkFallback (
+    chunk: any,
+    relevantModules: any[],
+    compilation: any,
+    hasJs: boolean
+  ): NormalizedAsyncSubPackageRule | null {
+    if (this.getSharedAsyncRules().length === 0) return null
+    const chunkJsSize = hasJs ? this.getChunkJsSize(chunk, compilation.chunkGraph) : 0
+    let matched: NormalizedAsyncSubPackageRule | null = null
+    for (const module of relevantModules) {
+      const crossTargetCount = this.getCrossAsyncTargetCount(module, compilation.moduleGraph, compilation)
+      if (crossTargetCount < 2) return null
+      const { rules: matchedRules, matchPaths } = this.getMatchingSharedRulesForModule(module, crossTargetCount)
+      if (matchedRules.length === 0) return null
+      const eligible = matchedRules.filter(rule => !hasJs || (rule.minSize ?? 0) <= chunkJsSize)
+      if (eligible.length === 0) return null
+      if (this.hasPriorityTierConflict(eligible[0].priority, matchedRules, matchPaths, compilation)) return null
+      const sharedRule = eligible[0]
+      if (matched && this.getRuleTargetKey(matched) !== this.getRuleTargetKey(sharedRule)) return null
+      matched = sharedRule
+    }
+    return matched
+  }
+
+  private collectAllChunkModules (chunk: any, chunkGraph: any): Set<any> {
+    const result = new Set<any>()
+    const visit = (module: any) => {
+      if (!module || result.has(module)) return
+      result.add(module)
+      if (this.isConcatenatedModule(module)) {
+        const innerList = Array.from((module as any).modules || []) as any[]
+        for (const item of innerList) {
+          visit(item?.module ?? item)
+        }
+      }
+    }
+    for (const module of chunkGraph.getChunkModulesIterable(chunk)) {
+      visit(module)
+    }
+    return result
+  }
+
+  private resolveFallbackRuleForChunk (
+    chunk: any,
+    relevantModules: any[],
+    compilation: any,
+    hasJs: boolean
+  ): NormalizedAsyncSubPackageRule | null {
+    const fallbackRules = this.getFallbackAsyncRules()
+    if (fallbackRules.length === 0) return null
+
+    // exclude 对 chunk 内全部模块（含 node_modules 与 asset/resource 等非脚本资源）生效；
+    // minSize 仅过滤实际产出 JS/JSON 的 chunk（纯 CSS chunk 仍需重命名以完成样式回填，且不注册幽灵分包）。
+    const allChunkModules = this.collectAllChunkModules(chunk, compilation.chunkGraph)
+    const allChunkModuleList = Array.from(allChunkModules)
+    const chunkJsSize = hasJs ? this.getChunkJsSize(chunk, compilation.chunkGraph) : 0
+    const eligibleFallbackRules = fallbackRules.filter(rule => {
+      if (hasJs && chunkJsSize < (rule.minSize ?? 0)) return false
+      if (!rule.exclude) return true
+      return !allChunkModuleList.some(module =>
+        getModuleMatchPaths(module, this.miniPlugin.options.sourceDir).some(candidate =>
+          matchesCondition(rule.exclude!, candidate)
+        )
+      )
+    })
+    if (eligibleFallbackRules.length === 0) return null
+
+    // test/include 针对 chunk 根模块（存在外部 issuer 或无 active issuer 的入口模块）匹配，
+    // 使组件私有 CSS/SCSS 与 helper 自动跟随，不因样式扩展名被 test 过滤误拒。
+    const chunkRootModules = relevantModules.filter(module => {
+      const origins = this.getActiveIncomingOrigins(module, compilation.moduleGraph)
+      return origins.length === 0 || origins.some(origin => !allChunkModules.has(origin))
+    })
+    const candidates = chunkRootModules.length > 0 ? chunkRootModules : relevantModules
+
+    let matched: NormalizedAsyncSubPackageRule | null = null
+    for (const module of candidates) {
+      const matchPaths = getModuleMatchPaths(module, this.miniPlugin.options.sourceDir)
+      if (!matchPaths.length) return null
+      const rule = resolveAsyncSubPackageRule(eligibleFallbackRules, matchPaths)
+      if (!rule) return null
+      if (matched && this.getRuleTargetKey(matched) !== this.getRuleTargetKey(rule)) {
+        throw new Error(
+          `[taro asyncSubPackage] 未命中常规规则的异步 chunk 同时命中了多个不同目标的兜底规则（minChunks: 1）：` +
+          `${matched.index + 1}、${rule.index + 1}。请调整 priority 或统一 root。`
+        )
+      }
+      matched = rule
+    }
+    return matched
+  }
+
+  private emitDuplicatedVendorWarning (compilation: any, duplicatedVendors: Map<string, number>) {
+    const entries = Array.from(duplicatedVendors.entries()).sort((a, b) => b[1] - a[1] || a[0].localeCompare(b[0]))
+    const totalBytes = entries.reduce((sum, [, size]) => sum + size, 0)
+    const preview = entries.slice(0, 5).map(([name]) => name).join('、')
+    const suffix = entries.length > 5 ? ` 等共 ${entries.length} 个模块` : ''
+    compilation.warnings.push(new compilation.compiler.webpack.WebpackError(
+      `[${PLUGIN_NAME}] 检测到 ${entries.length} 个第三方模块（约 ${totalBytes} 字节）被多个异步分包重复打包：${preview}${suffix}。` +
+      "建议增加共享异步分包规则（如 { minChunks: 2, root: 'async-shared' }）以消除冗余体积。"
+    ))
   }
 
   private getRuleTargetKey (rule: NormalizedAsyncSubPackageRule): string {
@@ -777,9 +1424,20 @@ export default class AsyncSubPackagePlugin {
     return fallbackKey
   }
 
-  private getChunkSize (chunk: any, chunkGraph: any): number {
+  private chunkHasJavaScriptAsset (chunk: any, relevantModules: any[], chunkGraph: any): boolean {
+    if (typeof chunkGraph?.getChunkModulesIterableBySourceType === 'function') {
+      const jsModules = chunkGraph.getChunkModulesIterableBySourceType(chunk, 'javascript')
+      if (!jsModules) return false
+      const iterator = jsModules[Symbol.iterator]?.()
+      return Boolean(iterator && !iterator.next().done)
+    }
+    return relevantModules.some(module => isJavaScriptModule(module) || isJsonModule(module))
+  }
+
+  private getChunkJsSize (chunk: any, chunkGraph: any): number {
     let size = 0
     for (const module of chunkGraph.getChunkModulesIterable(chunk)) {
+      if (String(module?.type || '').startsWith('css')) continue
       if (typeof module.size === 'function') size += module.size() || 0
     }
     return size
@@ -938,9 +1596,10 @@ export default class AsyncSubPackagePlugin {
   }
 
   private assignAsyncChunksByRules (compilation: any, chunks: Iterable<any>) {
-    const pageEntryModules = this.getPageEntryModules(compilation)
-    const pageCache = new WeakMap<any, Set<string>>()
-    const pending: Array<{ chunk: any, rule: NormalizedAsyncSubPackageRule, consumers: string[] }> = []
+    const pageEntryModules = this.getCachedPageEntryModules(compilation)
+    const pageCache = this.compilationPageCache
+    const pending: Array<{ chunk: any, rule: NormalizedAsyncSubPackageRule, consumers: string[], hasJs: boolean }> = []
+    const duplicatedVendors = new Map<string, number>()
 
     for (const chunk of chunks) {
       if (chunk.hasRuntime?.() || chunk.canBeInitial?.()) continue
@@ -950,24 +1609,60 @@ export default class AsyncSubPackagePlugin {
       if (relevantModules.length === 0) continue
 
       const consumers = this.getConsumerPagesForChunk(chunk, compilation, pageEntryModules, pageCache)
+      const hasJs = this.chunkHasJavaScriptAsset(chunk, relevantModules, compilation.chunkGraph)
+
+      const hintedSharedRule = this.getSharedRuleForChunk(chunk)
+      if (hintedSharedRule) {
+        let hasHintedConflict = false
+        for (const module of relevantModules) {
+          const crossTargetCount = this.getCrossAsyncTargetCount(module, compilation.moduleGraph, compilation)
+          if (crossTargetCount < (hintedSharedRule.minChunks ?? 2)) continue
+          const { rules: matchedRules, matchPaths } = this.getMatchingSharedRulesForModule(module, crossTargetCount)
+          if (this.hasPriorityTierConflict(hintedSharedRule.priority, matchedRules, matchPaths, compilation)) {
+            hasHintedConflict = true
+          }
+        }
+        if (!hasHintedConflict) {
+          pending.push({ chunk, rule: hintedSharedRule, consumers, hasJs })
+        }
+        continue
+      }
 
       const matchedRules = new Set<NormalizedAsyncSubPackageRule>()
       const unmanagedResources = new Set<string>()
+      let hasCrossTargetUnmanaged = false
       for (const module of relevantModules) {
         const rule = this.resolveFileRuleByDependency(module, compilation.moduleGraph)
         if (rule) {
           matchedRules.add(rule)
-        } else if (rule === null) {
+          continue
+        }
+        const targets = this.getReachableAsyncTargets(module, compilation.moduleGraph, compilation)
+        if (this.isBelowMatchedSharedRuleMinSize(module, targets, relevantModules, compilation)) continue
+        if (rule === null) {
+          if (targets.size >= 2) hasCrossTargetUnmanaged = true
           unmanagedResources.add(this.getModuleSourceResource(module) || getModuleResource(module))
+        } else if (targets.size >= 2 && compilation.chunkGraph.getNumberOfModuleChunks(module) >= 2) {
+          const label = getModuleMatchPaths(module, this.miniPlugin.options.sourceDir)[0] || getModuleResource(module)
+          if (!duplicatedVendors.has(label)) {
+            duplicatedVendors.set(label, typeof module.size === 'function' ? (module.size() || 0) : 0)
+          }
         }
       }
-      if (matchedRules.size === 0) continue
+      if (matchedRules.size === 0) {
+        const fallbackSharedRule = this.resolveSharedRuleForChunkFallback(chunk, relevantModules, compilation, hasJs) ||
+          this.resolveFallbackRuleForChunk(chunk, relevantModules, compilation, hasJs)
+        if (fallbackSharedRule) pending.push({ chunk, rule: fallbackSharedRule, consumers, hasJs })
+        continue
+      }
 
       if (unmanagedResources.size > 0) {
+        const suggestion = hasCrossTargetUnmanaged
+          ? "请为这些跨异步分包共享的模块配置共享异步分包规则（如 { minChunks: 2, root: 'async-shared' }），或补充 test 规则 / 调整依赖边界。"
+          : '请为这些模块补充 test 规则或调整依赖边界。'
         throw new Error(
           `[taro asyncSubPackage] 异步 chunk 同时包含已归属与未归属的源码模块，无法安全拆分：` +
-          `${Array.from(unmanagedResources).join('、')}。` +
-          '请为这些模块补充 test 规则或调整依赖边界。'
+          `${Array.from(unmanagedResources).join('、')}。${suggestion}`
         )
       }
 
@@ -977,11 +1672,16 @@ export default class AsyncSubPackagePlugin {
       if (targets.size > 1) {
         throw new Error(
           `[taro asyncSubPackage] 异步 chunk 同时命中了多个不同目标的规则，无法安全拆分：` +
-          `${Array.from(matchedRules).map(rule => rule.index + 1).join('、')}。请为共享模块补充 test 规则或调整依赖边界。`
+          `${Array.from(matchedRules).map(rule => rule.index + 1).join('、')}。` +
+          "请为共享模块配置共享异步分包规则（如 { minChunks: 2, root: 'async-shared' }），或补充 test 规则 / 调整依赖边界。"
         )
       }
 
-      pending.push({ chunk, rule: matchedRules.values().next().value!, consumers })
+      pending.push({ chunk, rule: matchedRules.values().next().value!, consumers, hasJs })
+    }
+
+    if (duplicatedVendors.size > 0) {
+      this.emitDuplicatedVendorWarning(compilation, duplicatedVendors)
     }
 
     // 共享同一物理 root 的规则必须共用容量台账，避免各自填满预算。
@@ -990,7 +1690,7 @@ export default class AsyncSubPackagePlugin {
       rulesByIndex.set(item.rule.index, item.rule)
       return {
         name: this.getChunkKey(item.chunk),
-        size: this.getChunkSize(item.chunk, compilation.chunkGraph),
+        size: item.hasJs ? this.getChunkJsSize(item.chunk, compilation.chunkGraph) : 0,
         ruleIndex: item.rule.index,
       }
     })
@@ -1001,7 +1701,9 @@ export default class AsyncSubPackagePlugin {
       if (!asyncRoot) continue
       const asyncChunkName = createAsyncCommonChunkName(asyncRoot, this.getChunkKey(item.chunk))
       item.chunk.name = asyncChunkName
-      this.usedAsyncRoots.add(asyncRoot)
+      if (item.hasJs) {
+        this.usedAsyncRoots.add(asyncRoot)
+      }
       this.asyncChunkConsumers.set(asyncChunkName, item.consumers)
     }
   }

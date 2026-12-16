@@ -524,6 +524,7 @@ export default class MiniSplitChunksPlugin extends SplitChunksPlugin {
   }
 
   isSubChunk (chunk: Chunk): boolean {
+    if (typeof chunk.canBeInitial === 'function' && !chunk.canBeInitial()) return false
     return Boolean(this.subRootRegExps.find(subRootRegExp => subRootRegExp.test(chunk.name!)))
   }
 
@@ -540,7 +541,10 @@ export default class MiniSplitChunksPlugin extends SplitChunksPlugin {
             return false
           }
           const chunks: any = Array.from(chunkGraph.getModuleChunksIterable(module))
-          return chunks.every(chunk => new RegExp(`^${subRoot}\\/`).test(chunk.name))
+          return chunks.length > 0 && chunks.every(chunk =>
+            (typeof chunk.canBeInitial !== 'function' || chunk.canBeInitial()) &&
+            new RegExp(`^${subRoot}\\/`).test(chunk.name)
+          )
         },
         name: normalizePath(path.join(subRoot, SUB_VENDORS_NAME)),
         minChunks: 2,

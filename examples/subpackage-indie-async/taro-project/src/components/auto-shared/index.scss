@@ -1,0 +1,21 @@
+.auto-shared-badge {
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 10px;
+  background: #f3e8ff;
+  border: 2px solid #9333ea;
+
+  .auto-shared-badge-title {
+    display: block;
+    font-size: 24px;
+    font-weight: 600;
+    color: #6b21a8;
+  }
+
+  .auto-shared-badge-desc {
+    display: block;
+    margin-top: 6px;
+    font-size: 22px;
+    color: #581c87;
+  }
+}

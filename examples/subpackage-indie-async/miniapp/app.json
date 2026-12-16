@@ -28,6 +28,11 @@
       "root": "pages/order/pages/heavy-async",
       "pages": ["index"],
       "independent": false
+    },
+    {
+      "root": "pages/order/pages/fallback-async",
+      "pages": ["index"],
+      "independent": false
     }
   ],
   "window": {
