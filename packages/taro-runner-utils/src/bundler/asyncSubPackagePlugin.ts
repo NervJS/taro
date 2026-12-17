@@ -22,6 +22,9 @@ const ASYNC_SUBPACKAGE_ENTRY = 'index'
 const SHARED_CACHE_GROUP_PATCHED = Symbol.for('taroAsyncSubPackageSharedCacheGroupPatched')
 const SHARED_ASYNC_CACHE_GROUP_PREFIX = 'taroAsyncShared_'
 const SHARED_ASYNC_CHUNK_HINT_PREFIX = '__taro_async_shared_'
+const REGULAR_ASYNC_CACHE_GROUP_PREFIX = 'taroAsyncRegular_'
+const REGULAR_ASYNC_CHUNK_HINT_PREFIX = '__taro_async_regular_'
+const EMPTY_TARGET_KEYS = new Set<string>()
 const STYLE_IMPORT_REQUEST_REG = /^\s*(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^'")\s]+))/i
 
 function getModuleResource (module: any): string {
@@ -500,9 +503,11 @@ export default class AsyncSubPackagePlugin {
   private asyncCrossTargetsCache = new WeakMap<any, Set<string>>()
   private currentCompilation: any = null
   private reportedSharedRuleConflicts = new Set<string>()
+  private conflictingRuleModules = new WeakSet<any>()
   private sharedSplitChunksPlugins = new WeakMap<Compiler, any>()
   private compilationPageEntryModules: Map<any, string> | null = null
   private compilationPageCache = new WeakMap<any, Set<string>>()
+  private regularSplitChunkCache = new WeakMap<any, Set<string>>()
 
   constructor (miniPlugin: TaroMiniPlugin, asyncRootMap?: Map<string, string>) {
     this.miniPlugin = miniPlugin
@@ -562,8 +567,10 @@ export default class AsyncSubPackagePlugin {
         this.asyncDependencyRuleCache = new WeakMap()
         this.asyncCrossTargetsCache = new WeakMap()
         this.reportedSharedRuleConflicts = new Set()
+        this.conflictingRuleModules = new WeakSet()
         this.compilationPageEntryModules = null
         this.compilationPageCache = new WeakMap()
+        this.regularSplitChunkCache = new WeakMap()
         this.unnamedChunkKeys = new WeakMap()
         this.unnamedChunkKeySeq = 0
       })
@@ -683,6 +690,7 @@ export default class AsyncSubPackagePlugin {
     if (!SplitChunksPlugin) return
 
     const sharedRules = this.getSharedAsyncRules()
+    const regularRules = this.getRegularAsyncRules()
     const sharedCacheGroups: Record<string, any> = {
       default: false,
       defaultVendors: false,
@@ -708,6 +716,24 @@ export default class AsyncSubPackagePlugin {
       }
       sharedCacheGroups[`${SHARED_ASYNC_CACHE_GROUP_PREFIX}${rule.index}`] = cacheGroup
     }
+    for (const rule of regularRules) {
+      const cacheGroup: Record<string, any> = {
+        chunks: 'async',
+        minChunks: 1,
+        minSize: 0,
+        minRemainingSize: 0,
+        maxAsyncRequests: Infinity,
+        maxInitialRequests: Infinity,
+        priority: rule.priority,
+        idHint: `${REGULAR_ASYNC_CHUNK_HINT_PREFIX}${rule.index}`,
+        reuseExistingChunk: true,
+        test: (module: any, context: any) => this.matchesRegularAsyncCacheGroup(rule, module, context),
+      }
+      if (rule.maxSize != null) {
+        cacheGroup.maxSize = rule.maxSize
+      }
+      sharedCacheGroups[`${REGULAR_ASYNC_CACHE_GROUP_PREFIX}${rule.index}`] = cacheGroup
+    }
 
     const pluginOptions = {
       chunks: 'async',
@@ -722,7 +748,7 @@ export default class AsyncSubPackagePlugin {
       existing.options = new SplitChunksPlugin(pluginOptions).options
       return
     }
-    if (sharedRules.length === 0) return
+    if (sharedRules.length === 0 && regularRules.length === 0) return
 
     const plugin = new SplitChunksPlugin(pluginOptions)
     this.sharedSplitChunksPlugins.set(compiler, plugin)
@@ -801,12 +827,23 @@ export default class AsyncSubPackagePlugin {
     return this.asyncRules.filter(rule => rule.minChunks === 1)
   }
 
-  private resolveFileRuleForModule (module: any): NormalizedAsyncSubPackageRule | null {
+  private resolveFileRuleForModule (module: any, compilation?: any): NormalizedAsyncSubPackageRule | null {
     const regularRules = this.getRegularAsyncRules()
     if (!regularRules.length) return null
     const matchPaths = getModuleMatchPaths(module, this.miniPlugin.options.sourceDir)
     if (!matchPaths.length) return null
-    return resolveAsyncSubPackageRule(regularRules, matchPaths)
+    try {
+      return resolveAsyncSubPackageRule(regularRules, matchPaths)
+    } catch (error) {
+      const targetCompilation = compilation || this.currentCompilation
+      if (!targetCompilation) throw error
+      const message = error instanceof Error ? error.message : String(error)
+      const pairMatch = message.match(/同时命中规则 ([\d、]+)/)
+      const conflictKey = `regular-conflict:${pairMatch ? pairMatch[1] : message}`
+      this.conflictingRuleModules.add(module)
+      this.reportSharedRuleConflict(conflictKey, error, targetCompilation)
+      return null
+    }
   }
 
   private reportSharedRuleConflict (conflictKey: string, error: unknown, compilation?: any): void {
@@ -874,7 +911,11 @@ export default class AsyncSubPackagePlugin {
     const strongConnect = (current: any) => {
       if (this.asyncCrossTargetsCache.has(current)) return
 
-      const direct = this.resolveFileRuleForModule(current)
+      const direct = this.resolveFileRuleForModule(current, comp)
+      if (this.conflictingRuleModules.has(current)) {
+        this.asyncCrossTargetsCache.set(current, new Set())
+        return
+      }
       if (direct) {
         this.asyncCrossTargetsCache.set(current, new Set([`regular:${this.getRuleTargetKey(direct)}`]))
         return
@@ -893,7 +934,11 @@ export default class AsyncSubPackagePlugin {
 
       for (const issuerModule of this.getModuleIssuers(current, moduleGraph)) {
         if (this.asyncCrossTargetsCache.has(issuerModule)) continue
-        const issuerDirect = this.resolveFileRuleForModule(issuerModule)
+        const issuerDirect = this.resolveFileRuleForModule(issuerModule, comp)
+        if (this.conflictingRuleModules.has(issuerModule)) {
+          this.asyncCrossTargetsCache.set(issuerModule, new Set())
+          continue
+        }
         if (issuerDirect) {
           this.asyncCrossTargetsCache.set(issuerModule, new Set([`regular:${this.getRuleTargetKey(issuerDirect)}`]))
           continue
@@ -973,11 +1018,323 @@ export default class AsyncSubPackagePlugin {
     return this.getReachableAsyncTargets(module, moduleGraph, compilation).size
   }
 
+  private getAsyncChunkRootModules (
+    chunk: any,
+    chunkGraph: any,
+    moduleGraph: any,
+    allChunkModules: Set<any>
+  ): any[] {
+    const roots = new Set<any>()
+    const visitedBlocks = new Set<any>()
+
+    const collectFromBlocks = (blocks: Iterable<any> | undefined, targetGroup: any) => {
+      if (!blocks) return
+      for (const block of blocks) {
+        if (!block || visitedBlocks.has(block)) continue
+        visitedBlocks.add(block)
+        if (chunkGraph?.getBlockChunkGroup?.(block) === targetGroup) {
+          for (const dep of block.dependencies || []) {
+            const targetModule = moduleGraph?.getModule?.(dep)
+            if (targetModule && allChunkModules.has(targetModule)) {
+              roots.add(targetModule)
+            }
+          }
+        }
+        collectFromBlocks(block.blocks, targetGroup)
+      }
+    }
+
+    for (const group of chunk.groupsIterable || []) {
+      for (const origin of group.origins || []) {
+        const originModule = origin?.module || origin?.originModule
+        if (originModule?.blocks) {
+          collectFromBlocks(originModule.blocks, group)
+        }
+      }
+    }
+
+    return Array.from(roots)
+  }
+
+  private canResidualMatchFallback (
+    residualAllModules: any[],
+    residualRelevantModules: any[],
+    chunkRootModules: any[],
+    moduleGraph: any,
+    compilation?: any
+  ): boolean {
+    const fallbackRules = this.getFallbackAsyncRules()
+    if (fallbackRules.length === 0 || residualRelevantModules.length === 0) return false
+
+    const residualHasJs = residualRelevantModules.some(m => isJavaScriptModule(m) || isJsonModule(m))
+    let residualJsSize = 0
+    for (const mod of residualAllModules) {
+      if (String(mod?.type || '').startsWith('css')) continue
+      if (typeof mod?.size === 'function') residualJsSize += mod.size() || 0
+    }
+
+    const eligibleFallbackRules = fallbackRules.filter(rule => {
+      if (residualHasJs && residualJsSize < (rule.minSize ?? 0)) return false
+      if (!rule.exclude) return true
+      return !residualAllModules.some(mod =>
+        getModuleMatchPaths(mod, this.miniPlugin.options.sourceDir).some(candidate =>
+          matchesCondition(rule.exclude!, candidate)
+        )
+      )
+    })
+    if (eligibleFallbackRules.length === 0) return false
+
+    const residualAllSet = new Set(residualAllModules)
+    const residualRelevantSet = new Set(residualRelevantModules)
+    const directRoots = chunkRootModules.filter(mod => residualRelevantSet.has(mod))
+    const originRoots = directRoots.length > 0
+      ? directRoots
+      : residualRelevantModules.filter(mod => {
+        const origins = this.getActiveIncomingOrigins(mod, moduleGraph)
+        return origins.length === 0 || origins.some(origin => !residualAllSet.has(origin))
+      })
+    const candidates = originRoots.length > 0 ? originRoots : residualRelevantModules
+
+    let matched: NormalizedAsyncSubPackageRule | null = null
+    for (const candidate of candidates) {
+      const matchPaths = getModuleMatchPaths(candidate, this.miniPlugin.options.sourceDir)
+      if (!matchPaths.length) return false
+      let rule: NormalizedAsyncSubPackageRule | null = null
+      try {
+        rule = resolveAsyncSubPackageRule(eligibleFallbackRules, matchPaths)
+      } catch (error) {
+        const targetCompilation = compilation || this.currentCompilation
+        if (targetCompilation) {
+          const message = error instanceof Error ? error.message : String(error)
+          const pairMatch = message.match(/同时命中规则 ([\d、]+)/)
+          const conflictKey = `fallback-conflict:${pairMatch ? pairMatch[1] : message}`
+          this.conflictingRuleModules.add(candidate)
+          this.reportSharedRuleConflict(conflictKey, error, targetCompilation)
+        }
+        return false
+      }
+      if (!rule) return false
+      if (matched && this.getRuleTargetKey(matched) !== this.getRuleTargetKey(rule)) return false
+      matched = rule
+    }
+    return Boolean(matched)
+  }
+
+  private classifyRegularSplitChunkModules (
+    relevantModules: any[],
+    moduleGraph: any,
+    context: any,
+    compilation: any
+  ) {
+    const pureRegularTargets = new Set<string>()
+    const targetMinRuleIndex = new Map<string, number>()
+    const extractableRegularModules = new Set<any>()
+    const extractableSharedModules = new Set<any>()
+    const unmanagedResidualSources = new Set<any>()
+    const nonPureAsyncRegularTargets = new Set<string>()
+    let hasNonPureAsyncUnmanagedSource = false
+    let hasConflict = false
+
+    for (const item of relevantModules) {
+      const rule = this.resolveFileRuleByDependency(item, moduleGraph)
+      if (this.conflictingRuleModules.has(item)) {
+        hasConflict = true
+        break
+      }
+      const isPureAsync = this.isPureAsyncModule(item, context)
+      if (rule) {
+        const targetKey = this.getRuleTargetKey(rule)
+        if (isPureAsync) {
+          pureRegularTargets.add(targetKey)
+          extractableRegularModules.add(item)
+          const prevIdx = targetMinRuleIndex.get(targetKey)
+          if (prevIdx === undefined || rule.index < prevIdx) {
+            targetMinRuleIndex.set(targetKey, rule.index)
+          }
+        } else {
+          nonPureAsyncRegularTargets.add(targetKey)
+        }
+        continue
+      }
+      if (!isPureAsync) {
+        if (rule === null) hasNonPureAsyncUnmanagedSource = true
+        continue
+      }
+
+      const targets = this.getReachableAsyncTargets(item, moduleGraph, compilation)
+      if (this.conflictingRuleModules.has(item)) {
+        hasConflict = true
+        break
+      }
+      if (targets.size >= 2) {
+        const { rules: matchedShared, matchPaths } = this.getMatchingSharedRulesForModule(item, targets.size)
+        if (matchedShared.length > 0) {
+          const belowMinSize = compilation
+            ? this.isBelowMatchedSharedRuleMinSize(item, targets, relevantModules, compilation)
+            : false
+          if (belowMinSize) {
+            // 未达共享规则 minSize 的模块需继续内联在所属锚点分包中，不视为未归属残余源码。
+            continue
+          }
+          if (this.hasPriorityTierConflict(matchedShared[0].priority, matchedShared, matchPaths, compilation)) {
+            hasConflict = true
+            break
+          }
+          extractableSharedModules.add(item)
+          continue
+        }
+      }
+      if (rule === null) {
+        unmanagedResidualSources.add(item)
+      }
+    }
+
+    return {
+      pureRegularTargets,
+      targetMinRuleIndex,
+      extractableRegularModules,
+      extractableSharedModules,
+      unmanagedResidualSources,
+      nonPureAsyncRegularTargets,
+      hasNonPureAsyncUnmanagedSource,
+      hasConflict,
+    }
+  }
+
+  private resolveRegularSplitAnchorTargetKey (
+    chunkRootModules: any[],
+    unmanagedResidualSources: Set<any>,
+    moduleGraph: any,
+    context: any
+  ): string | null {
+    if (chunkRootModules.length === 0) return null
+    const hasBlockingRoot = chunkRootModules.some(rootMod =>
+      unmanagedResidualSources.has(rootMod) || !this.isPureAsyncModule(rootMod, context)
+    )
+    if (hasBlockingRoot) return null
+
+    let bestAnchorRule: NormalizedAsyncSubPackageRule | null = null
+    for (const rootMod of chunkRootModules) {
+      const rootRule = this.resolveFileRuleByDependency(rootMod, moduleGraph)
+      if (!rootRule || !this.isPureAsyncModule(rootMod, context)) continue
+      if (
+        !bestAnchorRule ||
+        rootRule.priority > bestAnchorRule.priority ||
+        (rootRule.priority === bestAnchorRule.priority && rootRule.index < bestAnchorRule.index)
+      ) {
+        bestAnchorRule = rootRule
+      }
+    }
+    return bestAnchorRule ? this.getRuleTargetKey(bestAnchorRule) : null
+  }
+
+  private getRegularSplitTargets (chunk: any, context: any): Set<string> {
+    if (!chunk || chunk.hasRuntime?.() || chunk.canBeInitial?.()) return EMPTY_TARGET_KEYS
+    if (this.regularSplitChunkCache.has(chunk)) return this.regularSplitChunkCache.get(chunk)!
+
+    const chunkGraph = context?.chunkGraph || this.currentCompilation?.chunkGraph
+    const moduleGraph = context?.moduleGraph || this.currentCompilation?.moduleGraph
+    const compilation = this.currentCompilation
+    if (!chunkGraph || !moduleGraph) return EMPTY_TARGET_KEYS
+
+    const allChunkModules = this.collectAllChunkModules(chunk, chunkGraph)
+    const relevantModules: any[] = []
+    for (const mod of chunkGraph.getChunkModulesIterable(chunk)) {
+      this.collectRuleRelevantModules(mod, relevantModules)
+    }
+    if (relevantModules.length === 0) {
+      this.regularSplitChunkCache.set(chunk, EMPTY_TARGET_KEYS)
+      return EMPTY_TARGET_KEYS
+    }
+
+    const {
+      pureRegularTargets,
+      targetMinRuleIndex,
+      extractableRegularModules,
+      extractableSharedModules,
+      unmanagedResidualSources,
+      nonPureAsyncRegularTargets,
+      hasNonPureAsyncUnmanagedSource,
+      hasConflict,
+    } = this.classifyRegularSplitChunkModules(relevantModules, moduleGraph, context, compilation)
+
+    if (hasConflict || pureRegularTargets.size === 0) {
+      this.regularSplitChunkCache.set(chunk, EMPTY_TARGET_KEYS)
+      return EMPTY_TARGET_KEYS
+    }
+
+    const chunkRootModules = this.getAsyncChunkRootModules(chunk, chunkGraph, moduleGraph, allChunkModules)
+    const anchorTargetKey = this.resolveRegularSplitAnchorTargetKey(
+      chunkRootModules,
+      unmanagedResidualSources,
+      moduleGraph,
+      context
+    )
+
+    let result: Set<string>
+    if (anchorTargetKey !== null) {
+      const canSplitWithAnchor =
+        pureRegularTargets.size > 1 &&
+        unmanagedResidualSources.size === 0 &&
+        !hasNonPureAsyncUnmanagedSource &&
+        !Array.from(nonPureAsyncRegularTargets).some(key => key !== anchorTargetKey)
+      result = canSplitWithAnchor ? new Set(pureRegularTargets) : EMPTY_TARGET_KEYS
+      if (canSplitWithAnchor) result.delete(anchorTargetKey)
+    } else if (nonPureAsyncRegularTargets.size > 0 || hasNonPureAsyncUnmanagedSource) {
+      result = EMPTY_TARGET_KEYS
+    } else if (unmanagedResidualSources.size > 0) {
+      const residualAllModules = Array.from(allChunkModules).filter(
+        mod => !extractableRegularModules.has(mod) && !extractableSharedModules.has(mod)
+      )
+      const residualRelevantModules = relevantModules.filter(
+        mod => !extractableRegularModules.has(mod) && !extractableSharedModules.has(mod)
+      )
+      result = this.canResidualMatchFallback(
+        residualAllModules,
+        residualRelevantModules,
+        chunkRootModules,
+        moduleGraph,
+        compilation
+      )
+        ? new Set(pureRegularTargets)
+        : EMPTY_TARGET_KEYS
+    } else if (pureRegularTargets.size <= 1) {
+      result = EMPTY_TARGET_KEYS
+    } else {
+      let fallbackAnchor: string | null = null
+      let bestIndex = Infinity
+      for (const targetKey of pureRegularTargets) {
+        const idx = targetMinRuleIndex.get(targetKey) ?? Infinity
+        if (idx < bestIndex) {
+          bestIndex = idx
+          fallbackAnchor = targetKey
+        }
+      }
+      result = new Set(pureRegularTargets)
+      if (fallbackAnchor !== null) result.delete(fallbackAnchor)
+    }
+
+    this.regularSplitChunkCache.set(chunk, result)
+    return result
+  }
+
+  private matchesRegularAsyncCacheGroup (rule: NormalizedAsyncSubPackageRule, module: any, context: any): boolean {
+    if (!this.isEnabled()) return false
+    if (!isJavaScriptModule(module) && !isJsonModule(module) && !this.isStyleModule(module)) return false
+    if (!this.isPureAsyncModule(module, context)) return false
+    const resolvedRule = this.resolveFileRuleByDependency(module, context?.moduleGraph)
+    if (!resolvedRule || resolvedRule.index !== rule.index) return false
+    const targetKey = this.getRuleTargetKey(resolvedRule)
+    const chunks = Array.from(context?.chunkGraph?.getModuleChunksIterable?.(module) || [])
+    return chunks.some((chunk: any) => this.getRegularSplitTargets(chunk, context).has(targetKey))
+  }
+
   private matchesSharedAsyncCacheGroup (rule: NormalizedAsyncSubPackageRule, module: any, context: any): boolean {
     if (!this.isEnabled()) return false
     if (!isJavaScriptModule(module) && !isJsonModule(module) && !this.isStyleModule(module)) return false
     if (!this.isPureAsyncModule(module, context)) return false
     const crossTargetCount = this.getCrossAsyncTargetCount(module, context?.moduleGraph)
+    if (this.conflictingRuleModules.has(module)) return false
     if (crossTargetCount < (rule.minChunks ?? 2)) return false
     const { rules: matchedRules, matchPaths } = this.getMatchingSharedRulesForModule(module, crossTargetCount)
     if (!matchedRules.includes(rule)) return false
@@ -1204,6 +1561,10 @@ export default class AsyncSubPackagePlugin {
       if (this.asyncDependencyRuleCache.has(current)) return
 
       const direct = this.resolveFileRuleForModule(current)
+      if (this.conflictingRuleModules.has(current)) {
+        this.asyncDependencyRuleCache.set(current, null)
+        return
+      }
       if (direct) {
         this.asyncDependencyRuleCache.set(current, direct)
         return
@@ -1219,6 +1580,10 @@ export default class AsyncSubPackagePlugin {
       for (const issuerModule of issuers) {
         if (this.asyncDependencyRuleCache.has(issuerModule)) continue
         const issuerDirect = this.resolveFileRuleForModule(issuerModule)
+        if (this.conflictingRuleModules.has(issuerModule)) {
+          this.asyncDependencyRuleCache.set(issuerModule, null)
+          continue
+        }
         if (issuerDirect) {
           this.asyncDependencyRuleCache.set(issuerModule, issuerDirect)
           continue
@@ -1244,6 +1609,7 @@ export default class AsyncSubPackagePlugin {
         const sccSet = new Set(scc)
         const externalTargets = new Map<string, NormalizedAsyncSubPackageRule>()
         let hasBlockingProjectIssuer = false
+        let hasConflictingIssuer = false
         let hasProjectSource = false
 
         for (const node of scc) {
@@ -1252,6 +1618,9 @@ export default class AsyncSubPackagePlugin {
           }
           for (const issuerModule of this.getModuleIssuers(node, moduleGraph)) {
             if (sccSet.has(issuerModule)) continue
+            if (this.conflictingRuleModules.has(issuerModule)) {
+              hasConflictingIssuer = true
+            }
             const issuerRule = this.asyncDependencyRuleCache.get(issuerModule)
             if (issuerRule === null) {
               hasBlockingProjectIssuer = true
@@ -1262,7 +1631,12 @@ export default class AsyncSubPackagePlugin {
         }
 
         let result: NormalizedAsyncSubPackageRule | null | undefined
-        if (hasBlockingProjectIssuer || externalTargets.size > 1) {
+        if (hasConflictingIssuer) {
+          for (const node of scc) {
+            this.conflictingRuleModules.add(node)
+          }
+          result = null
+        } else if (hasBlockingProjectIssuer || externalTargets.size > 1) {
           // 仅项目源码（src/）无法收敛时返回 null 触发混杂报错；
           // 纯外部依赖（node_modules）返回 undefined，避免同步+异步双侧共用三方库误报。
           result = hasProjectSource ? null : undefined
@@ -1631,8 +2005,13 @@ export default class AsyncSubPackagePlugin {
       const matchedRules = new Set<NormalizedAsyncSubPackageRule>()
       const unmanagedResources = new Set<string>()
       let hasCrossTargetUnmanaged = false
+      let hasRuleConflict = false
       for (const module of relevantModules) {
         const rule = this.resolveFileRuleByDependency(module, compilation.moduleGraph)
+        if (this.conflictingRuleModules.has(module)) {
+          hasRuleConflict = true
+          continue
+        }
         if (rule) {
           matchedRules.add(rule)
           continue
@@ -1649,6 +2028,7 @@ export default class AsyncSubPackagePlugin {
           }
         }
       }
+      if (hasRuleConflict) continue
       if (matchedRules.size === 0) {
         const fallbackSharedRule = this.resolveSharedRuleForChunkFallback(chunk, relevantModules, compilation, hasJs) ||
           this.resolveFallbackRuleForChunk(chunk, relevantModules, compilation, hasJs)

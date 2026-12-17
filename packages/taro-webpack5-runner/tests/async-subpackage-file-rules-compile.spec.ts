@@ -2355,6 +2355,480 @@ describe('async subpackage shared rules (minChunks / minSize)', () => {
       await new Promise<void>((resolve, reject) => compiler.close(err => err ? reject(err) : resolve()))
     }
   }, 60000)
+
+  test('splits static cross-rule imports across regular rules and fallback chunks without multi-target conflict', async () => {
+    const res = await compileInlineScenario({
+      files: {
+        'src/pages/index/index.js': [
+          `export function load () {`,
+          `  return Promise.all([`,
+          `    import('../list/index'),`,
+          `    import('../detail/index'),`,
+          `    import('../../components/PayBox/index'),`,
+          `  ])`,
+          `}`,
+        ].join('\n'),
+        'src/pages/list/index.js': [
+          `import { ListUtil } from '../../utils/listUtil'`,
+          `import { triggerPay } from '../detail/payRouterTools'`,
+          `import { SharedCard } from '../../components/shared-card'`,
+          `import { ListOnly } from '../../components/list-only'`,
+          `import './list.css'`,
+          `export const LIST = 'LIST_PAGE_MARK' + ListUtil + triggerPay + SharedCard + ListOnly`,
+        ].join('\n'),
+        'src/pages/list/list.css': `.list-page { color: blue; }\n`,
+        'src/pages/detail/index.js': [
+          `import { ListUtil } from '../../utils/listUtil'`,
+          `import { triggerPay } from './payRouterTools'`,
+          `import { SharedCard } from '../../components/shared-card'`,
+          `import './detail.css'`,
+          `export const DETAIL = 'DETAIL_PAGE_MARK' + ListUtil + triggerPay + SharedCard`,
+        ].join('\n'),
+        'src/pages/detail/detail.css': `.detail-page { color: green; }\n`,
+        'src/pages/detail/payRouterTools.js': `export const triggerPay = 'DETAIL_PAY_ROUTER_MARK'\n`,
+        'src/utils/listUtil.js': `export const ListUtil = 'UTILS_LIST_MARK'\n`,
+        'src/utils/payUtil.js': `export const PayUtil = 'UTILS_PAY_MARK'\n`,
+        'src/components/shared-card.js': `import './shared-card.css'\nexport const SharedCard = 'SHARED_CARD_MARK'\n`,
+        'src/components/shared-card.css': `.shared-card { color: purple; }\n`,
+        'src/components/list-only.js': `export const ListOnly = 'LIST_ONLY_PRIVATE_MARK'\n`,
+        'src/components/PayBox/index.js': [
+          `import { PayUtil } from '../../utils/payUtil'`,
+          `import { PayBoxHelper } from './helper'`,
+          `import './paybox.css'`,
+          `export const PayBox = 'PAYBOX_FALLBACK_MARK' + PayUtil + PayBoxHelper`,
+        ].join('\n'),
+        'src/components/PayBox/helper.js': `export const PayBoxHelper = 'PAYBOX_HELPER_MARK'\n`,
+        'src/components/PayBox/paybox.css': `.paybox-fallback { color: orange; }\n`,
+      },
+      entries: { 'pages/index/index': 'pages/index/index.js' },
+      appConfig: { pages: ['pages/index/index'], subPackages: [] },
+      ruleInputs: [
+        { test: /pages\/detail\//, root: '../order_subs/chunk1' },
+        { test: /pages\/list\//, root: '../order_subs/chunk2' },
+        { test: /utils\//, root: '../order_subs/chunk3' },
+        { minChunks: 2, root: '../order_subs/shared_chunk' },
+        { minChunks: 1, root: '../order_subs/fallback_chunk' },
+      ],
+    })
+
+    expect(res.errors).toEqual([])
+
+    const detailAssets = jsAssets(res.assets, 'DETAIL_PAGE_MARK')
+    const payRouterAssets = jsAssets(res.assets, 'DETAIL_PAY_ROUTER_MARK')
+    const listAssets = jsAssets(res.assets, 'LIST_PAGE_MARK')
+    const listOnlyAssets = jsAssets(res.assets, 'LIST_ONLY_PRIVATE_MARK')
+    const listUtilAssets = jsAssets(res.assets, 'UTILS_LIST_MARK')
+    const payUtilAssets = jsAssets(res.assets, 'UTILS_PAY_MARK')
+    const sharedCardAssets = jsAssets(res.assets, 'SHARED_CARD_MARK')
+    const payBoxAssets = jsAssets(res.assets, 'PAYBOX_FALLBACK_MARK')
+    const payBoxHelperAssets = jsAssets(res.assets, 'PAYBOX_HELPER_MARK')
+
+    expect(detailAssets).toHaveLength(1)
+    expect(detailAssets[0].startsWith('../order_subs/chunk1/')).toBe(true)
+    expect(payRouterAssets).toHaveLength(1)
+    expect(payRouterAssets[0].startsWith('../order_subs/chunk1/')).toBe(true)
+
+    expect(listAssets).toHaveLength(1)
+    expect(listAssets[0].startsWith('../order_subs/chunk2/')).toBe(true)
+    expect(listOnlyAssets).toHaveLength(1)
+    expect(listOnlyAssets[0].startsWith('../order_subs/chunk2/')).toBe(true)
+
+    expect(listUtilAssets).toHaveLength(1)
+    expect(listUtilAssets[0].startsWith('../order_subs/chunk3/')).toBe(true)
+    expect(payUtilAssets).toHaveLength(1)
+    expect(payUtilAssets[0].startsWith('../order_subs/chunk3/')).toBe(true)
+
+    expect(sharedCardAssets).toHaveLength(1)
+    expect(sharedCardAssets[0].startsWith('../order_subs/shared_chunk/')).toBe(true)
+
+    expect(payBoxAssets).toHaveLength(1)
+    expect(payBoxAssets[0].startsWith('../order_subs/fallback_chunk/')).toBe(true)
+    expect(payBoxHelperAssets).toHaveLength(1)
+    expect(payBoxHelperAssets[0].startsWith('../order_subs/fallback_chunk/')).toBe(true)
+
+    // 样式全部回填至 pages/index/index.wxss
+    expect(res.assets['pages/index/index.wxss']).toContain('.list-page')
+    expect(res.assets['pages/index/index.wxss']).toContain('.detail-page')
+    expect(res.assets['pages/index/index.wxss']).toContain('.shared-card')
+    expect(res.assets['pages/index/index.wxss']).toContain('.paybox-fallback')
+  }, 60000)
+
+  test('catches equal-priority regular rule conflicts in SplitChunksPlugin without crashing compilation', async () => {
+    const res = await compileInlineScenario({
+      files: {
+        'src/pages/index/index.js': [
+          `export function load () {`,
+          `  return Promise.all([import('../../components/conflict/box'), import('../list/index')])`,
+          `}`,
+        ].join('\n'),
+        'src/components/conflict/box.js': [
+          `import './box.css'`,
+          `export const Box = 'CONFLICT_REGULAR_BOX_MARK'`,
+        ].join('\n'),
+        'src/components/conflict/box.css': `.conflict-box { color: red; }\n`,
+        'src/pages/list/index.js': [
+          `import { Box } from '../../components/conflict/box'`,
+          `export const List = 'LIST_WITH_CONFLICT:' + Box`,
+        ].join('\n'),
+      },
+      entries: { 'pages/index/index': 'pages/index/index.js' },
+      appConfig: { pages: ['pages/index/index'], subPackages: [] },
+      ruleInputs: [
+        { test: /^src\/components\/conflict\//, root: 'async-a', priority: 5 },
+        { test: /^src\/components\/conflict\//, root: 'async-b', priority: 5 },
+        { test: /^src\/pages\/list\//, root: 'async-list' },
+      ],
+    })
+
+    expect(res.errors).toHaveLength(1)
+    expect(res.errors[0]).toContain('目标配置不同')
+    expect(res.errors.join('\n')).not.toMatch(/无法安全拆分/)
+  }, 60000)
+
+  test('fails loudly when cross-rule static imports also mix unmanaged project source without shared or fallback rules', async () => {
+    // 1. 跨常规规则静态引入 + 共用未归属源码（无 shared / fallback 规则）
+    const sharedUnmanagedRes = await compileInlineScenario({
+      files: {
+        'src/pages/index/index.js': `export function load () { return import('../list/index') }\n`,
+        'src/pages/list/index.js': [
+          `import { triggerPay } from '../detail/payRouterTools'`,
+          `import { Unruled } from '../../components/unruled-shared'`,
+          `export const LIST = 'LIST_MARK' + triggerPay + Unruled`,
+        ].join('\n'),
+        'src/pages/detail/payRouterTools.js': [
+          `import { Unruled } from '../../components/unruled-shared'`,
+          `export const triggerPay = 'PAY_MARK' + Unruled`,
+        ].join('\n'),
+        'src/components/unruled-shared.js': `export const Unruled = 'UNRULED_SHARED_MARK'\n`,
+      },
+      entries: { 'pages/index/index': 'pages/index/index.js' },
+      appConfig: { pages: ['pages/index/index'], subPackages: [] },
+      ruleInputs: [
+        { test: /pages\/detail\//, root: 'async-detail' },
+        { test: /pages\/list\//, root: 'async-list' },
+      ],
+    })
+    expect(sharedUnmanagedRes.errors.join('\n')).toMatch(/无法安全拆分/)
+    expect(sharedUnmanagedRes.errors.join('\n')).toMatch(/unruled-shared/)
+
+    // 2. 未归属异步入口静态引入多个不同常规规则模块（无 fallback 规则）
+    const unmanagedWrapperRes = await compileInlineScenario({
+      files: {
+        'src/pages/index/index.js': `export function load () { return import('../wrapper/index') }\n`,
+        'src/pages/wrapper/index.js': [
+          `import { DETAIL } from '../detail/index'`,
+          `import { LIST } from '../list/index'`,
+          `export const WRAPPER = 'WRAPPER_MARK' + DETAIL + LIST`,
+        ].join('\n'),
+        'src/pages/detail/index.js': `export const DETAIL = 'DETAIL_MARK'\n`,
+        'src/pages/list/index.js': `export const LIST = 'LIST_MARK'\n`,
+      },
+      entries: { 'pages/index/index': 'pages/index/index.js' },
+      appConfig: { pages: ['pages/index/index'], subPackages: [] },
+      ruleInputs: [
+        { test: /pages\/detail\//, root: 'async-detail' },
+        { test: /pages\/list\//, root: 'async-list' },
+      ],
+    })
+    expect(unmanagedWrapperRes.errors.join('\n')).toMatch(/无法安全拆分/)
+  }, 60000)
+
+  test('keeps below-minSize shared modules inlined when combined with cross-rule static splits and fallback rules', async () => {
+    const res = await compileInlineScenario({
+      files: {
+        'src/pages/index/index.js': [
+          `export function load () {`,
+          `  return Promise.all([`,
+          `    import('../detail/index'),`,
+          `    import('../list/index'),`,
+          `    import('../../components/PayBox/index'),`,
+          `  ])`,
+          `}`,
+        ].join('\n'),
+        'src/pages/detail/index.js': [
+          `import { Tiny } from '../../components/tiny-shared'`,
+          `import { DetailUtil } from '../../utils/u'`,
+          `export const DETAIL = 'DETAIL_BELOW_MINSIZE_MARK' + Tiny + DetailUtil`,
+        ].join('\n'),
+        'src/pages/detail/payRouterTools.js': `export const triggerPay = 'PAY_ROUTER_BELOW_MINSIZE_MARK'\n`,
+        'src/pages/list/index.js': [
+          `import { Tiny } from '../../components/tiny-shared'`,
+          `import { triggerPay } from '../detail/payRouterTools'`,
+          `export const LIST = 'LIST_BELOW_MINSIZE_MARK' + Tiny + triggerPay`,
+        ].join('\n'),
+        'src/components/tiny-shared.js': `export const Tiny = 'TINY_BELOW_MINSIZE_MARK'\n`,
+        'src/utils/u.js': `export const DetailUtil = 'DETAIL_UTIL_MARK'\n`,
+        'src/utils/payUtil.js': `export const PayUtil = 'PAY_UTIL_MARK'\n`,
+        'src/components/PayBox/index.js': [
+          `import { PayUtil } from '../../utils/payUtil'`,
+          `export const PayBox = 'PAYBOX_BELOW_MINSIZE_MARK' + PayUtil`,
+        ].join('\n'),
+      },
+      entries: { 'pages/index/index': 'pages/index/index.js' },
+      appConfig: { pages: ['pages/index/index'], subPackages: [] },
+      ruleInputs: [
+        { test: /pages\/detail\//, root: 'async-detail' },
+        { test: /pages\/list\//, root: 'async-list' },
+        { test: /utils\//, root: 'async-utils' },
+        { minChunks: 2, minSize: 50000, root: 'async-shared' },
+        { minChunks: 1, root: 'async-fallback' },
+      ],
+    })
+
+    expect(res.errors).toEqual([])
+
+    const tinySharedAssets = jsAssets(res.assets, 'TINY_BELOW_MINSIZE_MARK')
+    expect(tinySharedAssets).toHaveLength(2)
+    expect(tinySharedAssets.every(name => name.startsWith('async-detail/') || name.startsWith('async-list/'))).toBe(true)
+    expect(res.appJson.subPackages.some((item: any) => item.root === 'async-shared')).toBe(false)
+
+    const payRouterAssets = jsAssets(res.assets, 'PAY_ROUTER_BELOW_MINSIZE_MARK')
+    const payBoxAssets = jsAssets(res.assets, 'PAYBOX_BELOW_MINSIZE_MARK')
+    const payUtilAssets = jsAssets(res.assets, 'PAY_UTIL_MARK')
+    const detailUtilAssets = jsAssets(res.assets, 'DETAIL_UTIL_MARK')
+    expect(payRouterAssets).toHaveLength(1)
+    expect(payRouterAssets[0].startsWith('async-detail/')).toBe(true)
+    expect(payBoxAssets).toHaveLength(1)
+    expect(payBoxAssets[0].startsWith('async-fallback/')).toBe(true)
+    expect(payUtilAssets).toHaveLength(1)
+    expect(payUtilAssets[0].startsWith('async-utils/')).toBe(true)
+    expect(detailUtilAssets).toHaveLength(1)
+    expect(detailUtilAssets[0].startsWith('async-utils/')).toBe(true)
+  }, 60000)
+
+  test('does not split non-matching fallback chunks when excluded or below fallback minSize', async () => {
+    const excludeRes = await compileInlineScenario({
+      files: {
+        'src/pages/index/index.js': `export function load () { return import('../../stay-excluded/entry') }\n`,
+        'src/stay-excluded/entry.js': [
+          `import { U } from '../utils/u'`,
+          `export const Entry = 'EXCLUDED_ENTRY_MARK' + U`,
+        ].join('\n'),
+        'src/utils/u.js': `export const U = 'EXCLUDED_UTIL_MARK'\n`,
+      },
+      entries: { 'pages/index/index': 'pages/index/index.js' },
+      appConfig: { pages: ['pages/index/index'], subPackages: [] },
+      ruleInputs: [
+        { test: /utils\//, root: 'async-utils' },
+        { minChunks: 1, exclude: /stay-excluded\//, root: 'async-fallback' },
+      ],
+    })
+    expect(excludeRes.errors.join('\n')).toMatch(/无法安全拆分/)
+
+    const minSizeRes = await compileInlineScenario({
+      files: {
+        'src/pages/index/index.js': `export function load () { return import('../../components/small-fb') }\n`,
+        'src/components/small-fb.js': [
+          `import { U } from '../utils/u'`,
+          `export const Small = 'SMALL_FB_MARK' + U`,
+        ].join('\n'),
+        'src/utils/u.js': `export const U = 'SMALL_FB_UTIL_MARK'\n`,
+      },
+      entries: { 'pages/index/index': 'pages/index/index.js' },
+      appConfig: { pages: ['pages/index/index'], subPackages: [] },
+      ruleInputs: [
+        { test: /utils\//, root: 'async-utils' },
+        { minChunks: 1, minSize: 50000, root: 'async-fallback' },
+      ],
+    })
+    expect(minSizeRes.errors.join('\n')).toMatch(/无法安全拆分/)
+  }, 60000)
+
+  test('prevents regular split from misrouting dual-used sync and async modules when splitChunks is false', async () => {
+    const res = await compileInlineScenario({
+      splitChunks: false,
+      files: {
+        'src/pages/page1/index.js': [
+          `import { DualUtil } from '../../utils/dualUtil'`,
+          `export const PAGE1 = DualUtil`,
+        ].join('\n'),
+        'src/pages/page2/index.js': `export function load () { return import('../list/index') }\n`,
+        'src/pages/list/index.js': [
+          `import { DualUtil } from '../../utils/dualUtil'`,
+          `export const LIST = 'LIST_DUAL_MARK' + DualUtil`,
+        ].join('\n'),
+        'src/utils/dualUtil.js': `export const DualUtil = 'DUAL_UTIL_MARK'\n`,
+      },
+      entries: {
+        'pages/page1/index': 'pages/page1/index.js',
+        'pages/page2/index': 'pages/page2/index.js',
+      },
+      appConfig: {
+        pages: [],
+        subPackages: [
+          { root: 'pages/page1', pages: ['index'] },
+          { root: 'pages/page2', pages: ['index'] },
+        ],
+      },
+      ruleInputs: [
+        { test: /pages\/list\//, root: 'async-list' },
+        { test: /utils\//, root: 'async-utils' },
+      ],
+    })
+
+    expect(res.errors.join('\n')).toMatch(/无法安全拆分/)
+    expect(res.assets['async-utils/index.js']).toBeUndefined()
+  }, 60000)
+
+  test('preserves webpackChunkName, relocates imported-module CSS, supports regular maxSize, production mode, and watch refresh', async () => {
+    const bigPadA = 'a'.repeat(420)
+    const bigPadB = 'b'.repeat(420)
+    const scenarioFiles = {
+      'src/pages/index/index.js': [
+        `export function load () {`,
+        `  return Promise.all([`,
+        `    import(/* webpackChunkName: "my-list" */ '../list/index'),`,
+        `    import('../detail/index'),`,
+        `    import('../../components/PayBox/index'),`,
+        `  ])`,
+        `}`,
+      ].join('\n'),
+      'src/pages/list/index.js': [
+        `import { BigU1 } from '../../utils/bigUtil1'`,
+        `import { triggerPay } from '../detail/payRouterTools'`,
+        `import './list.css'`,
+        `export const LIST = 'PROD_LIST_MARK' + BigU1 + triggerPay`,
+      ].join('\n'),
+      'src/pages/list/list.css': `.list-page { color: blue; }\n`,
+      'src/pages/detail/index.js': [
+        `import { BigU2 } from '../../utils/bigUtil2'`,
+        `import { triggerPay } from './payRouterTools'`,
+        `export const DETAIL = 'PROD_DETAIL_MARK' + BigU2 + triggerPay`,
+      ].join('\n'),
+      'src/pages/detail/payRouterTools.js': [
+        `import './payRouterTools.css'`,
+        `export const triggerPay = 'PAY_ROUTER_CSS_MARK'`,
+      ].join('\n'),
+      'src/pages/detail/payRouterTools.css': `.pay-router-css { color: cyan; }\n`,
+      'src/utils/bigUtil1.js': `export const BigU1 = 'UTILS_BIG_1_MARK_${bigPadA}'\n`,
+      'src/utils/bigUtil2.js': `export const BigU2 = 'UTILS_BIG_2_MARK_${bigPadB}'\n`,
+      'src/components/PayBox/index.js': [
+        `import { BigU2 } from '../../utils/bigUtil2'`,
+        `export const PayBox = 'PAYBOX_PROD_MARK' + BigU2`,
+      ].join('\n'),
+    }
+    const scenarioRules = [
+      { test: /pages\/detail\//, root: 'async-detail' },
+      { test: /pages\/list\//, root: 'async-list' },
+      { test: /utils\//, root: ['async-utils-a', 'async-utils-b'], maxSize: 600 },
+      { minChunks: 1, root: 'async-fallback' },
+    ]
+
+    const devRes = await compileInlineScenario({
+      files: scenarioFiles,
+      entries: { 'pages/index/index': 'pages/index/index.js' },
+      appConfig: { pages: ['pages/index/index'], subPackages: [] },
+      ruleInputs: scenarioRules,
+    })
+    expect(devRes.errors).toEqual([])
+    expect(devRes.assets['async-list/async-my-list.js']).toContain('PROD_LIST_MARK')
+    expect(devRes.assets['pages/index/index.wxss']).toContain('.pay-router-css')
+    expect(devRes.assets['pages/index/index.wxss']).toContain('.list-page')
+
+    const bigU1Assets = jsAssets(devRes.assets, 'UTILS_BIG_1_MARK_')
+    const bigU2Assets = jsAssets(devRes.assets, 'UTILS_BIG_2_MARK_')
+    expect(bigU1Assets).toHaveLength(1)
+    expect(bigU2Assets).toHaveLength(1)
+    const utilRoots = new Set([bigU1Assets[0].split('/')[0], bigU2Assets[0].split('/')[0]])
+    expect(utilRoots).toEqual(new Set(['async-utils-a', 'async-utils-b']))
+
+    const expectedRoots = ['async-detail', 'async-list', 'async-utils-a', 'async-utils-b', 'async-fallback']
+    for (const root of expectedRoots) {
+      expect(devRes.appJson.subPackages.some((item: any) => item.root === root)).toBe(true)
+      expect(devRes.assets[`${root}/index.js`]).toBeDefined()
+      expect(devRes.assets['runtime.js']).toContain(root)
+    }
+
+    const prodRes = await compileInlineScenario({
+      mode: 'production',
+      minimize: true,
+      files: scenarioFiles,
+      entries: { 'pages/index/index': 'pages/index/index.js' },
+      appConfig: { pages: ['pages/index/index'], subPackages: [] },
+      ruleInputs: scenarioRules,
+    })
+    expect(prodRes.errors).toEqual([])
+    expect(prodRes.assets['async-list/async-my-list.js']).toBeDefined()
+    expect(prodRes.assets['pages/index/index.wxss']).toContain('.pay-router-css')
+    expect(prodRes.assets['runtime.js']).toContain('async-detail')
+    expect(prodRes.assets['runtime.js']).toContain('async-list')
+    for (const root of expectedRoots) {
+      expect(prodRes.appJson.subPackages.some((item: any) => item.root === root)).toBe(true)
+    }
+
+    // Watch 模式下更新 regular 规则后二次编译，regularSplitChunkCache 与 SplitChunksPlugin 同步刷新
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-async-regular-watch-'))
+    tempDirs.push(dir)
+    const sourceDir = path.join(dir, 'src')
+    const write = (rel: string, content: string) => {
+      const full = path.join(dir, rel)
+      fs.mkdirSync(path.dirname(full), { recursive: true })
+      fs.writeFileSync(full, content)
+    }
+    write('src/pages/index/index.js', `export function load () { return import('../list/index') }\n`)
+    write('src/pages/list/index.js', [
+      `import { triggerPay } from '../detail/payRouterTools'`,
+      `export const LIST = 'REG_WATCH_LIST_MARK' + triggerPay`,
+    ].join('\n'))
+    write('src/pages/detail/payRouterTools.js', `export const triggerPay = 'REG_WATCH_DETAIL_MARK'\n`)
+
+    const appConfig = { pages: ['pages/index/index'], subPackages: [] }
+    const miniPlugin: any = {
+      appConfig: JSON.parse(JSON.stringify(appConfig)),
+      appEntry: path.join(sourceDir, 'app.js'),
+      filesConfig: { app: { content: JSON.parse(JSON.stringify(appConfig)) } },
+      options: { sourceDir, fileType: { style: '.wxss', templ: '.wxml', config: '.json' }, combination: { config: {} } },
+      hooks: { afterGenerateFiles: new SyncHook(['compilation']) },
+      getConfigFilePath: () => path.join(sourceDir, 'app.json'),
+      getConfigPath: () => 'app.json',
+    }
+    const plugin = new AsyncSubPackagePlugin(miniPlugin)
+    const setRules = (detailRoot: string, listRoot: string) => {
+      const rules = normalizeAsyncSubPackageRules([
+        { test: /^src\/pages\/detail\//, root: detailRoot },
+        { test: /^src\/pages\/list\//, root: listRoot },
+      ])
+      plugin.updateAsyncRules(rules)
+      plugin.updateAsyncRuntimeRoots(rules.flatMap(rule => rule.roots.map(asyncRoot => ({ sourceRoot: '', asyncRoot }))))
+    }
+    setRules('reg-detail-v1', 'reg-list-v1')
+
+    const compiler = webpack({
+      context: dir,
+      mode: 'development',
+      target: 'web',
+      cache: false,
+      devtool: false,
+      entry: { 'pages/index/index': path.join(sourceDir, 'pages/index/index.js') },
+      output: { path: path.join(dir, 'output'), filename: '[name].js', chunkFilename: '[name].js' },
+      optimization: { emitOnErrors: true, minimize: false, runtimeChunk: { name: 'runtime' }, splitChunks: { chunks: 'all', minSize: 0 } },
+    })
+    compiler.outputFileSystem = createFsFromVolume(new Volume())
+    plugin.apply(compiler)
+
+    const runOnce = () => new Promise<string[]>((resolve, reject) => {
+      compiler.run((err, stats) => {
+        if (err) return reject(err)
+        if (!stats || stats.hasErrors()) return reject(new Error(JSON.stringify(stats?.toJson({ all: false, errors: true }).errors)))
+        resolve(stats.compilation.getAssets().map(a => a.name))
+      })
+    })
+    try {
+      const run1Assets = await runOnce()
+      expect(run1Assets.some(name => name.startsWith('reg-detail-v1/'))).toBe(true)
+      expect(run1Assets.some(name => name.startsWith('reg-list-v1/'))).toBe(true)
+
+      setRules('reg-detail-v2', 'reg-list-v2')
+      plugin.apply(compiler)
+      const run2Assets = await runOnce()
+      expect(run2Assets.some(name => name.startsWith('reg-detail-v2/'))).toBe(true)
+      expect(run2Assets.some(name => name.startsWith('reg-list-v2/'))).toBe(true)
+      expect(run2Assets.some(name => name.startsWith('reg-detail-v1/'))).toBe(false)
+      expect(run2Assets.some(name => name.startsWith('reg-list-v1/'))).toBe(false)
+    } finally {
+      await new Promise<void>((resolve, reject) => compiler.close(err => err ? reject(err) : resolve()))
+    }
+  }, 60000)
 })
 
 
