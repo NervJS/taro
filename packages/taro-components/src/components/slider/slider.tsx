@@ -151,12 +151,24 @@ export class Slider implements ComponentInterface {
         const stepped = min + step * index
         return decimals <= 100 ? Number(stepped.toFixed(decimals)) : stepped
       }
-      let steps = Math.max(Math.round((max - min) / step), 0)
-      while (steps > 0 && stepValue(steps) > max) {
-        steps--
+      const rawSteps = (max - min) / step
+      // Guard: when rawSteps exceeds MAX_SAFE_INTEGER (e.g. step=1e-17, range=100 gives 1e19),
+      // decrement-by-1 is a no-op in IEEE 754 and the while loop never terminates. For ranges
+      // too fine to enumerate safely, clamp directly instead.
+      if (!Number.isFinite(rawSteps) || rawSteps > Number.MAX_SAFE_INTEGER) {
+        value = Math.min(Math.max(value, min), max)
+      } else {
+        let steps = Math.max(Math.round(rawSteps), 0)
+        // For decimals > 100, toFixed is unavailable; float multiplication noise can nudge
+        // stepValue(steps) just above max. Use a relative tolerance to avoid excluding the
+        // last valid step.
+        const maxBound = decimals <= 100 ? max : max + Math.abs(max) * Number.EPSILON * 32
+        while (steps > 0 && stepValue(steps) > maxBound) {
+          steps--
+        }
+        const index = Math.min(Math.max(Math.round((value - min) / step), 0), steps)
+        value = stepValue(index)
       }
-      const index = Math.min(Math.max(Math.round((value - min) / step), 0), steps)
-      value = stepValue(index)
     }
 
     const percent = (value - min) / (max - min) * 100
