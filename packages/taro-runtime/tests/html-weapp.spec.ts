@@ -1,17 +1,34 @@
 // Register Skyline components before the HTML parser builds its tag map.
 import '../../taro-platform-weapp/src/runtime'
 
+import { Shortcuts } from '@tarojs/shared'
 import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { updateProps } from '../../taro-react/src/props'
-import { Current, document, options, TaroRootElement } from '../src'
+import { Current, document, getComponentsAlias, hydrate, options, TaroRootElement } from '../src'
+import { insertAdjacentHTML } from '../src/dom-external/node'
 
 import type { MpInstance } from '../src'
+
+const pageCases = [
+  { owner: 'skyline', current: 'webview', expected: 'span' },
+  { owner: 'skyline', current: null, expected: 'span' },
+  { owner: 'webview', current: 'skyline', expected: 'text' },
+  { owner: undefined, current: 'skyline', expected: 'text' }
+] as const
+
+function createRoot (renderer: MpInstance['renderer']) {
+  const root = new TaroRootElement()
+  root.performUpdate = vi.fn()
+  root.ctx = { renderer } as MpInstance
+  return root
+}
 
 describe('WeChat innerHTML', () => {
   afterEach(() => {
     Current.page = null
     options.html!.renderHTMLTag = false
+    delete options.html!.transformElement
   })
 
   test('renders HTML spans as inline text in WebView', () => {
@@ -41,21 +58,64 @@ describe('WeChat innerHTML', () => {
     expect(view.firstChild?.nodeName).toBe('span')
   })
 
-  test.each([
-    { owner: 'skyline', current: 'webview', expected: 'span' },
-    { owner: 'skyline', current: null, expected: 'span' },
-    { owner: 'webview', current: 'skyline', expected: 'text' },
-    { owner: undefined, current: 'skyline', expected: 'text' }
-  ] as const)('uses the owning page ($owner) when the current renderer is $current', ({ owner, current, expected }) => {
+  test.each(pageCases)('uses $owner for HTML set before mounting (current: $current)', ({ owner, current, expected }) => {
+    const root = createRoot(owner)
+    Current.page = current ? { renderer: current } : null
+
+    const view = document.createElement('view')
+    updateProps(view, {}, {
+      dangerouslySetInnerHTML: { __html: '<span>10<img src="local.png"></span>' }
+    })
+    const span = view.children[0]
+    root.appendChild(view)
+
+    expect(view.firstChild).toBe(span)
+    expect(span.nodeName).toBe(expected)
+    expect(span.tagName).toBe(expected.toUpperCase())
+    expect(span.lastChild?.nodeName).toBe('image')
+    const alias = getComponentsAlias()[expected === 'text' ? 'static-text' : 'span']
+    expect(hydrate(span)[Shortcuts.NodeName]).toBe(alias._num)
+  })
+
+  test('follows the owning page when a nested span is mounted before its context is bound or moved', () => {
     const root = new TaroRootElement()
     root.performUpdate = vi.fn()
-    root.ctx = { renderer: owner } as MpInstance
+    const view = document.createElement('view')
+    insertAdjacentHTML.call(view, 'beforeend', '<div><SPAN>label</SPAN></div>')
+    root.appendChild(view)
+    const span = view.children[0].children[0]
+    expect(span.nodeName).toBe('text')
+    root.ctx = { renderer: 'skyline' } as MpInstance
+    expect(span.nodeName).toBe('span')
+    expect(span.tagName).toBe('SPAN')
+
+    createRoot('webview').appendChild(view)
+    expect(view.children[0].firstChild).toBe(span)
+    expect(span.nodeName).toBe('text')
+    expect(span.tagName).toBe('TEXT')
+  })
+
+  test('preserves explicit span names assigned by transformElement', () => {
+    options.html!.transformElement = el => {
+      el.nodeName = 'view'
+      el.tagName = 'VIEW'
+      return el
+    }
+    const view = document.createElement('view')
+    view.innerHTML = '<span>label</span>'
+    createRoot('skyline').appendChild(view)
+    expect(view.children[0].nodeName).toBe('view')
+    expect(view.children[0].tagName).toBe('VIEW')
+  })
+
+  test.each(pageCases)('uses $owner for HTML set after mounting (current: $current)', ({ owner, current, expected }) => {
+    const root = createRoot(owner)
     const view = document.createElement('view')
     root.appendChild(view)
 
     Current.page = current ? { renderer: current } : null
     view.innerHTML = '<div><span>nested</span></div>'
-    view.insertAdjacentHTML('beforeend', '<span>added</span>')
+    insertAdjacentHTML.call(view, 'beforeend', '<span>added</span>')
 
     expect(view.children[0].firstChild?.nodeName).toBe(expected)
     expect(view.lastChild?.nodeName).toBe(expected)

@@ -73,7 +73,7 @@ function hasTerminalParent (tagName: string, stack: Element[]) {
   return false
 }
 
-function getTagName (tag: string, isWeappWebView: boolean) {
+function getTagName (tag: string) {
   if (options.html!.renderHTMLTag) {
     return tag
   }
@@ -81,10 +81,6 @@ function getTagName (tag: string, isWeappWebView: boolean) {
   if (specialMiniElements[tag]) {
     return specialMiniElements[tag]
   } else if (isMiniElements(tag)) {
-    // 微信会为所有页面注册 Span，但只有 Skyline 支持这个原生组件。
-    if (isWeappWebView && tag.toLowerCase() === 'span') {
-      return 'text'
-    }
     return tag
   } else if (isBlockElements(tag)) {
     return 'view'
@@ -94,6 +90,36 @@ function getTagName (tag: string, isWeappWebView: boolean) {
 
   return 'view'
 }
+
+// React 设置 innerHTML 时宿主可能还未挂载。只有微信的 HTML span 需要在挂载后
+// 按所属页面选择原生 span 或 text，不能把解析时的前台页面当成最终归属。
+function spanDescriptors (fallback: 'span' | 'text'): PropertyDescriptorMap {
+  return {
+    nodeName: {
+      get (this: TaroElement) {
+        const page = this._root?.ctx
+        if (!page) return fallback
+        return page.renderer === 'skyline' ? 'span' : 'text'
+      },
+      // transformElement 显式改名时保留用户的映射。
+      set (this: TaroElement, value: string) {
+        Object.defineProperty(this, 'nodeName', { value, writable: true })
+      }
+    },
+    tagName: {
+      get (this: TaroElement) {
+        return this.nodeName.toUpperCase()
+      },
+      set (this: TaroElement, value: string) {
+        Object.defineProperty(this, 'tagName', { value, writable: true })
+      }
+    }
+  }
+}
+
+const weappSpanNames = process.env.TARO_ENV === 'weapp'
+  ? { skyline: spanDescriptors('span'), webview: spanDescriptors('text') }
+  : undefined
 
 function splitEqual (str: string) {
   const sep = '='
@@ -108,7 +134,7 @@ function format (
   children: ChildNode[],
   document: TaroDocument,
   context: {
-    isWeappWebView: boolean
+    spanNames?: PropertyDescriptorMap
     styleTagParser: StyleTagParser
     descendantList: number[]
   },
@@ -135,13 +161,16 @@ function format (
         return text
       }
 
-      const { isWeappWebView, styleTagParser, descendantList } = context
-      const el: ParsedTaroElement = document.createElement(getTagName(child.tagName, isWeappWebView))
+      const { spanNames, styleTagParser, descendantList } = context
+      const el: ParsedTaroElement = document.createElement(getTagName(child.tagName))
       el.h5tagName = child.tagName
 
       parent?.appendChild(el)
 
       if (!options.html!.renderHTMLTag) {
+        if (spanNames && el.nodeName === 'span') {
+          Object.defineProperties(el, spanNames)
+        }
         el.className = `h5-${child.tagName}`
       }
 
@@ -164,7 +193,7 @@ function format (
       // console.log('style, ', style)
 
       format(child.children, document, {
-        isWeappWebView,
+        spanNames,
         styleTagParser,
         descendantList: list
       }, el)
@@ -188,10 +217,13 @@ export function parser (html: string, document: TaroDocument, host?: TaroNode) {
   const state = { tokens, options, cursor: 0, stack: [root] }
   parse(state)
 
-  // 后台页面更新时 Current.page 可能指向其他页面。仅在挂载前回退到当前页面。
-  const isWeappWebView = process.env.TARO_ENV === 'weapp' && (host?._root?.ctx ?? Current.page)?.renderer !== 'skyline'
+  let spanNames: PropertyDescriptorMap | undefined
+  if (weappSpanNames) {
+    const page = host?._root?.ctx ?? Current.page
+    spanNames = page?.renderer === 'skyline' ? weappSpanNames.skyline : weappSpanNames.webview
+  }
   return format(root.children, document, {
-    isWeappWebView,
+    spanNames,
     styleTagParser,
     descendantList: Array(styleTagParser.styles.length).fill(0)
   })
