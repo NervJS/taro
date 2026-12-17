@@ -176,8 +176,8 @@ export class Slider implements ComponentInterface {
         index = Math.min(Math.max(index, 0), last)
       }
       // Ranges too fine to count in safe integers (or overflowing ones) can leave no valid step to
-      // snap to. Clamp to the range then.
-      value = Number.isFinite(index) && fits(index) ? stepValue(index) : Math.min(Math.max(value, min), max)
+      // snap to. Clamp to the range then. A last step a few ulps past max is max itself.
+      value = Number.isFinite(index) && fits(index) ? Math.min(stepValue(index), max) : Math.min(Math.max(value, min), max)
     }
 
     const percent = (value - min) / (max - min) * 100

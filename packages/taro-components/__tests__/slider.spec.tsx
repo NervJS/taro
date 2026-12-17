@@ -121,6 +121,15 @@ describe('Slider', () => {
     expect(page.root?.value).toEqual(2e-101)
   })
 
+  it('reaches max with steps smaller than 1e-100', async () => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={0} max={9e-101} step={1e-101} value={9e-101} />),
+    })
+
+    expect(page.root?.value).toEqual(9e-101)
+  })
+
   it('rounds a decimal midpoint up with a non-zero min', async () => {
     page = await newSpecPage({
       components: [Slider],
