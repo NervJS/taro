@@ -121,6 +121,51 @@ describe('Slider', () => {
     expect(page.root?.value).toEqual(2e-101)
   })
 
+  it('rounds a decimal midpoint up with a non-zero min', async () => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={0.3} max={1.3} step={0.1} value={1.25} />),
+    })
+
+    expect(page.root?.value).toEqual(1.3)
+  })
+
+  it('rounds a midpoint near zero up with a large negative min', async () => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={-7.8} max={5.3} step={0.1} value={-0.75} />),
+    })
+
+    expect(page.root?.value).toEqual(-0.7)
+  })
+
+  it('snaps a small value even when the total step count exceeds the safe integer range', async () => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={0} max={1e16} step={1} value={1.6} />),
+    })
+
+    expect(page.root?.value).toEqual(2)
+  })
+
+  it('does not pass max with steps far below the precision of max', async () => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={1e-100} max={1.0000000000000015e-100} step={1e-115} value={1.0000000000000015e-100} />),
+    })
+
+    expect(page.root?.value).toBeLessThanOrEqual(1.0000000000000015e-100)
+  })
+
+  it('does not overflow to Infinity when max is the largest number', async () => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={1e-101} max={Number.MAX_VALUE} step={1e308} value={Number.MAX_VALUE} />),
+    })
+
+    expect(page.root?.value).toEqual(1e308)
+  })
+
   it('keeps the value when step is 0', async () => {
     page = await newSpecPage({
       components: [Slider],

@@ -142,33 +142,42 @@ export class Slider implements ComponentInterface {
     const { max, min, step } = this
     if (step > 0) {
       // Allowed values are min, min + step, min + 2 * step, ... up to max, each rounded to the
-      // decimals of step and min, since 3 * 0.1 is 0.30000000000000004. (0.3 - 0) / 0.1 is
-      // 2.9999999999999996, so the step count starts from the rounded quotient and drops while that
-      // step, rounded the same way as the value, lands past max.
+      // decimals of step and min, since 3 * 0.1 is 0.30000000000000004. toFixed only takes up to
+      // 100 digits, so steps finer than that keep the raw sum.
       const decimals = Math.max(getDecimals(step), getDecimals(min))
-      // toFixed only takes up to 100 digits
       const stepValue = (index: number) => {
         const stepped = min + step * index
         return decimals <= 100 ? Number(stepped.toFixed(decimals)) : stepped
       }
-      const rawSteps = (max - min) / step
-      // Guard: when rawSteps exceeds MAX_SAFE_INTEGER (e.g. step=1e-17, range=100 gives 1e19),
-      // decrement-by-1 is a no-op in IEEE 754 and the while loop never terminates. For ranges
-      // too fine to enumerate safely, clamp directly instead.
-      if (!Number.isFinite(rawSteps) || rawSteps > Number.MAX_SAFE_INTEGER) {
-        value = Math.min(Math.max(value, min), max)
-      } else {
-        let steps = Math.max(Math.round(rawSteps), 0)
-        // For decimals > 100, toFixed is unavailable; float multiplication noise can nudge
-        // stepValue(steps) just above max. Use a relative tolerance to avoid excluding the
-        // last valid step.
-        const maxBound = decimals <= 100 ? max : max + Math.abs(max) * Number.EPSILON * 32
-        while (steps > 0 && stepValue(steps) > maxBound) {
-          steps--
-        }
-        const index = Math.min(Math.max(Math.round((value - min) / step), 0), steps)
-        value = stepValue(index)
+      // Without toFixed the sum can land a few ulps past max. Absorb that, but never a real
+      // quarter step, and never accept an overflow to Infinity.
+      const tolerance = decimals <= 100 ? 0 : Math.min(Math.abs(max) * Number.EPSILON * 4, step / 4)
+      const fits = (index: number) => {
+        const stepped = stepValue(index)
+        return Number.isFinite(stepped) && stepped - max <= tolerance
       }
+      // Quotients carry rounding error ((0.3 - 0) / 0.1 is 2.9999999999999996), so each estimate
+      // below is corrected once against the step values themselves instead of looping.
+      let last = Math.max(Math.round((max - min) / step), 0)
+      if (last > 0 && !fits(last)) last -= 1
+      let index = Math.floor((value - min) / step)
+      if (Number.isFinite(index)) {
+        if (stepValue(index) > value) {
+          index -= 1
+        } else if (stepValue(index + 1) <= value) {
+          index += 1
+        }
+        // Ties go up. (1.25 - 0.3) / 0.1 is 9.499999999999998, so a value within a few ulps of the
+        // midpoint (measured on the largest operand, since min = -7.8 leaves noise on -0.75) counts
+        // as on it.
+        const midpoint = min + step * (index + 0.5)
+        const noise = Math.min(Math.max(Math.abs(min), Math.abs(value), Math.abs(midpoint)) * Number.EPSILON * 8, step / 4)
+        if (value - midpoint >= -noise) index += 1
+        index = Math.min(Math.max(index, 0), last)
+      }
+      // Ranges too fine to count in safe integers (or overflowing ones) can leave no valid step to
+      // snap to. Clamp to the range then.
+      value = Number.isFinite(index) && fits(index) ? stepValue(index) : Math.min(Math.max(value, min), max)
     }
 
     const percent = (value - min) / (max - min) * 100
