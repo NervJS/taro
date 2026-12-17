@@ -163,7 +163,16 @@ describe('Slider', () => {
       template: () => (<taro-slider-core min={1e-100} max={1.0000000000000015e-100} step={1e-115} value={1.0000000000000015e-100} />),
     })
 
-    expect(page.root?.value).toBeLessThanOrEqual(1.0000000000000015e-100)
+    expect(page.root?.value).toEqual(1.000000000000001e-100)
+  })
+
+  it('does not pass max by one step far below the precision of max', async () => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={1e-100} max={1.0000000000000009e-100} step={1e-115} value={1.0000000000000009e-100} />),
+    })
+
+    expect(page.root?.value).toEqual(1e-100)
   })
 
   it('does not overflow to Infinity when max is the largest number', async () => {

@@ -6,6 +6,49 @@ function getDecimals (num: number) {
   return Math.max(0, fraction.length - Number(exponent))
 }
 
+// Multiplies by 10 ** digits exactly in decimal by rewriting the exponent: 1.5e-120 -> 1.5e-20
+function shiftDecimal (num: number, digits: number) {
+  const [mantissa, exponent = '0'] = String(num).split('e')
+  return Number(`${mantissa}e${Number(exponent) + digits}`)
+}
+
+// Allowed values are min, min + step, min + 2 * step, ... up to max, each rounded to the decimals
+// of step and min, since 3 * 0.1 is 0.30000000000000004. Returns the nearest one, ties up.
+function snapToStep (value: number, min: number, max: number, step: number) {
+  const decimals = Math.max(getDecimals(step), getDecimals(min))
+  const stepValue = (index: number) => {
+    const stepped = min + step * index
+    // toFixed only takes up to 100 digits
+    return decimals <= 100 ? Number(stepped.toFixed(decimals)) : stepped
+  }
+  const fits = (index: number) => {
+    const stepped = stepValue(index)
+    return Number.isFinite(stepped) && stepped <= max
+  }
+  // Quotients carry rounding error ((0.3 - 0) / 0.1 is 2.9999999999999996), so each estimate
+  // below is corrected once against the step values themselves instead of looping.
+  let last = Math.max(Math.round((max - min) / step), 0)
+  if (last > 0 && !fits(last)) last -= 1
+  let index = Math.floor((value - min) / step)
+  if (Number.isFinite(index)) {
+    if (stepValue(index) > value) {
+      index -= 1
+    } else if (stepValue(index + 1) <= value) {
+      index += 1
+    }
+    // Ties go up. (1.25 - 0.3) / 0.1 is 9.499999999999998, so a value within a few ulps of the
+    // midpoint (measured on the largest operand, since min = -7.8 leaves noise on -0.75) counts
+    // as on it.
+    const midpoint = min + step * (index + 0.5)
+    const noise = Math.min(Math.max(Math.abs(min), Math.abs(value), Math.abs(midpoint)) * Number.EPSILON * 8, step / 4)
+    if (value - midpoint >= -noise) index += 1
+    index = Math.min(Math.max(index, 0), last)
+  }
+  // Ranges too fine to count in safe integers (or overflowing ones) can leave no valid step to
+  // snap to. Clamp to the range then.
+  return Number.isFinite(index) && fits(index) ? stepValue(index) : Math.min(Math.max(value, min), max)
+}
+
 @Component({
   tag: 'taro-slider-core',
   styleUrl: './style/index.scss'
@@ -141,43 +184,13 @@ export class Slider implements ComponentInterface {
   updateByStep (value: number) {
     const { max, min, step } = this
     if (step > 0) {
-      // Allowed values are min, min + step, min + 2 * step, ... up to max, each rounded to the
-      // decimals of step and min, since 3 * 0.1 is 0.30000000000000004. toFixed only takes up to
-      // 100 digits, so steps finer than that keep the raw sum.
-      const decimals = Math.max(getDecimals(step), getDecimals(min))
-      const stepValue = (index: number) => {
-        const stepped = min + step * index
-        return decimals <= 100 ? Number(stepped.toFixed(decimals)) : stepped
-      }
-      // Without toFixed the sum can land a few ulps past max. Absorb that, but never a real
-      // quarter step, and never accept an overflow to Infinity.
-      const tolerance = decimals <= 100 ? 0 : Math.min(Math.abs(max) * Number.EPSILON * 4, step / 4)
-      const fits = (index: number) => {
-        const stepped = stepValue(index)
-        return Number.isFinite(stepped) && stepped - max <= tolerance
-      }
-      // Quotients carry rounding error ((0.3 - 0) / 0.1 is 2.9999999999999996), so each estimate
-      // below is corrected once against the step values themselves instead of looping.
-      let last = Math.max(Math.round((max - min) / step), 0)
-      if (last > 0 && !fits(last)) last -= 1
-      let index = Math.floor((value - min) / step)
-      if (Number.isFinite(index)) {
-        if (stepValue(index) > value) {
-          index -= 1
-        } else if (stepValue(index + 1) <= value) {
-          index += 1
-        }
-        // Ties go up. (1.25 - 0.3) / 0.1 is 9.499999999999998, so a value within a few ulps of the
-        // midpoint (measured on the largest operand, since min = -7.8 leaves noise on -0.75) counts
-        // as on it.
-        const midpoint = min + step * (index + 0.5)
-        const noise = Math.min(Math.max(Math.abs(min), Math.abs(value), Math.abs(midpoint)) * Number.EPSILON * 8, step / 4)
-        if (value - midpoint >= -noise) index += 1
-        index = Math.min(Math.max(index, 0), last)
-      }
-      // Ranges too fine to count in safe integers (or overflowing ones) can leave no valid step to
-      // snap to. Clamp to the range then. A last step a few ulps past max is max itself.
-      value = Number.isFinite(index) && fits(index) ? Math.min(stepValue(index), max) : Math.min(Math.max(value, min), max)
+      // Past 100 decimals toFixed can't round the steps, so shift every input's decimal point
+      // until it can (exact, unlike multiplying), snap, and shift the result back.
+      const shift = Math.max(Math.max(getDecimals(step), getDecimals(min)) - 100, 0)
+      const shifted = [value, min, max, step].map(num => shiftDecimal(num, shift))
+      value = shifted.every(Number.isFinite)
+        ? shiftDecimal(snapToStep(shifted[0], shifted[1], shifted[2], shifted[3]), -shift)
+        : snapToStep(value, min, max, step)
     }
 
     const percent = (value - min) / (max - min) * 100
