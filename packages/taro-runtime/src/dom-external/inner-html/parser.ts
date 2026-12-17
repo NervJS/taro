@@ -1,5 +1,6 @@
 import { isFunction } from '@tarojs/shared'
 
+import { Current } from '../../current'
 import { options } from '../../options'
 import { Scanner, Token } from './scanner'
 import StyleTagParser from './style'
@@ -79,6 +80,10 @@ function getTagName (tag: string) {
   if (specialMiniElements[tag]) {
     return specialMiniElements[tag]
   } else if (isMiniElements(tag)) {
+    // 微信会为所有页面注册 Span，但只有 Skyline 支持这个原生组件。
+    if (process.env.TARO_ENV === 'weapp' && tag.toLowerCase() === 'span' && Current.page?.renderer !== 'skyline') {
+      return 'text'
+    }
     return tag
   } else if (isBlockElements(tag)) {
     return 'view'
