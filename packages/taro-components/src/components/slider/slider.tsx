@@ -141,21 +141,22 @@ export class Slider implements ComponentInterface {
   updateByStep (value: number) {
     const { max, min, step } = this
     if (step > 0) {
-      // Allowed values are min, min + step, min + 2 * step, ... up to max.
-      // (0.3 - 0) / 0.1 is 2.9999999999999996 and (10.2 - 10) / 0.1 is 1.999999999999993, so a
-      // quotient within the rounding error of max - min and of the division counts as that integer,
-      // and each value is rounded to the decimals of step and min, since 3 * 0.1 is 0.30000000000000004.
-      const quotient = (max - min) / step
-      const nearest = Math.round(quotient)
-      const tolerance = Number.EPSILON * ((Math.abs(max) + Math.abs(min)) / step + 4 * Math.max(1, Math.abs(quotient)))
-      const steps = Math.abs(quotient - nearest) <= tolerance
-        ? nearest
-        : Math.floor(quotient)
-      const index = Math.min(Math.max(Math.round((value - min) / step), 0), steps)
+      // Allowed values are min, min + step, min + 2 * step, ... up to max, each rounded to the
+      // decimals of step and min, since 3 * 0.1 is 0.30000000000000004. (0.3 - 0) / 0.1 is
+      // 2.9999999999999996, so the step count starts from the rounded quotient and drops while that
+      // step, rounded the same way as the value, lands past max.
       const decimals = Math.max(getDecimals(step), getDecimals(min))
-      const stepped = min + step * index
       // toFixed only takes up to 100 digits
-      value = decimals <= 100 ? Number(stepped.toFixed(decimals)) : stepped
+      const stepValue = (index: number) => {
+        const stepped = min + step * index
+        return decimals <= 100 ? Number(stepped.toFixed(decimals)) : stepped
+      }
+      let steps = Math.max(Math.round((max - min) / step), 0)
+      while (steps > 0 && stepValue(steps) > max) {
+        steps--
+      }
+      const index = Math.min(Math.max(Math.round((value - min) / step), 0), steps)
+      value = stepValue(index)
     }
 
     const percent = (value - min) / (max - min) * 100

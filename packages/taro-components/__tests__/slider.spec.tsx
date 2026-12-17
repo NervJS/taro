@@ -104,6 +104,14 @@ describe('Slider', () => {
     expect(page.root?.value).toEqual(0.9)
   })
 
+  it('stops at the last step when the rounded step count would pass max', async () => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={1125899906842624} max={1125899906842625.5} step={1} value={1125899906842625.5} />),
+    })
+
+    expect(page.root?.value).toEqual(1125899906842625)
+  })
   it('keeps steps smaller than 1e-100', async () => {
     page = await newSpecPage({
       components: [Slider],
