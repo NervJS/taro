@@ -9,6 +9,7 @@ import { unquote } from './utils'
 
 import type { TaroDocument } from '../../dom/document'
 import type { TaroElement } from '../../dom/element'
+import type { TaroNode } from '../../dom/node'
 
 interface State {
   tokens: Token[]
@@ -72,7 +73,7 @@ function hasTerminalParent (tagName: string, stack: Element[]) {
   return false
 }
 
-function getTagName (tag: string) {
+function getTagName (tag: string, isWeappWebView: boolean) {
   if (options.html!.renderHTMLTag) {
     return tag
   }
@@ -81,7 +82,7 @@ function getTagName (tag: string) {
     return specialMiniElements[tag]
   } else if (isMiniElements(tag)) {
     // 微信会为所有页面注册 Span，但只有 Skyline 支持这个原生组件。
-    if (process.env.TARO_ENV === 'weapp' && tag.toLowerCase() === 'span' && Current.page?.renderer !== 'skyline') {
+    if (isWeappWebView && tag.toLowerCase() === 'span') {
       return 'text'
     }
     return tag
@@ -106,7 +107,8 @@ function splitEqual (str: string) {
 function format (
   children: ChildNode[],
   document: TaroDocument,
-  styleOptions: {
+  context: {
+    isWeappWebView: boolean
     styleTagParser: StyleTagParser
     descendantList: number[]
   },
@@ -133,7 +135,8 @@ function format (
         return text
       }
 
-      const el: ParsedTaroElement = document.createElement(getTagName(child.tagName))
+      const { isWeappWebView, styleTagParser, descendantList } = context
+      const el: ParsedTaroElement = document.createElement(getTagName(child.tagName, isWeappWebView))
       el.h5tagName = child.tagName
 
       parent?.appendChild(el)
@@ -154,7 +157,6 @@ function format (
         }
       }
 
-      const { styleTagParser, descendantList } = styleOptions
       const list = descendantList.slice()
       const style = styleTagParser.matchStyle(child.tagName, el, list)
 
@@ -162,6 +164,7 @@ function format (
       // console.log('style, ', style)
 
       format(child.children, document, {
+        isWeappWebView,
         styleTagParser,
         descendantList: list
       }, el)
@@ -174,7 +177,7 @@ function format (
     })
 }
 
-export function parser (html: string, document: TaroDocument) {
+export function parser (html: string, document: TaroDocument, host?: TaroNode) {
   const styleTagParser = new StyleTagParser()
   html = styleTagParser.extractStyle(html)
 
@@ -185,7 +188,10 @@ export function parser (html: string, document: TaroDocument) {
   const state = { tokens, options, cursor: 0, stack: [root] }
   parse(state)
 
+  // 后台页面更新时 Current.page 可能指向其他页面。仅在挂载前回退到当前页面。
+  const isWeappWebView = process.env.TARO_ENV === 'weapp' && (host?._root?.ctx ?? Current.page)?.renderer !== 'skyline'
   return format(root.children, document, {
+    isWeappWebView,
     styleTagParser,
     descendantList: Array(styleTagParser.styles.length).fill(0)
   })

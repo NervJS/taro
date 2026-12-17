@@ -17,7 +17,7 @@ export function insertAdjacentHTML (
   position: IPosition,
   html: string
 ) {
-  const parsedNodes = parser(html, this.ownerDocument)
+  const parsedNodes = parser(html, this.ownerDocument, this)
   // Keep the insertion anchors stable while adding multiple parsed nodes.
   const firstChild = this.firstChild
   const nextSibling = this.nextSibling

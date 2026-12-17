@@ -1,10 +1,12 @@
 // Register Skyline components before the HTML parser builds its tag map.
 import '../../taro-platform-weapp/src/runtime'
 
-import { afterEach, describe, expect, test } from 'vitest'
+import { afterEach, describe, expect, test, vi } from 'vitest'
 
 import { updateProps } from '../../taro-react/src/props'
-import { Current, document, options } from '../src'
+import { Current, document, options, TaroRootElement } from '../src'
+
+import type { MpInstance } from '../src'
 
 describe('WeChat innerHTML', () => {
   afterEach(() => {
@@ -37,6 +39,26 @@ describe('WeChat innerHTML', () => {
     const view = document.createElement('view')
     view.innerHTML = '<span>label</span>'
     expect(view.firstChild?.nodeName).toBe('span')
+  })
+
+  test.each([
+    { owner: 'skyline', current: 'webview', expected: 'span' },
+    { owner: 'skyline', current: null, expected: 'span' },
+    { owner: 'webview', current: 'skyline', expected: 'text' },
+    { owner: undefined, current: 'skyline', expected: 'text' }
+  ] as const)('uses the owning page ($owner) when the current renderer is $current', ({ owner, current, expected }) => {
+    const root = new TaroRootElement()
+    root.performUpdate = vi.fn()
+    root.ctx = { renderer: owner } as MpInstance
+    const view = document.createElement('view')
+    root.appendChild(view)
+
+    Current.page = current ? { renderer: current } : null
+    view.innerHTML = '<div><span>nested</span></div>'
+    view.insertAdjacentHTML('beforeend', '<span>added</span>')
+
+    expect(view.children[0].firstChild?.nodeName).toBe(expected)
+    expect(view.lastChild?.nodeName).toBe(expected)
   })
 
   test('respects renderHTMLTag on WebView pages', () => {
