@@ -184,6 +184,35 @@ describe('Slider', () => {
     expect(page.root?.value).toEqual(1e308)
   })
 
+  it('selects the closer step with a large integer min', async () => {
+    const min = 1000000000000000
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={min} max={min + 8} step={4} value={min + 1} />),
+    })
+
+    expect(page.root?.value).toEqual(min)
+  })
+
+  it('keeps a value that is already on a step near 2 ** 52', async () => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={4503599627370496} max={4503599627370498} step={1} value={4503599627370496} />),
+    })
+
+    expect(page.root?.value).toEqual(4503599627370496)
+  })
+
+  it('preserves a reachable max after shifting decimal places', async () => {
+    const max = 6.000000000000003e-100
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={0} max={max} step={2.000000000000001e-100} value={max} />),
+    })
+
+    expect(page.root?.value).toEqual(max)
+  })
+
   it('keeps the value when step is 0', async () => {
     page = await newSpecPage({
       components: [Slider],

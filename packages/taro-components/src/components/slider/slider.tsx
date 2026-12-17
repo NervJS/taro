@@ -1,52 +1,38 @@
 import { Component, h, ComponentInterface, Prop, Event, EventEmitter, State, Watch, Host, Element } from '@stencil/core'
 
-function getDecimals (num: number) {
+// A finite number as an exact decimal: its shortest string form, -1.5e-7 -> { digits: -15n, scale: 8 }
+function toDecimal (num: number) {
   const [mantissa, exponent = '0'] = String(num).split('e')
-  const fraction = mantissa.split('.')[1] || ''
-  return Math.max(0, fraction.length - Number(exponent))
+  const [whole, fraction = ''] = mantissa.split('.')
+  const scale = fraction.length - Number(exponent)
+  const digits = BigInt(whole + fraction)
+  return scale >= 0 ? { digits, scale } : { digits: digits * BigInt(10) ** BigInt(-scale), scale: 0 }
 }
 
-// Multiplies by 10 ** digits exactly in decimal by rewriting the exponent: 1.5e-120 -> 1.5e-20
-function shiftDecimal (num: number, digits: number) {
-  const [mantissa, exponent = '0'] = String(num).split('e')
-  return Number(`${mantissa}e${Number(exponent) + digits}`)
-}
-
-// Allowed values are min, min + step, min + 2 * step, ... up to max, each rounded to the decimals
-// of step and min, since 3 * 0.1 is 0.30000000000000004. Returns the nearest one, ties up.
+// Allowed values are min, min + step, min + 2 * step, ... up to max, counted in the decimals the
+// numbers are written in, so 3 * 0.1 is 0.3 and not 0.30000000000000004. The count runs on
+// BigInt, so no step or range size can introduce rounding error. Returns the nearest step, ties up.
 function snapToStep (value: number, min: number, max: number, step: number) {
-  const decimals = Math.max(getDecimals(step), getDecimals(min))
-  const stepValue = (index: number) => {
-    const stepped = min + step * index
-    // toFixed only takes up to 100 digits
-    return decimals <= 100 ? Number(stepped.toFixed(decimals)) : stepped
+  if (![value, min, max].every(Number.isFinite) || min > max) {
+    return Math.min(Math.max(value, min), max)
   }
-  const fits = (index: number) => {
-    const stepped = stepValue(index)
-    return Number.isFinite(stepped) && stepped <= max
+  // Only min is reachable
+  if (step === Infinity) return min
+  if (typeof BigInt === 'undefined') {
+    const index = Math.min(Math.max(Math.round((value - min) / step), 0), Math.floor((max - min) / step))
+    return Math.min(min + step * index, max)
   }
-  // Quotients carry rounding error ((0.3 - 0) / 0.1 is 2.9999999999999996), so each estimate
-  // below is corrected once against the step values themselves instead of looping.
-  let last = Math.max(Math.round((max - min) / step), 0)
-  if (last > 0 && !fits(last)) last -= 1
-  let index = Math.floor((value - min) / step)
-  if (Number.isFinite(index)) {
-    if (stepValue(index) > value) {
-      index -= 1
-    } else if (stepValue(index + 1) <= value) {
-      index += 1
-    }
-    // Ties go up. (1.25 - 0.3) / 0.1 is 9.499999999999998, so a value within a few ulps of the
-    // midpoint (measured on the largest operand, since min = -7.8 leaves noise on -0.75) counts
-    // as on it.
-    const midpoint = min + step * (index + 0.5)
-    const noise = Math.min(Math.max(Math.abs(min), Math.abs(value), Math.abs(midpoint)) * Number.EPSILON * 8, step / 4)
-    if (value - midpoint >= -noise) index += 1
-    index = Math.min(Math.max(index, 0), last)
+  const decimals = [value, min, max, step].map(toDecimal)
+  const scale = Math.max(...decimals.map(decimal => decimal.scale))
+  const [v, lo, hi, size] = decimals.map(decimal => decimal.digits * BigInt(10) ** BigInt(scale - decimal.scale))
+  const last = (hi - lo) / size
+  let index = BigInt(0)
+  if (v > lo) {
+    index = (v - lo) / size
+    if ((v - lo - index * size) * BigInt(2) >= size) index += BigInt(1)
+    if (index > last) index = last
   }
-  // Ranges too fine to count in safe integers (or overflowing ones) can leave no valid step to
-  // snap to. Clamp to the range then.
-  return Number.isFinite(index) && fits(index) ? stepValue(index) : Math.min(Math.max(value, min), max)
+  return Number(`${lo + index * size}e-${scale}`)
 }
 
 @Component({
@@ -184,13 +170,7 @@ export class Slider implements ComponentInterface {
   updateByStep (value: number) {
     const { max, min, step } = this
     if (step > 0) {
-      // Past 100 decimals toFixed can't round the steps, so shift every input's decimal point
-      // until it can (exact, unlike multiplying), snap, and shift the result back.
-      const shift = Math.max(Math.max(getDecimals(step), getDecimals(min)) - 100, 0)
-      const shifted = [value, min, max, step].map(num => shiftDecimal(num, shift))
-      value = shifted.every(Number.isFinite)
-        ? shiftDecimal(snapToStep(shifted[0], shifted[1], shifted[2], shifted[3]), -shift)
-        : snapToStep(value, min, max, step)
+      value = snapToStep(value, min, max, step)
     }
 
     const percent = (value - min) / (max - min) * 100
