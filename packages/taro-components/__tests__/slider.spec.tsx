@@ -75,6 +75,17 @@ describe('Slider', () => {
     expect(track?.style.width).toEqual('100%')
   })
 
+  it('reaches max when max - min rounds below a whole number of steps', async () => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={10} max={10.2} step={0.1} value={10.2} />),
+    })
+    const track = page.root?.querySelector<AnyHTMLElement>('.weui-slider__track')
+
+    expect(page.root?.value).toEqual(10.2)
+    expect(track?.style.width).toEqual('100%')
+  })
+
   it('snaps to the steps counted from a decimal min', async () => {
     page = await newSpecPage({
       components: [Slider],

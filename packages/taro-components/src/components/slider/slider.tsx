@@ -142,12 +142,13 @@ export class Slider implements ComponentInterface {
     const { max, min, step } = this
     if (step > 0) {
       // Allowed values are min, min + step, min + 2 * step, ... up to max.
-      // (0.3 - 0) / 0.1 is 2.9999999999999996, so a quotient within a few ulps of an integer
-      // counts as that integer, and each value is rounded to the decimals of step and min,
-      // since 3 * 0.1 is 0.30000000000000004.
+      // (0.3 - 0) / 0.1 is 2.9999999999999996 and (10.2 - 10) / 0.1 is 1.999999999999993, so a
+      // quotient within the rounding error of max - min and of the division counts as that integer,
+      // and each value is rounded to the decimals of step and min, since 3 * 0.1 is 0.30000000000000004.
       const quotient = (max - min) / step
       const nearest = Math.round(quotient)
-      const steps = Math.abs(quotient - nearest) <= 4 * Number.EPSILON * Math.max(1, Math.abs(quotient))
+      const tolerance = Number.EPSILON * ((Math.abs(max) + Math.abs(min)) / step + 4 * Math.max(1, Math.abs(quotient)))
+      const steps = Math.abs(quotient - nearest) <= tolerance
         ? nearest
         : Math.floor(quotient)
       const index = Math.min(Math.max(Math.round((value - min) / step), 0), steps)
