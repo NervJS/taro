@@ -258,6 +258,79 @@ describe('Slider', () => {
     }
   })
 
+  const drag = async (min: number, max: number, step: number, pageX: number) => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={min} max={max} step={step} value={min} />),
+    })
+    const handler = page.root?.querySelector<AnyHTMLElement>('.weui-slider__handler')
+    handler?.dispatchEvent(new Event('touchstart', {
+      // @ts-ignore
+      targetTouches: [{ identifier: 0, target: handler, pageX: 0 }]
+    }))
+    handler?.dispatchEvent(new Event('touchmove', {
+      // @ts-ignore
+      targetTouches: [{ identifier: 0, target: handler, pageX }]
+    }))
+    return page.root?.value
+  }
+
+  it('touch: rounds a midpoint up when the step does not divide the percentage evenly', async () => {
+    // 87.5% of [0, 2.8] is 2.45, halfway between 2.1 and 2.8
+    expect(await drag(0, 2.8, 0.7, 0.875)).toEqual(2.8)
+  })
+
+  it('touch: rounds an integer midpoint up', async () => {
+    // 57.5% of [0, 20] is 11.5
+    expect(await drag(0, 20, 1, 0.575)).toEqual(12)
+  })
+
+  it('touch: does not overflow with a huge range', async () => {
+    expect(await drag(0, 1e308, 1e307, 0.5)).toEqual(5e307)
+  })
+
+  const withoutBigInt = async (fn: () => Promise<void>) => {
+    const savedBigInt = (global as any).BigInt
+    ;(global as any).BigInt = undefined
+    try {
+      await fn()
+    } finally {
+      ;(global as any).BigInt = savedBigInt
+    }
+  }
+
+  it('keeps the nearest step below a midpoint without BigInt', async () => {
+    await withoutBigInt(async () => {
+      page = await newSpecPage({
+        components: [Slider],
+        template: () => (<taro-slider-core min={0} max={100} step={1} value={99.4999999999999} />),
+      })
+      expect(page.root?.value).toEqual(99)
+      page = await newSpecPage({
+        components: [Slider],
+        template: () => (<taro-slider-core min={0} max={1e15} step={1e14} value={449999999999999} />),
+      })
+      expect(page.root?.value).toEqual(4e14)
+    })
+  })
+
+  it('keeps a value already on a step without BigInt', async () => {
+    await withoutBigInt(async () => {
+      page = await newSpecPage({
+        components: [Slider],
+        template: () => (<taro-slider-core min={0} max={1e15} step={1} value={1e14} />),
+      })
+      expect(page.root?.value).toEqual(1e14)
+    })
+  })
+
+  it('touch: rounds a midpoint up without BigInt', async () => {
+    await withoutBigInt(async () => {
+      expect(await drag(0, 2.8, 0.1, 0.875)).toEqual(2.5)
+      expect(await drag(0, 2.8, 0.7, 0.875)).toEqual(2.8)
+    })
+  })
+
   it('events', async () => {
     const onChange = jest.fn()
     const onChanging = jest.fn()

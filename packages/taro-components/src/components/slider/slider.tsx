@@ -1,39 +1,61 @@
 import { Component, h, ComponentInterface, Prop, Event, EventEmitter, State, Watch, Host, Element } from '@stencil/core'
 
-// A finite number as an exact decimal: its shortest string form, -1.5e-7 -> { digits: -15n, scale: 8 }
-function toDecimal (num: number) {
-  const [mantissa, exponent = '0'] = String(num).split('e')
-  const [whole, fraction = ''] = mantissa.split('.')
-  const scale = fraction.length - Number(exponent)
-  const digits = BigInt(whole + fraction)
-  return scale >= 0 ? { digits, scale } : { digits: digits * BigInt('1' + '0'.repeat(-scale)), scale: 0 }
+type Drag = { start: number, origin: number, x: number, width: number }
+
+// Finite numbers as integers at one common decimal scale, from their shortest string forms:
+// [1.5, -2e-3] -> { units: ['1500', '-2'], scale: 3 }
+function alignDecimals (values: number[]) {
+  const parts = values.map(value => {
+    const [mantissa, exponent = '0'] = String(value).split('e')
+    const [whole, fraction = ''] = mantissa.split('.')
+    return { digits: whole + fraction, scale: fraction.length - Number(exponent) }
+  })
+  const scale = Math.max(0, ...parts.map(part => part.scale))
+  const units = parts.map(part => part.digits + '0'.repeat(scale - part.scale))
+  return { units, scale }
 }
 
 // Allowed values are min, min + step, min + 2 * step, ... up to max, counted in the decimals the
-// numbers are written in, so 3 * 0.1 is 0.3 and not 0.30000000000000004. The count runs on
-// BigInt, so no step or range size can introduce rounding error. Returns the nearest step, ties up.
-function snapToStep (value: number, min: number, max: number, step: number) {
-  if (![value, min, max].every(Number.isFinite) || min > max) {
-    return Math.min(Math.max(value, min), max)
-  }
+// numbers are written in, so 3 * 0.1 is 0.3 and not 0.30000000000000004. Returns the nearest step,
+// ties up. During a drag the position is start + (x - origin) / width * (max - min), and it is
+// compared with the step in integers, so no float product or quotient can move it across a midpoint.
+function snapToStep (value: number, min: number, max: number, step: number, drag?: Drag) {
+  const clamp = () => Math.min(Math.max(value, min), max)
+  if (![value, min, max].every(Number.isFinite) || min > max) return clamp()
   // Only min is reachable
   if (step === Infinity) return min
+  const { units, scale } = alignDecimals([drag ? drag.start : value, min, max, step])
+  const pixels = drag ? alignDecimals([drag.x, drag.origin, drag.width]).units : ['0', '0', '1']
+
   if (typeof BigInt === 'undefined') {
-    const q = (value - min) / step
-    const adj = Number.EPSILON * Math.abs(q) * 32
-    const index = Math.min(Math.max(Math.round(q + adj), 0), Math.floor((max - min) / step))
-    return Math.min(min + step * index, max)
+    const [start, lo, hi, size] = units.map(Number)
+    const [x, origin, width] = pixels.map(Number)
+    const range = hi - lo
+    const offset = (start - lo) * width
+    const delta = (x - origin) * range
+    const distance = Math.max(0, offset + delta)
+    const stride = size * width
+    const exact = [start, lo, hi, size, x, origin, width, range, offset, delta, distance, stride]
+    // Integers above 2 ** 53 are not exact as numbers, so fall back to plain float rounding
+    if (!exact.every(Number.isSafeInteger)) {
+      const index = Math.min(Math.round((value - min) / step), Math.floor((max - min) / step))
+      return Number.isSafeInteger(index) ? Math.min(min + step * Math.max(0, index), max) : clamp()
+    }
+    const rest = distance % stride
+    const nearest = (distance - rest) / stride + Number(rest >= stride - rest)
+    const last = (range - range % size) / size
+    return Number(`${lo + Math.min(nearest, last) * size}e-${scale}`)
   }
-  const decimals = [value, min, max, step].map(toDecimal)
-  const scale = Math.max(...decimals.map(decimal => decimal.scale))
-  const [v, lo, hi, size] = decimals.map(decimal => decimal.digits * BigInt('1' + '0'.repeat(scale - decimal.scale)))
+
+  const [start, lo, hi, size] = units.map(unit => BigInt(unit))
+  const [x, origin, width] = pixels.map(unit => BigInt(unit))
+  const distance = (start - lo) * width + (x - origin) * (hi - lo)
+  if (distance <= BigInt(0)) return min
+  const stride = size * width
   const last = (hi - lo) / size
-  let index = BigInt(0)
-  if (v > lo) {
-    index = (v - lo) / size
-    if ((v - lo - index * size) * BigInt(2) >= size) index += BigInt(1)
-    if (index > last) index = last
-  }
+  let index = distance / stride
+  if ((distance % stride) * BigInt(2) >= stride) index += BigInt(1)
+  if (index > last) index = last
   return Number(`${lo + index * size}e-${scale}`)
 }
 
@@ -44,6 +66,7 @@ function snapToStep (value: number, min: number, max: number, step: number) {
 export class Slider implements ComponentInterface {
   private sliderInsRef: HTMLDivElement
   private handler: HTMLDivElement
+  private dragStartValue = 0
 
   @Element() el: HTMLElement
 
@@ -112,6 +135,7 @@ export class Slider implements ComponentInterface {
     this.totalWidth = this.sliderInsRef.clientWidth || 1
     this.ogX = e.targetTouches[0].pageX
     this.ogPercent = this.percent
+    this.dragStartValue = this.value
   }
 
   handleTouchMove = (e: TouchEvent) => {
@@ -136,9 +160,9 @@ export class Slider implements ComponentInterface {
 
     let percent = diffX / totalWidth * 100 + ogPercent
     percent = this.handleValueUpdate(percent, 0, 100)
-    const val = min + percent * (max - min) / 100
+    const val = min + (percent / 100) * (max - min)
 
-    this.updateByStep(val)
+    this.updateByStep(val, { start: this.dragStartValue, origin: ogX, x: pageX, width: totalWidth })
 
     this.onChanging.emit({
       detail: e.detail,
@@ -169,10 +193,10 @@ export class Slider implements ComponentInterface {
   }
 
   // 根据步长 step 修改 value
-  updateByStep (value: number) {
+  updateByStep (value: number, drag?: Drag) {
     const { max, min, step } = this
     if (step > 0) {
-      value = snapToStep(value, min, max, step)
+      value = snapToStep(value, min, max, step, drag)
     }
 
     const percent = (value - min) / (max - min) * 100
