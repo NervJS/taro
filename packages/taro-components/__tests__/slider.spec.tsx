@@ -222,6 +222,42 @@ describe('Slider', () => {
     expect(page.root?.value).toEqual(37)
   })
 
+  it('touch: rounds a decimal midpoint up', async () => {
+    page = await newSpecPage({
+      components: [Slider],
+      template: () => (<taro-slider-core min={0} max={2.8} step={0.1} value={0} />),
+    })
+
+    const handler = page.root?.querySelector<AnyHTMLElement>('.weui-slider__handler')
+
+    handler?.dispatchEvent(new Event('touchstart', {
+      // @ts-ignore
+      targetTouches: [{ identifier: 0, target: handler, pageX: 0 }]
+    }))
+
+    // 87.5% of a [0, 2.8] range = 2.45, the exact midpoint between 2.4 and 2.5; must round up
+    handler?.dispatchEvent(new Event('touchmove', {
+      // @ts-ignore
+      targetTouches: [{ identifier: 0, target: handler, pageX: 0.875 }]
+    }))
+
+    expect(page.root?.value).toEqual(2.5)
+  })
+
+  it('rounds a midpoint up without BigInt', async () => {
+    const savedBigInt = (global as any).BigInt
+    ;(global as any).BigInt = undefined
+    try {
+      page = await newSpecPage({
+        components: [Slider],
+        template: () => (<taro-slider-core min={0.3} max={1.3} step={0.1} value={1.25} />),
+      })
+      expect(page.root?.value).toEqual(1.3)
+    } finally {
+      ;(global as any).BigInt = savedBigInt
+    }
+  })
+
   it('events', async () => {
     const onChange = jest.fn()
     const onChanging = jest.fn()

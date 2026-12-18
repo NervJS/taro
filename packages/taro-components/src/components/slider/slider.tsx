@@ -6,7 +6,7 @@ function toDecimal (num: number) {
   const [whole, fraction = ''] = mantissa.split('.')
   const scale = fraction.length - Number(exponent)
   const digits = BigInt(whole + fraction)
-  return scale >= 0 ? { digits, scale } : { digits: digits * BigInt(10) ** BigInt(-scale), scale: 0 }
+  return scale >= 0 ? { digits, scale } : { digits: digits * BigInt('1' + '0'.repeat(-scale)), scale: 0 }
 }
 
 // Allowed values are min, min + step, min + 2 * step, ... up to max, counted in the decimals the
@@ -19,12 +19,14 @@ function snapToStep (value: number, min: number, max: number, step: number) {
   // Only min is reachable
   if (step === Infinity) return min
   if (typeof BigInt === 'undefined') {
-    const index = Math.min(Math.max(Math.round((value - min) / step), 0), Math.floor((max - min) / step))
+    const q = (value - min) / step
+    const adj = Number.EPSILON * Math.abs(q) * 32
+    const index = Math.min(Math.max(Math.round(q + adj), 0), Math.floor((max - min) / step))
     return Math.min(min + step * index, max)
   }
   const decimals = [value, min, max, step].map(toDecimal)
   const scale = Math.max(...decimals.map(decimal => decimal.scale))
-  const [v, lo, hi, size] = decimals.map(decimal => decimal.digits * BigInt(10) ** BigInt(scale - decimal.scale))
+  const [v, lo, hi, size] = decimals.map(decimal => decimal.digits * BigInt('1' + '0'.repeat(scale - decimal.scale)))
   const last = (hi - lo) / size
   let index = BigInt(0)
   if (v > lo) {
@@ -134,7 +136,7 @@ export class Slider implements ComponentInterface {
 
     let percent = diffX / totalWidth * 100 + ogPercent
     percent = this.handleValueUpdate(percent, 0, 100)
-    const val = min + percent * 0.01 * (max - min)
+    const val = min + percent * (max - min) / 100
 
     this.updateByStep(val)
 
