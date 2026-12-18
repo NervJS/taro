@@ -2829,6 +2829,159 @@ describe('async subpackage shared rules (minChunks / minSize)', () => {
       await new Promise<void>((resolve, reject) => compiler.close(err => err ? reject(err) : resolve()))
     }
   }, 60000)
+
+  test('routes unmanaged residual sources to fallback rule even when async chunk root matches a regular rule', async () => {
+    // 1. 多常规规则（detail + utils）+ 未归属残余源码 + 兜底规则：全部常规目标抽离，残余落入 fallback（不走 shared）
+    const multiRuleRes = await compileInlineScenario({
+      files: {
+        'src/app.js': `export function boot () { return import('./hocs/extra') }\n`,
+        'src/pages/index/index.js': `export function load () { return import('../detail/index') }\n`,
+        'src/pages/detail/index.js': [
+          `import { utilFn } from '../../utils/helper'`,
+          `import { carve } from '../../hocs/with-carve'`,
+          `export const detail = () => utilFn() + carve() + 'DETAIL_ROOT_MARKER'`,
+        ].join('\n'),
+        'src/utils/helper.js': `export const utilFn = () => 'UTIL_HELPER_MARKER'\n`,
+        'src/hocs/extra.js': [
+          `import { carve } from './with-carve'`,
+          `export const extra = () => carve() + 'EXTRA_HOC_MARKER'`,
+        ].join('\n'),
+        'src/hocs/with-carve.js': `export const carve = () => 'WITH_CARVE_RESIDUAL_MARKER'\n`,
+      },
+      entries: {
+        app: 'app.js',
+        'pages/index/index': 'pages/index/index.js',
+      },
+      appConfig: { pages: ['pages/index/index'], subPackages: [] },
+      ruleInputs: [
+        { test: /pages\/detail\//, root: 'async-detail' },
+        { test: /utils\//, root: 'async-utils' },
+        { minChunks: 2, root: 'async-shared' },
+        { minChunks: 1, root: 'async-fallback' },
+      ],
+    })
+
+    expect(multiRuleRes.errors).toEqual([])
+    const detailAssets = jsAssets(multiRuleRes.assets, 'DETAIL_ROOT_MARKER')
+    const utilAssets = jsAssets(multiRuleRes.assets, 'UTIL_HELPER_MARKER')
+    const carveAssets = jsAssets(multiRuleRes.assets, 'WITH_CARVE_RESIDUAL_MARKER')
+    expect(detailAssets.length).toBeGreaterThan(0)
+    expect(detailAssets.every(name => name.startsWith('async-detail/'))).toBe(true)
+    expect(utilAssets.length).toBeGreaterThan(0)
+    expect(utilAssets.every(name => name.startsWith('async-utils/'))).toBe(true)
+    expect(carveAssets.length).toBeGreaterThan(0)
+    expect(carveAssets.every(name => name.startsWith('async-fallback/'))).toBe(true)
+    expect(Object.keys(multiRuleRes.assets).some(name => name.startsWith('async-shared/'))).toBe(false)
+
+    // 2. 仅单条常规规则（pureRegularTargets.size === 1）+ 未归属残余源码 + 兜底规则
+    const singleRuleRes = await compileInlineScenario({
+      files: {
+        'src/app.js': `export function boot () { return import('./hocs/extra') }\n`,
+        'src/pages/index/index.js': `export function load () { return import('../detail/index') }\n`,
+        'src/pages/detail/index.js': [
+          `import { carve } from '../../hocs/with-carve'`,
+          `export const detail = () => carve() + 'SINGLE_DETAIL_ROOT_MARKER'`,
+        ].join('\n'),
+        'src/hocs/extra.js': [
+          `import { carve } from './with-carve'`,
+          `export const extra = () => carve() + 'SINGLE_EXTRA_HOC_MARKER'`,
+        ].join('\n'),
+        'src/hocs/with-carve.js': `export const carve = () => 'SINGLE_WITH_CARVE_MARKER'\n`,
+      },
+      entries: {
+        app: 'app.js',
+        'pages/index/index': 'pages/index/index.js',
+      },
+      appConfig: { pages: ['pages/index/index'], subPackages: [] },
+      ruleInputs: [
+        { test: /pages\/detail\//, root: 'async-detail' },
+        { minChunks: 1, root: 'async-fallback' },
+      ],
+    })
+
+    expect(singleRuleRes.errors).toEqual([])
+    const singleDetailAssets = jsAssets(singleRuleRes.assets, 'SINGLE_DETAIL_ROOT_MARKER')
+    const singleCarveAssets = jsAssets(singleRuleRes.assets, 'SINGLE_WITH_CARVE_MARKER')
+    expect(singleDetailAssets.length).toBeGreaterThan(0)
+    expect(singleDetailAssets.every(name => name.startsWith('async-detail/'))).toBe(true)
+    expect(singleCarveAssets.length).toBeGreaterThan(0)
+    expect(singleCarveAssets.every(name => name.startsWith('async-fallback/'))).toBe(true)
+
+    // 3. 反向场景：锚点命中常规规则 + 未归属残余源码，但兜底规则 exclude 拒绝该残余时必须报错且不拆分
+    const rejectedFallbackRes = await compileInlineScenario({
+      files: {
+        'src/app.js': `export function boot () { return import('./hocs/extra') }\n`,
+        'src/pages/index/index.js': `export function load () { return import('../detail/index') }\n`,
+        'src/pages/detail/index.js': [
+          `import { carve } from '../../hocs/with-carve'`,
+          `export const detail = () => carve() + 'REJECTED_DETAIL_MARKER'`,
+        ].join('\n'),
+        'src/hocs/extra.js': [
+          `import { carve } from './with-carve'`,
+          `export const extra = () => carve() + 'REJECTED_EXTRA_MARKER'`,
+        ].join('\n'),
+        'src/hocs/with-carve.js': `export const carve = () => 'REJECTED_CARVE_MARKER'\n`,
+      },
+      entries: {
+        app: 'app.js',
+        'pages/index/index': 'pages/index/index.js',
+      },
+      appConfig: { pages: ['pages/index/index'], subPackages: [] },
+      ruleInputs: [
+        { test: /pages\/detail\//, root: 'async-detail' },
+        { minChunks: 1, exclude: /with-carve/, root: 'async-fallback' },
+      ],
+    })
+
+    expect(rejectedFallbackRes.errors.join('\n')).toMatch(/无法安全拆分/)
+    expect(rejectedFallbackRes.errors.join('\n')).toMatch(/with-carve/)
+    expect(Object.keys(rejectedFallbackRes.assets).some(name => name.startsWith('async-detail/'))).toBe(false)
+    expect(Object.keys(rejectedFallbackRes.assets).some(name => name.startsWith('async-fallback/'))).toBe(false)
+  }, 60000)
+
+  test('blocks regular extraction when a shared regular module is also in a chunk whose unmanaged residual does not match fallback', async () => {
+    const res = await compileInlineScenario({
+      files: {
+        'src/app.js': `export function boot () { return import('./hocs/extra') }\n`,
+        'src/pages/index/index.js': [
+          `export function loadDetail () { return import('../detail/index') }`,
+          `export function loadWrapper () { return import('../../wrapper/index') }`,
+        ].join('\n'),
+        'src/pages/detail/index.js': [
+          `import { sharedDetail } from './shared'`,
+          `import { carve } from '../../hocs/with-carve'`,
+          `export const detail = () => sharedDetail() + carve() + 'CROSS_DETAIL_MARKER'`,
+        ].join('\n'),
+        'src/pages/detail/shared.js': `export const sharedDetail = () => 'SHARED_DETAIL_MARKER'\n`,
+        'src/hocs/extra.js': [
+          `import { carve } from './with-carve'`,
+          `export const extra = () => carve() + 'CROSS_EXTRA_MARKER'`,
+        ].join('\n'),
+        'src/hocs/with-carve.js': `export const carve = () => 'CROSS_CARVE_MARKER'\n`,
+        'src/wrapper/index.js': [
+          `import { sharedDetail } from '../pages/detail/shared'`,
+          `import { blocked } from './blocked'`,
+          `export const wrapper = () => sharedDetail() + blocked() + 'BLOCKED_WRAPPER_MARKER'`,
+        ].join('\n'),
+        'src/wrapper/blocked.js': `export const blocked = () => 'BLOCKED_MOD_MARKER'\n`,
+      },
+      entries: {
+        app: 'app.js',
+        'pages/index/index': 'pages/index/index.js',
+      },
+      appConfig: { pages: ['pages/index/index'], subPackages: [] },
+      ruleInputs: [
+        { test: /pages\/detail\//, root: 'async-detail' },
+        { minChunks: 1, exclude: /blocked/, root: 'async-fallback' },
+      ],
+    })
+
+    expect(res.errors.join('\n')).toMatch(/无法安全拆分/)
+    expect(jsAssets(res.assets, 'SHARED_DETAIL_MARKER').some(name => name.startsWith('async-detail/'))).toBe(false)
+    const wrapperAssets = jsAssets(res.assets, 'BLOCKED_WRAPPER_MARKER')
+    expect(wrapperAssets.length).toBeGreaterThan(0)
+    expect(wrapperAssets.some(name => res.assets[name].includes('SHARED_DETAIL_MARKER'))).toBe(true)
+  }, 60000)
 })
 
 
