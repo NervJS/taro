@@ -33,7 +33,7 @@ export function setInnerHTML (element: TaroNode, html: string) {
     }
   }
 
-  const children = parser(html, ownerDocument)
+  const children = parser(html, ownerDocument, element)
 
   for (let i = 0; i < children.length; i++) {
     element.appendChild(children[i])
