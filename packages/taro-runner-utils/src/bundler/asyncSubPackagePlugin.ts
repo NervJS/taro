@@ -24,7 +24,14 @@ const SHARED_ASYNC_CACHE_GROUP_PREFIX = 'taroAsyncShared_'
 const SHARED_ASYNC_CHUNK_HINT_PREFIX = '__taro_async_shared_'
 const REGULAR_ASYNC_CACHE_GROUP_PREFIX = 'taroAsyncRegular_'
 const REGULAR_ASYNC_CHUNK_HINT_PREFIX = '__taro_async_regular_'
+interface RegularSplitDecision {
+  splitTargets: Set<string>
+  blocked: boolean
+}
+
 const EMPTY_TARGET_KEYS = new Set<string>()
+const NO_REGULAR_SPLIT: RegularSplitDecision = { splitTargets: EMPTY_TARGET_KEYS, blocked: false }
+const BLOCKED_REGULAR_SPLIT: RegularSplitDecision = { splitTargets: EMPTY_TARGET_KEYS, blocked: true }
 const STYLE_IMPORT_REQUEST_REG = /^\s*(?:url\(\s*)?(?:"([^"]*)"|'([^']*)'|([^'")\s]+))/i
 
 function getModuleResource (module: any): string {
@@ -507,7 +514,7 @@ export default class AsyncSubPackagePlugin {
   private sharedSplitChunksPlugins = new WeakMap<Compiler, any>()
   private compilationPageEntryModules: Map<any, string> | null = null
   private compilationPageCache = new WeakMap<any, Set<string>>()
-  private regularSplitChunkCache = new WeakMap<any, Set<string>>()
+  private regularSplitChunkCache = new WeakMap<any, RegularSplitDecision>()
 
   constructor (miniPlugin: TaroMiniPlugin, asyncRootMap?: Map<string, string>) {
     this.miniPlugin = miniPlugin
@@ -1203,15 +1210,11 @@ export default class AsyncSubPackagePlugin {
 
   private resolveRegularSplitAnchorTargetKey (
     chunkRootModules: any[],
-    unmanagedResidualSources: Set<any>,
     moduleGraph: any,
     context: any
   ): string | null {
     if (chunkRootModules.length === 0) return null
-    const hasBlockingRoot = chunkRootModules.some(rootMod =>
-      unmanagedResidualSources.has(rootMod) || !this.isPureAsyncModule(rootMod, context)
-    )
-    if (hasBlockingRoot) return null
+    if (chunkRootModules.some(rootMod => !this.isPureAsyncModule(rootMod, context))) return null
 
     let bestAnchorRule: NormalizedAsyncSubPackageRule | null = null
     for (const rootMod of chunkRootModules) {
@@ -1228,14 +1231,14 @@ export default class AsyncSubPackagePlugin {
     return bestAnchorRule ? this.getRuleTargetKey(bestAnchorRule) : null
   }
 
-  private getRegularSplitTargets (chunk: any, context: any): Set<string> {
-    if (!chunk || chunk.hasRuntime?.() || chunk.canBeInitial?.()) return EMPTY_TARGET_KEYS
+  private getRegularSplitDecision (chunk: any, context: any): RegularSplitDecision {
+    if (!chunk || chunk.hasRuntime?.() || chunk.canBeInitial?.()) return NO_REGULAR_SPLIT
     if (this.regularSplitChunkCache.has(chunk)) return this.regularSplitChunkCache.get(chunk)!
 
     const chunkGraph = context?.chunkGraph || this.currentCompilation?.chunkGraph
     const moduleGraph = context?.moduleGraph || this.currentCompilation?.moduleGraph
     const compilation = this.currentCompilation
-    if (!chunkGraph || !moduleGraph) return EMPTY_TARGET_KEYS
+    if (!chunkGraph || !moduleGraph) return NO_REGULAR_SPLIT
 
     const allChunkModules = this.collectAllChunkModules(chunk, chunkGraph)
     const relevantModules: any[] = []
@@ -1243,8 +1246,8 @@ export default class AsyncSubPackagePlugin {
       this.collectRuleRelevantModules(mod, relevantModules)
     }
     if (relevantModules.length === 0) {
-      this.regularSplitChunkCache.set(chunk, EMPTY_TARGET_KEYS)
-      return EMPTY_TARGET_KEYS
+      this.regularSplitChunkCache.set(chunk, NO_REGULAR_SPLIT)
+      return NO_REGULAR_SPLIT
     }
 
     const {
@@ -1258,60 +1261,74 @@ export default class AsyncSubPackagePlugin {
       hasConflict,
     } = this.classifyRegularSplitChunkModules(relevantModules, moduleGraph, context, compilation)
 
-    if (hasConflict || pureRegularTargets.size === 0) {
-      this.regularSplitChunkCache.set(chunk, EMPTY_TARGET_KEYS)
-      return EMPTY_TARGET_KEYS
+    if (hasConflict || hasNonPureAsyncUnmanagedSource) {
+      this.regularSplitChunkCache.set(chunk, BLOCKED_REGULAR_SPLIT)
+      return BLOCKED_REGULAR_SPLIT
+    }
+    if (pureRegularTargets.size === 0) {
+      this.regularSplitChunkCache.set(chunk, NO_REGULAR_SPLIT)
+      return NO_REGULAR_SPLIT
     }
 
     const chunkRootModules = this.getAsyncChunkRootModules(chunk, chunkGraph, moduleGraph, allChunkModules)
-    const anchorTargetKey = this.resolveRegularSplitAnchorTargetKey(
-      chunkRootModules,
-      unmanagedResidualSources,
-      moduleGraph,
-      context
-    )
 
-    let result: Set<string>
-    if (anchorTargetKey !== null) {
-      const canSplitWithAnchor =
-        pureRegularTargets.size > 1 &&
-        unmanagedResidualSources.size === 0 &&
-        !hasNonPureAsyncUnmanagedSource &&
-        !Array.from(nonPureAsyncRegularTargets).some(key => key !== anchorTargetKey)
-      result = canSplitWithAnchor ? new Set(pureRegularTargets) : EMPTY_TARGET_KEYS
-      if (canSplitWithAnchor) result.delete(anchorTargetKey)
-    } else if (nonPureAsyncRegularTargets.size > 0 || hasNonPureAsyncUnmanagedSource) {
-      result = EMPTY_TARGET_KEYS
-    } else if (unmanagedResidualSources.size > 0) {
-      const residualAllModules = Array.from(allChunkModules).filter(
-        mod => !extractableRegularModules.has(mod) && !extractableSharedModules.has(mod)
-      )
-      const residualRelevantModules = relevantModules.filter(
-        mod => !extractableRegularModules.has(mod) && !extractableSharedModules.has(mod)
-      )
-      result = this.canResidualMatchFallback(
-        residualAllModules,
-        residualRelevantModules,
+    let result: RegularSplitDecision
+    if (unmanagedResidualSources.size > 0) {
+      if (nonPureAsyncRegularTargets.size > 0) {
+        result = BLOCKED_REGULAR_SPLIT
+      } else {
+        // 只要存在未归属残余源码（即使 chunk 根节点命中常规规则），就不能把锚点常规模块留在原 chunk，
+        // 必须评估残余模块是否能整体命中兜底规则（minChunks: 1），命中时抽离全部常规目标，否则拒绝拆分。
+        const residualAllModules = Array.from(allChunkModules).filter(
+          mod => !extractableRegularModules.has(mod) && !extractableSharedModules.has(mod)
+        )
+        const residualRelevantModules = relevantModules.filter(
+          mod => !extractableRegularModules.has(mod) && !extractableSharedModules.has(mod)
+        )
+        result = this.canResidualMatchFallback(
+          residualAllModules,
+          residualRelevantModules,
+          chunkRootModules,
+          moduleGraph,
+          compilation
+        )
+          ? { splitTargets: new Set(pureRegularTargets), blocked: false }
+          : BLOCKED_REGULAR_SPLIT
+      }
+    } else {
+      const anchorTargetKey = this.resolveRegularSplitAnchorTargetKey(
         chunkRootModules,
         moduleGraph,
-        compilation
+        context
       )
-        ? new Set(pureRegularTargets)
-        : EMPTY_TARGET_KEYS
-    } else if (pureRegularTargets.size <= 1) {
-      result = EMPTY_TARGET_KEYS
-    } else {
-      let fallbackAnchor: string | null = null
-      let bestIndex = Infinity
-      for (const targetKey of pureRegularTargets) {
-        const idx = targetMinRuleIndex.get(targetKey) ?? Infinity
-        if (idx < bestIndex) {
-          bestIndex = idx
-          fallbackAnchor = targetKey
+      if (anchorTargetKey !== null) {
+        if (Array.from(nonPureAsyncRegularTargets).some(key => key !== anchorTargetKey)) {
+          result = BLOCKED_REGULAR_SPLIT
+        } else if (pureRegularTargets.size > 1) {
+          const splitTargets = new Set(pureRegularTargets)
+          splitTargets.delete(anchorTargetKey)
+          result = { splitTargets, blocked: false }
+        } else {
+          result = NO_REGULAR_SPLIT
         }
+      } else if (nonPureAsyncRegularTargets.size > 0) {
+        result = BLOCKED_REGULAR_SPLIT
+      } else if (pureRegularTargets.size <= 1) {
+        result = NO_REGULAR_SPLIT
+      } else {
+        let fallbackAnchor: string | null = null
+        let bestIndex = Infinity
+        for (const targetKey of pureRegularTargets) {
+          const idx = targetMinRuleIndex.get(targetKey) ?? Infinity
+          if (idx < bestIndex) {
+            bestIndex = idx
+            fallbackAnchor = targetKey
+          }
+        }
+        const splitTargets = new Set(pureRegularTargets)
+        if (fallbackAnchor !== null) splitTargets.delete(fallbackAnchor)
+        result = { splitTargets, blocked: false }
       }
-      result = new Set(pureRegularTargets)
-      if (fallbackAnchor !== null) result.delete(fallbackAnchor)
     }
 
     this.regularSplitChunkCache.set(chunk, result)
@@ -1326,7 +1343,15 @@ export default class AsyncSubPackagePlugin {
     if (!resolvedRule || resolvedRule.index !== rule.index) return false
     const targetKey = this.getRuleTargetKey(resolvedRule)
     const chunks = Array.from(context?.chunkGraph?.getModuleChunksIterable?.(module) || [])
-    return chunks.some((chunk: any) => this.getRegularSplitTargets(chunk, context).has(targetKey))
+    // SplitChunksPlugin 按模块粒度从所有包含它的异步 chunk 中抽离；
+    // 只要任一包含该模块的 chunk 存在阻断混包，就拒绝抽离，避免顺带掏空另一侧并掩盖混包报错。
+    let shouldExtract = false
+    for (const chunk of chunks) {
+      const decision = this.getRegularSplitDecision(chunk, context)
+      if (decision.blocked) return false
+      if (decision.splitTargets.has(targetKey)) shouldExtract = true
+    }
+    return shouldExtract
   }
 
   private matchesSharedAsyncCacheGroup (rule: NormalizedAsyncSubPackageRule, module: any, context: any): boolean {
