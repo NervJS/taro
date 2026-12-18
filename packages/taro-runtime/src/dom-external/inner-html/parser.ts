@@ -121,6 +121,23 @@ const weappSpanNames = process.env.TARO_ENV === 'weapp'
   ? { skyline: spanDescriptors('span'), webview: spanDescriptors('text') }
   : undefined
 
+export function copyHtmlSpanNames (source: ParsedTaroElement, target: ParsedTaroElement) {
+  if (!weappSpanNames || source.h5tagName?.toLowerCase() !== 'span') return
+
+  // Vue 会跨页面克隆静态内容。副本挂载前沿用源节点当前的名称，挂载后读取自己的页面。
+  target.h5tagName = source.h5tagName
+  const { skyline, webview } = weappSpanNames
+  const names = target.nodeName === 'span' ? skyline : webview
+  for (const key of ['nodeName', 'tagName'] as const) {
+    const getter = Object.getOwnPropertyDescriptor(source, key)?.get
+    if (getter === skyline[key].get || getter === webview[key].get) {
+      Object.defineProperty(target, key, names[key])
+    } else {
+      target[key] = source[key]
+    }
+  }
+}
+
 function splitEqual (str: string) {
   const sep = '='
   const idx = str.indexOf(sep)
