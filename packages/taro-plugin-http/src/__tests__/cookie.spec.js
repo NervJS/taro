@@ -85,4 +85,77 @@ describe('cookie', () => {
     expect(cookie.getCookie(url1)).toBe('aaa=bbb; abc=cba; ggg=hhh; kkk=lll; ooo=ppp')
     expect(cookie.getCookie(url4)).toBe('aaa=bbb; abc=cba; ggg=hhh; kkk=lll; mmm=nnn')
   })
+
+  it('domain 匹配时忽略端口', () => {
+    const portCookie = new runtime.Cookie()
+    const localUrl = 'http://localhost:10086/p/a/t/h'
+    const subUrl = 'http://sub.taro.com:8080/p/a/t/h'
+
+    portCookie.setCookie('aaa=bbb; domain=localhost', localUrl)
+    expect(portCookie.getCookie(localUrl)).toBe('aaa=bbb')
+    expect(portCookie.getCookie('http://localhost:8080/p/a/t/h')).toBe('aaa=bbb')
+
+    portCookie.setCookie('ccc=ddd; domain=taro.com', subUrl)
+    expect(portCookie.getCookie(subUrl)).toBe('ccc=ddd')
+    expect(portCookie.getCookie('http://sub.taro.com/p/a/t/h')).toBe('ccc=ddd')
+
+    // 不带 domain 时仍按 host（含端口）存储
+    portCookie.setCookie('eee=fff', localUrl)
+    expect(portCookie.getCookie(localUrl)).toBe('aaa=bbb; eee=fff')
+    expect(portCookie.getCookie('http://localhost:8080/p/a/t/h')).toBe('aaa=bbb')
+  })
+
+  it('host-only cookie 不发送给子域名', () => {
+    const hostOnlyCookie = new runtime.Cookie()
+
+    hostOnlyCookie.setCookie('aaa=bbb', 'http://taro.com/p')
+    hostOnlyCookie.setCookie('ccc=ddd; domain=taro.com', 'http://taro.com/p')
+    expect(hostOnlyCookie.getCookie('http://taro.com/p')).toBe('aaa=bbb; ccc=ddd')
+    expect(hostOnlyCookie.getCookie('http://sub.taro.com/p')).toBe('ccc=ddd')
+    expect(hostOnlyCookie.getCookie('http://sub.taro.com:8080/p')).toBe('ccc=ddd')
+
+    // 序列化后恢复仍保留 host-only 标记
+    const restoredCookie = new runtime.Cookie()
+    restoredCookie.deserialize(hostOnlyCookie.serialize())
+    expect(restoredCookie.getCookie('http://taro.com/p')).toBe('aaa=bbb; ccc=ddd')
+    expect(restoredCookie.getCookie('http://sub.taro.com/p')).toBe('ccc=ddd')
+  })
+
+  it('旧版本存储的 cookie（无 hostOnly 标记）沿用原来的匹配规则', () => {
+    const legacyCookie = new runtime.Cookie()
+    const createTime = Date.now()
+    const item = (key, domain) => ({
+      key,
+      value: key,
+      path: '/',
+      domain,
+      expires: null,
+      maxAge: null,
+      secure: false,
+      httpOnly: false,
+      createTime,
+    })
+
+    legacyCookie.deserialize(JSON.stringify({
+      'taro.com': { '/': { aaa: item('aaa', 'taro.com') } },
+      'taro.com:8080': { '/': { bbb: item('bbb', 'taro.com:8080') } },
+    }))
+
+    expect(legacyCookie.getCookie('http://taro.com/p')).toBe('aaa=aaa')
+    expect(legacyCookie.getCookie('http://sub.taro.com/p')).toBe('aaa=aaa')
+    expect(legacyCookie.getCookie('http://taro.com:8080/p')).toBe('bbb=bbb')
+    expect(legacyCookie.getCookie('http://sub.taro.com:8080/p')).toBe('bbb=bbb')
+    expect(legacyCookie.getCookie('http://taro.com:9090/p')).toBe('')
+  })
+
+  it('domain 属性带端口时按原来的规则匹配', () => {
+    const portDomainCookie = new runtime.Cookie()
+
+    portDomainCookie.setCookie('aaa=bbb; domain=taro.com:8080', 'http://taro.com:8080/p')
+    portDomainCookie.setCookie('ccc=ddd; domain=taro.com:8080', 'http://sub.taro.com:8080/p')
+    expect(portDomainCookie.getCookie('http://taro.com:8080/p')).toBe('aaa=bbb; ccc=ddd')
+    expect(portDomainCookie.getCookie('http://sub.taro.com:8080/p')).toBe('aaa=bbb; ccc=ddd')
+    expect(portDomainCookie.getCookie('http://taro.com/p')).toBe('')
+    expect(portDomainCookie.getCookie('http://sub.taro.com:9090/p')).toBe('')
+  })
 })

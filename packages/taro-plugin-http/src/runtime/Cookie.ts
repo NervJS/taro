@@ -99,6 +99,17 @@ export class Cookie {
    * 判断 domain
    */
   $_checkDomain (host, cookieDomain) {
+    // Domain 属性带端口（非标准写法）时，沿用原来包含端口的匹配规则
+    if (/:\d+$/.test(cookieDomain)) return this.$_checkLegacyDomain(host, cookieDomain)
+
+    // 与浏览器一致，Domain 属性只匹配主机名，不包含端口
+    return this.$_checkLegacyDomain(host.replace(/:\d+$/, ''), cookieDomain)
+  }
+
+  /**
+   * 原有的 domain 匹配规则（host 包含端口），用于旧版本存储的 cookie
+   */
+  $_checkLegacyDomain (host, cookieDomain) {
     if (host === cookieDomain) return true
 
     const index = host.indexOf(`.${cookieDomain}`)
@@ -146,9 +157,11 @@ export class Cookie {
     if (cookie.domain) {
       // 判断 domain
       if (!this.$_checkDomain(host, cookie.domain)) return
+      cookie.hostOnly = false
     } else {
-      // 使用 host 作为默认的 domain
+      // 使用 host 作为默认的 domain，并标记为 host-only cookie
       cookie.domain = host
+      cookie.hostOnly = true
     }
 
     // 需要设置 path 字段的情况，取 url 中除去最后一节的 path
@@ -199,8 +212,9 @@ export class Cookie {
     const domainList = Object.keys(map)
 
     for (const domainItem of domainList) {
-      // 判断 domain
+      // 判断 domain（原有规则能匹配的 host，新规则也一定能匹配）
       if (this.$_checkDomain(host, domainItem)) {
+        const legacyDomainMatched = this.$_checkLegacyDomain(host, domainItem)
         const domainMap = map[domainItem] || {}
         const pathList = Object.keys(domainMap)
 
@@ -213,6 +227,14 @@ export class Cookie {
               const cookie: any = pathMap[key]
 
               if (!cookie) return
+
+              if (cookie.hostOnly) {
+                // host-only cookie 只发送给完全相同的 host
+                if (cookie.domain !== host) return
+              } else if (cookie.hostOnly === undefined && !legacyDomainMatched) {
+                // 旧版本存储的 cookie 没有 hostOnly 标记，无法区分是否 host-only，沿用原来的匹配规则
+                return
+              }
 
               // 判断协议
               if (cookie.secure && protocol !== 'https:' && protocol !== 'wss:') return
