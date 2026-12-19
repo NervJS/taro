@@ -2,6 +2,7 @@ import Taro from '@tarojs/api'
 
 import { getParameterError, shouldBeObject } from '../../utils'
 import { MethodHandler } from '../../utils/handler'
+import { FILE_SYSTEM_STORAGE_KEY } from '../files/storage-key'
 
 function getItem (key) {
   let raw
@@ -252,7 +253,16 @@ export const createBufferURL: typeof Taro.createBufferURL = buffer => {
 }
 
 export const clearStorageSync: typeof Taro.clearStorageSync = () => {
-  localStorage.clear()
+  if (localStorage.getItem(FILE_SYSTEM_STORAGE_KEY) === null) {
+    localStorage.clear()
+    return
+  }
+
+  // Clear cached values without removing and rewriting the file snapshot.
+  for (let i = localStorage.length - 1; i >= 0; i--) {
+    const key = localStorage.key(i)
+    if (key !== null && key !== FILE_SYSTEM_STORAGE_KEY) localStorage.removeItem(key)
+  }
 }
 
 export const clearStorage: typeof Taro.clearStorage = ({ success, fail, complete } = {}) => {
