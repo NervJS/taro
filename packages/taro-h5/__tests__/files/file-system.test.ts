@@ -337,8 +337,8 @@ it.each(['DATA:,abc', 'Data:application/octet-stream,%FF', 'DATA:text/plain;BASE
   expect(Array.from(new Uint8Array(async.data))).toEqual(Array.from(new Uint8Array(sync as ArrayBuffer)))
 })
 
-it('rejects stored ZIP entries whose advertised and stored sizes disagree', async () => {
-  const archive = zipSync({ 'file.txt': text('abcdef') }, { level: 0 })
+it.each([0, 6] as const)('rejects incorrect ZIP output sizes at compression level %s', async level => {
+  const archive = zipSync({ 'file.txt': text('abcdef') }, { level })
   const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength)
   for (let index = 0; index + 46 <= archive.length; index++) {
     if (view.getUint32(index, true) === 0x02014b50) {
@@ -347,5 +347,36 @@ it('rejects stored ZIP entries whose advertised and stored sizes disagree', asyn
     }
   }
   fs.writeFileSync('malformed.zip', buffer(archive))
+  fs.mkdirSync('out')
+  await expect(call(fs, 'unzip', { zipFilePath: 'malformed.zip', targetPath: 'out' })).rejects.toMatchObject({ errMsg: expect.stringContaining('ZIP') })
+  expect(fs.readdirSync('out')).toEqual([])
   await expect(fs.readZipEntry({ filePath: 'malformed.zip', entries: 'all' })).rejects.toMatchObject({ errMsg: expect.stringContaining('ZIP') })
+})
+
+it.each([-1, 0.5])('validates position %s even on empty writes', async position => {
+  fs.writeFileSync('doc', 'abc')
+  const fd = fs.openSync({ filePath: 'doc', flag: 'r+' })
+  const options = { fd, data: new ArrayBuffer(1), length: 0, position }
+  expect(() => fs.writeSync(options)).toThrow('position must be a non-negative integer')
+  await expect(call(fs, 'write', options)).rejects.toMatchObject({ errMsg: expect.stringContaining('position must be a non-negative integer') })
+  expect(fs.readFileSync('doc', 'utf8')).toBe('abc')
+})
+
+it('recognizes the original saved URL as a rename destination after appending', () => {
+  const saved = fs.saveFileSync('data:,a', 'doc')
+  fs.appendFileSync(saved, 'b')
+  fs.renameSync('doc', saved)
+  expect(fs.readFileSync(saved, 'utf8')).toBe('ab')
+})
+
+it('normalizes literal URL whitespace while preserving escaped bytes', () => {
+  expect(fs.readFileSync('data:,a\nb%0A', 'utf8')).toBe('ab\n')
+  expect(fs.readFileSync('data:text/plain; base64 ,YQ==', 'utf8')).toBe('a')
+})
+
+it('rejects Brotli output above the file limit in both APIs', async () => {
+  fs.writeFileSync('large.br', buffer(brotliCompressSync(new Uint8Array(MAX_FILE_SIZE + 1))))
+  const options = { filePath: 'large.br', compressionAlgorithm: 'br' as const }
+  expect(() => fs.readCompressedFileSync(options)).toThrow()
+  await expect(fs.readCompressedFile(options)).rejects.toMatchObject({ errMsg: expect.stringContaining('fail') })
 })
