@@ -6,6 +6,7 @@ import { zipSync } from 'fflate'
 import { decode, digest, encode } from '../../src/api/files/codec'
 import { H5FileSystemManager } from '../../src/api/files/FileSystemManager'
 import { MAX_FILE_SIZE, STORAGE_KEY } from '../../src/api/files/store'
+import { clearStorage, clearStorageSync, getStorageSync, setStorageSync } from '../../src/api/storage'
 
 Object.assign(global, { TextEncoder, TextDecoder })
 
@@ -217,4 +218,165 @@ it('rejects external read errors, timeouts and cross-origin paths', async () => 
   requests[1].ontimeout()
   await expect(timedOut).rejects.toMatchObject({ errMsg: expect.stringContaining('timed out') })
   await expect(call(fs, 'readFile', { filePath: 'https://other.example/file' })).rejects.toMatchObject({ errMsg: expect.stringContaining('same-origin') })
+})
+
+it.each(['sync', 'async'])('clears ordinary cache but keeps saved files (%s)', async kind => {
+  const path = fs.saveFileSync('data:text/plain,draft')
+  setStorageSync('ordinary', 'cache')
+  localStorage.setItem('non-taro-cache', 'cache')
+
+  if (kind === 'sync') clearStorageSync()
+  else await clearStorage()
+
+  expect(getStorageSync('ordinary')).toBe('')
+  expect(localStorage.getItem('non-taro-cache')).toBeNull()
+  expect(new H5FileSystemManager().readFileSync(path, 'utf8')).toBe('draft')
+})
+
+it.each([
+  ['data:application/octet-stream,%FF', [255]],
+  ['data:text/plain;base64,YQ', [97]],
+  ['data:text/plain;base64,YQ%3D%3D', [97]],
+  ['data:text/plain,é%20%2B', [195, 169, 32, 43]]
+])('reads data URL bytes from %s', (url, expected) => {
+  expect(Array.from(new Uint8Array(fs.readFileSync(url) as ArrayBuffer))).toEqual(expected)
+})
+
+it('never lets deleted descriptors access a later file at the same path', () => {
+  fs.writeFileSync('doc', 'old')
+  const fd = fs.openSync({ filePath: 'doc', flag: 'r+' })
+  const other = new H5FileSystemManager()
+  other.unlinkSync('doc')
+  other.writeFileSync('doc', 'new')
+  expect(() => fs.writeSync({ fd, data: 'X' })).toThrow('bad file descriptor')
+  expect(() => fs.readSync({ fd, arrayBuffer: new ArrayBuffer(3), length: 3 })).toThrow('bad file descriptor')
+  expect(() => fs.fstatSync({ fd })).toThrow('bad file descriptor')
+  expect(() => fs.ftruncateSync({ fd, length: 0 })).toThrow('bad file descriptor')
+  expect(other.readFileSync('doc', 'utf8')).toBe('new')
+})
+
+it('invalidates overwritten destination handles but keeps renamed source handles', () => {
+  fs.writeFileSync('source', 'source')
+  fs.writeFileSync('target', 'target')
+  const source = fs.openSync({ filePath: 'source', flag: 'r+' })
+  const target = fs.openSync({ filePath: 'target', flag: 'r+' })
+  fs.renameSync('source', 'target')
+  expect(() => fs.writeSync({ fd: target, data: 'X' })).toThrow('bad file descriptor')
+  expect(fs.fstatSync({ fd: source }).size).toBe(6)
+  fs.writeSync({ fd: source, data: 'S', position: 0 })
+  expect(fs.readFileSync('target', 'utf8')).toBe('Source')
+})
+
+it('invalidates handles after recursive or saved file deletion', async () => {
+  fs.mkdirSync('directory')
+  fs.writeFileSync('directory/file', 'old')
+  const recursive = fs.openSync({ filePath: 'directory/file', flag: 'r+' })
+  fs.rmdirSync('directory', true)
+  fs.mkdirSync('directory')
+  fs.writeFileSync('directory/file', 'new')
+  expect(() => fs.writeSync({ fd: recursive, data: 'X' })).toThrow('bad file descriptor')
+  fs.writeFileSync('tmp', 'old')
+  const saved = fs.saveFileSync('tmp', 'saved')
+  const descriptor = fs.openSync({ filePath: saved, flag: 'r+' })
+  await call(fs, 'removeSavedFile', { filePath: saved })
+  fs.writeFileSync('saved', 'new')
+  expect(() => fs.writeSync({ fd: descriptor, data: 'X' })).toThrow('bad file descriptor')
+  expect(fs.readFileSync('saved', 'utf8')).toBe('new')
+})
+
+it('retains file identity and descriptor validity when a deletion cannot commit', () => {
+  fs.writeFileSync('doc', 'old')
+  const fd = fs.openSync({ filePath: 'doc', flag: 'r+' })
+  const setItem = jest.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new Error('storage blocked') })
+  expect(() => fs.unlinkSync('doc')).toThrow('storage blocked')
+  setItem.mockRestore()
+  fs.writeSync({ fd, data: 'O', position: 0 })
+  expect(fs.readFileSync('doc', 'utf8')).toBe('Old')
+})
+
+it('preserves a successful source write during asynchronous saveFile', async () => {
+  fs.writeFileSync('tmp', 'old')
+  const saved = call(fs, 'saveFile', { tempFilePath: 'tmp', filePath: 'saved' })
+  await Promise.resolve()
+  await Promise.resolve()
+  fs.writeFileSync('tmp', 'new')
+  const result = await saved
+  expect(fs.readFileSync(result.savedFilePath, 'utf8')).toBe('old')
+  expect(fs.readFileSync('tmp', 'utf8')).toBe('new')
+})
+
+it('keeps returned saved paths usable through mutations and renames', async () => {
+  const path = fs.saveFileSync('data:text/plain,abc', 'saved')
+  fs.appendFileSync(path, 'd')
+  expect(fs.readFileSync(path, 'utf8')).toBe('abcd')
+  const latest = (await call(fs, 'getSavedFileList')).fileList[0].filePath
+  expect(latest).not.toBe(path)
+  expect(new H5FileSystemManager().readFileSync(path, 'utf8')).toBe('abcd')
+  fs.writeFileSync('saved', 'replacement')
+  fs.renameSync('saved', 'renamed')
+  expect(fs.readFileSync(path, 'utf8')).toBe('replacement')
+  expect((await call(fs, 'getFileInfo', { filePath: path })).size).toBe(11)
+  await call(fs, 'removeSavedFile', { filePath: path })
+  expect(() => fs.readFileSync(path)).toThrow('no such file')
+  expect(() => fs.readFileSync(latest)).toThrow('no such file')
+})
+
+it('rejects an offset past the input before deriving a default write length', () => {
+  fs.writeFileSync('doc', 'unchanged')
+  const fd = fs.openSync({ filePath: 'doc', flag: 'r+' })
+  const data = new Uint8Array([1, 2, 3]).buffer
+  expect(() => fs.writeSync({ fd, data, offset: 4 })).toThrow()
+  expect(fs.readFileSync('doc', 'utf8')).toBe('unchanged')
+  expect(fs.writeSync({ fd, data, offset: 3 }).bytesWritten).toBe(0)
+  expect(fs.writeSync({ fd, data, offset: 1 }).bytesWritten).toBe(2)
+})
+
+it.each(['DATA:,abc', 'Data:application/octet-stream,%FF', 'DATA:text/plain;BASE64,YQ'])('uses consistent data URL protocol handling: %s', async path => {
+  const sync = fs.readFileSync(path)
+  const async = await call(fs, 'readFile', { filePath: path })
+  expect(Array.from(new Uint8Array(async.data))).toEqual(Array.from(new Uint8Array(sync as ArrayBuffer)))
+})
+
+it.each([0, 6] as const)('rejects incorrect ZIP output sizes at compression level %s', async level => {
+  const archive = zipSync({ 'file.txt': text('abcdef') }, { level })
+  const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength)
+  for (let index = 0; index + 46 <= archive.length; index++) {
+    if (view.getUint32(index, true) === 0x02014b50) {
+      view.setUint32(index + 24, 1, true)
+      break
+    }
+  }
+  fs.writeFileSync('malformed.zip', buffer(archive))
+  fs.mkdirSync('out')
+  await expect(call(fs, 'unzip', { zipFilePath: 'malformed.zip', targetPath: 'out' })).rejects.toMatchObject({ errMsg: expect.stringContaining('ZIP') })
+  expect(fs.readdirSync('out')).toEqual([])
+  await expect(fs.readZipEntry({ filePath: 'malformed.zip', entries: 'all' })).rejects.toMatchObject({ errMsg: expect.stringContaining('ZIP') })
+})
+
+it.each([-1, 0.5])('validates position %s even on empty writes', async position => {
+  fs.writeFileSync('doc', 'abc')
+  const fd = fs.openSync({ filePath: 'doc', flag: 'r+' })
+  const options = { fd, data: new ArrayBuffer(1), length: 0, position }
+  expect(() => fs.writeSync(options)).toThrow('position must be a non-negative integer')
+  await expect(call(fs, 'write', options)).rejects.toMatchObject({ errMsg: expect.stringContaining('position must be a non-negative integer') })
+  expect(fs.readFileSync('doc', 'utf8')).toBe('abc')
+})
+
+it('recognizes the original saved URL as a rename destination after appending', () => {
+  const saved = fs.saveFileSync('data:,a', 'doc')
+  fs.appendFileSync(saved, 'b')
+  fs.renameSync('doc', saved)
+  expect(fs.readFileSync(saved, 'utf8')).toBe('ab')
+})
+
+it('normalizes literal URL whitespace while preserving escaped bytes', () => {
+  expect(fs.readFileSync('data:,a\nb%0A', 'utf8')).toBe('ab\n')
+  expect(fs.readFileSync('data:text/plain; base64 ,YQ==', 'utf8')).toBe('a')
+})
+
+it('rejects Brotli output above the file limit in both APIs', async () => {
+  fs.writeFileSync('large.br', buffer(brotliCompressSync(new Uint8Array(MAX_FILE_SIZE + 1))))
+  const options = { filePath: 'large.br', compressionAlgorithm: 'br' as const }
+  expect(() => fs.readCompressedFileSync(options)).toThrow()
+  await expect(fs.readCompressedFile(options)).rejects.toMatchObject({ errMsg: expect.stringContaining('fail') })
 })

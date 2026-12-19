@@ -52,7 +52,7 @@ export function digest (data: Uint8Array, algorithm = 'md5') {
 }
 
 export function integer (value: unknown, name: string, fallback = 0): number {
-  if (value === undefined || value === null) return fallback
+  value = value === undefined || value === null ? fallback : value
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) throw new RangeError(`${name} must be a non-negative integer`)
   return value
 }
