@@ -1,5 +1,6 @@
 import { isFunction } from '@tarojs/shared'
 
+import { Current } from '../../current'
 import { options } from '../../options'
 import { Scanner, Token } from './scanner'
 import StyleTagParser from './style'
@@ -8,6 +9,7 @@ import { unquote } from './utils'
 
 import type { TaroDocument } from '../../dom/document'
 import type { TaroElement } from '../../dom/element'
+import type { TaroNode } from '../../dom/node'
 
 interface State {
   tokens: Token[]
@@ -89,6 +91,53 @@ function getTagName (tag: string) {
   return 'view'
 }
 
+// React 设置 innerHTML 时宿主可能还未挂载。只有微信的 HTML span 需要在挂载后
+// 按所属页面选择原生 span 或 text，不能把解析时的前台页面当成最终归属。
+function spanDescriptors (fallback: 'span' | 'text'): PropertyDescriptorMap {
+  return {
+    nodeName: {
+      get (this: TaroElement) {
+        const page = this._root?.ctx
+        if (!page) return fallback
+        return page.renderer === 'skyline' ? 'span' : 'text'
+      },
+      // transformElement 显式改名时保留用户的映射。
+      set (this: TaroElement, value: string) {
+        Object.defineProperty(this, 'nodeName', { value, writable: true })
+      }
+    },
+    tagName: {
+      get (this: TaroElement) {
+        return this.nodeName.toUpperCase()
+      },
+      set (this: TaroElement, value: string) {
+        Object.defineProperty(this, 'tagName', { value, writable: true })
+      }
+    }
+  }
+}
+
+const weappSpanNames = process.env.TARO_ENV === 'weapp'
+  ? { skyline: spanDescriptors('span'), webview: spanDescriptors('text') }
+  : undefined
+
+export function copyHtmlSpanNames (source: ParsedTaroElement, target: ParsedTaroElement) {
+  if (!weappSpanNames || source.h5tagName?.toLowerCase() !== 'span') return
+
+  // Vue 会跨页面克隆静态内容。副本挂载前沿用源节点当前的名称，挂载后读取自己的页面。
+  target.h5tagName = source.h5tagName
+  const { skyline, webview } = weappSpanNames
+  const names = target.nodeName === 'span' ? skyline : webview
+  for (const key of ['nodeName', 'tagName'] as const) {
+    const getter = Object.getOwnPropertyDescriptor(source, key)?.get
+    if (getter === skyline[key].get || getter === webview[key].get) {
+      Object.defineProperty(target, key, names[key])
+    } else {
+      target[key] = source[key]
+    }
+  }
+}
+
 function splitEqual (str: string) {
   const sep = '='
   const idx = str.indexOf(sep)
@@ -101,7 +150,8 @@ function splitEqual (str: string) {
 function format (
   children: ChildNode[],
   document: TaroDocument,
-  styleOptions: {
+  context: {
+    spanNames?: PropertyDescriptorMap
     styleTagParser: StyleTagParser
     descendantList: number[]
   },
@@ -128,12 +178,16 @@ function format (
         return text
       }
 
+      const { spanNames, styleTagParser, descendantList } = context
       const el: ParsedTaroElement = document.createElement(getTagName(child.tagName))
       el.h5tagName = child.tagName
 
       parent?.appendChild(el)
 
       if (!options.html!.renderHTMLTag) {
+        if (spanNames && el.nodeName === 'span') {
+          Object.defineProperties(el, spanNames)
+        }
         el.className = `h5-${child.tagName}`
       }
 
@@ -149,7 +203,6 @@ function format (
         }
       }
 
-      const { styleTagParser, descendantList } = styleOptions
       const list = descendantList.slice()
       const style = styleTagParser.matchStyle(child.tagName, el, list)
 
@@ -157,6 +210,7 @@ function format (
       // console.log('style, ', style)
 
       format(child.children, document, {
+        spanNames,
         styleTagParser,
         descendantList: list
       }, el)
@@ -169,7 +223,7 @@ function format (
     })
 }
 
-export function parser (html: string, document: TaroDocument) {
+export function parser (html: string, document: TaroDocument, host?: TaroNode) {
   const styleTagParser = new StyleTagParser()
   html = styleTagParser.extractStyle(html)
 
@@ -180,7 +234,13 @@ export function parser (html: string, document: TaroDocument) {
   const state = { tokens, options, cursor: 0, stack: [root] }
   parse(state)
 
+  let spanNames: PropertyDescriptorMap | undefined
+  if (weappSpanNames) {
+    const page = host?._root?.ctx ?? Current.page
+    spanNames = page?.renderer === 'skyline' ? weappSpanNames.skyline : weappSpanNames.webview
+  }
   return format(root.children, document, {
+    spanNames,
     styleTagParser,
     descendantList: Array(styleTagParser.styles.length).fill(0)
   })
