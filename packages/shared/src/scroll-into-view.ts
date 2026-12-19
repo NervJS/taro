@@ -1,0 +1,86 @@
+/** Scroll only the supplied container, applying an offset to the aligned target position. */
+export function scrollIntoViewWithOffset (
+  container: HTMLElement,
+  target: HTMLElement,
+  options: {
+    offset: number
+    scrollX: boolean
+    scrollY: boolean
+    alignment?: ScrollLogicalPosition
+    behavior: ScrollBehavior
+  }
+) {
+  const { offset, scrollX, scrollY, alignment, behavior } = options
+  const outer = container.getBoundingClientRect()
+  const inner = target.getBoundingClientRect()
+  const scaleX = container.offsetWidth ? outer.width / container.offsetWidth : 1
+  const scaleY = container.offsetHeight ? outer.height / container.offsetHeight : 1
+
+  function delta (start: number, size: number, extent: number, align: ScrollLogicalPosition) {
+    if (align === 'center') return start - (extent - size) / 2
+    if (align === 'end') return start - extent + size
+    if (align === 'nearest') {
+      if (start >= 0 && start + size <= extent) return 0
+      if (start < 0 && start + size > extent) return 0
+      return (start < 0 && size <= extent) || (start >= 0 && size > extent) ? start : start + size - extent
+    }
+    return start
+  }
+
+  const css = container.ownerDocument.defaultView?.getComputedStyle(container)
+
+  function scrollPadding (value: string | undefined, extent: number) {
+    if (value?.endsWith('%')) return extent * Number.parseFloat(value) / 100
+    if (value?.endsWith('px')) return Number.parseFloat(value)
+    if (!value || value === 'auto') return 0
+    // Computed scroll-padding can retain length-percentage expressions. Resolve
+    // those using layout, with the corresponding scrollport extent as the basis.
+    // Read computed width rather than a rect so transforms do not scale it twice.
+    const doc = container.ownerDocument
+    const host = doc.createElement('div')
+    const probe = doc.createElement('div')
+    host.style.cssText = `all:initial;position:fixed;visibility:hidden;pointer-events:none;contain:strict;width:${extent}px;height:0;left:0;top:0`
+    probe.style.cssText = 'all:initial;display:block;box-sizing:content-box;min-width:0;max-width:none'
+    probe.style.width = value
+    if (!probe.style.width) return 0
+    host.appendChild(probe)
+    ;(doc.body || doc.documentElement).appendChild(host)
+    try {
+      return Number.parseFloat(doc.defaultView?.getComputedStyle(probe).width || '') || 0
+    } finally {
+      host.remove()
+    }
+  }
+
+  const targetStyle = container.ownerDocument.defaultView?.getComputedStyle(target)
+  const margin = (value?: string) => Number.parseFloat(value || '') || 0
+  const position: ScrollToOptions = { behavior }
+  if (scrollY) {
+    const top = scrollPadding(css?.scrollPaddingTop, container.clientHeight)
+    const bottom = scrollPadding(css?.scrollPaddingBottom, container.clientHeight)
+    const marginStart = margin(targetStyle?.scrollMarginTop)
+    const marginEnd = margin(targetStyle?.scrollMarginBottom)
+    position.top = container.scrollTop + delta(
+      (inner.top - outer.top) / (scaleY || 1) - container.clientTop - top - marginStart + offset,
+      inner.height / (scaleY || 1) + marginStart + marginEnd, Math.max(0, container.clientHeight - top - bottom), alignment || 'center'
+    )
+  }
+  if (scrollX) {
+    let inline = alignment || 'start'
+    const rtl = (inline === 'start' || inline === 'end') &&
+      css?.direction === 'rtl'
+    if (rtl) inline = inline === 'start' ? 'end' : 'start'
+    const left = scrollPadding(css?.scrollPaddingLeft, container.clientWidth)
+    const right = scrollPadding(css?.scrollPaddingRight, container.clientWidth)
+    const marginStart = margin(targetStyle?.scrollMarginLeft)
+    const marginEnd = margin(targetStyle?.scrollMarginRight)
+    position.left = container.scrollLeft + delta(
+      (inner.left - outer.left) / (scaleX || 1) - container.clientLeft - left - marginStart + offset,
+      inner.width / (scaleX || 1) + marginStart + marginEnd, Math.max(0, container.clientWidth - left - right), inline
+    )
+  }
+  // SelectorQuery can replace the instance method with the mini-program adapter.
+  const nativeScrollTo = container.ownerDocument.defaultView?.HTMLElement.prototype.scrollTo
+  if (nativeScrollTo) nativeScrollTo.call(container, position)
+  else container.scrollTo(position)
+}
