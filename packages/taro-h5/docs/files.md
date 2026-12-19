@@ -63,6 +63,8 @@ renames within the same manager. They do not survive reloads. This is not a
 POSIX filesystem: deletion invalidates handles to that path. Access times
 are reported as the last modification timestamp; modes are synthetic.
 
+H5 accepts classic ZIP archives with stored or DEFLATE entries. ZIP64, duplicate
+names and entries whose decoded lengths disagree with the directory are rejected.
 ZIP paths are checked before decompression. Absolute paths, Windows paths and
 `..` entries fail; decompressed ZIP/Brotli output is bounded at 4 MiB. ZIP
 extraction commits all files together, so failure does not expose a partial tree.

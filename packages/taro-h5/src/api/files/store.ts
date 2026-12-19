@@ -125,10 +125,10 @@ function decodeDataBody (body: string) {
 }
 
 export function fromDataUrl (path: string) {
-  const match = /^data:([^,]*?),(.*)$/is.exec(path.split('#')[0])
+  const match = /^data:([^,]*?),(.*)$/is.exec(new URL(path).href.split('#')[0])
   if (!match) throw new Error('invalid data URL')
   const body = decodeDataBody(match[2])
-  const data = /;base64$/i.test(match[1])
+  const data = /; *base64$/i.test(match[1].trim())
     ? Uint8Array.from(atob(new TextDecoder('iso-8859-1').decode(body)), char => char.charCodeAt(0))
     : body
   if (data.length > MAX_FILE_SIZE) throw new Error('file exceeds H5 size limit (4 MiB)')
