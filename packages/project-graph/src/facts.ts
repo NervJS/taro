@@ -60,7 +60,7 @@ export interface IProjectFacts {
   version?: string
   private?: boolean
   framework: TFrameworkKind
-  compiler: 'vite' | 'webpack5' | 'unknown'
+  compiler: 'vite' | 'webpack5' | 'rspack' | 'unknown'
   sourceRoot?: string
   outputRoot?: string
   configFiles: string[]

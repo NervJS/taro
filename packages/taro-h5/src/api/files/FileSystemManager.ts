@@ -1,14 +1,15 @@
 import Taro from '@tarojs/api'
-import { BrotliDecompressBuffer as decompress } from 'brotli/dec/decode'
-import { unzipSync } from 'fflate'
+import { BrotliDecompress } from 'brotli/dec/decode'
+import { BrotliInput, BrotliOutput } from 'brotli/dec/streams'
+import { inflateSync, unzipSync } from 'fflate'
 
 import { MethodHandler } from '../../utils/handler'
 import { decode, digest, encode, integer, isArrayBuffer, slice } from './codec'
-import { bytes, commit, entry, FileEntry, FileTable, load, locate, makeUrl, MAX_FILE_SIZE, now, pathName, readAsync, readSync, setFile } from './store'
+import { bytes, commit, entry, FileEntry, fileIdentity, FileTable, isExternal, load, locate, makeUrl, MAX_FILE_SIZE, now, pathName, readAsync, readSync, savedIdentity, setFile } from './store'
 
 type FS = Taro.FileSystemManager
 interface Callbacks { success?: (res: any) => void, fail?: (res: any) => void, complete?: (res: any) => void }
-interface Descriptor { path: string, position: number, read: boolean, write: boolean, append: boolean }
+interface Descriptor { path: string, id: string, position: number, read: boolean, write: boolean, append: boolean }
 const message = (error: unknown) => error instanceof Error ? error.message : String(error)
 
 export function fileOperation (name: string, options: Callbacks, operation: () => any) {
@@ -45,17 +46,56 @@ function mkdir (table: FileTable, path: string, recursive = false) {
   table[key] = { data: null, mime: '', created: now(), modified: now() }
 }
 
+function decompress (data: Uint8Array, limit: number) {
+  // BrotliDecompressBuffer treats its size argument as an initial allocation.
+  // Keep the output stream fixed so the decoder cannot replace it on growth.
+  const buffer = new Uint8Array(limit)
+  const output = new BrotliOutput(buffer)
+  Object.defineProperty(output, 'buffer', {
+    set () { throw new Error('Brotli exceeds H5 size limit (4 MiB)') },
+    get: () => buffer
+  })
+  BrotliDecompress(new BrotliInput(data), output)
+  return output.buffer.subarray(0, output.pos)
+}
+
 function zipEntries (data: Uint8Array) {
   let total = 0
-  return unzipSync(data, {
+  // fflate uses the declared size as a hard output boundary. Decode deflated
+  // entries with one extra byte so a truncated result cannot look complete.
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength)
+  const u16 = (at: number) => view.getUint16(at, true)
+  const u32 = (at: number) => view.getUint32(at, true)
+  let end = data.length - 22
+  while (end >= 0 && data.length - end <= 65558 && u32(end) !== 0x06054b50) end--
+  if (end < 0 || data.length - end > 65558) throw new Error('invalid ZIP directory')
+  if (end >= 20 && u32(end - 20) === 0x07064b50) throw new Error('ZIP64 is unsupported on H5')
+  let cursor = u32(end + 16)
+  const files: Record<string, Uint8Array> = Object.create(null)
+  unzipSync(data, {
     filter: file => {
-    // Reject traversal, absolute paths and Windows paths before decompression.
+      // Reject traversal, absolute paths and Windows paths before decompression.
       if (!file.name || file.name.startsWith('/') || file.name.includes('\\') || file.name.includes('\0') || file.name.split('/').includes('..') || /^[a-z]:/i.test(file.name)) throw new Error('unsafe ZIP entry path')
-      total += file.originalSize
+      if (file.compression === 0 && file.size !== file.originalSize) throw new Error('invalid stored ZIP entry size')
+      total += file.compression === 0 ? file.size : file.originalSize
       if (!Number.isSafeInteger(total) || total > MAX_FILE_SIZE) throw new Error('ZIP exceeds H5 size limit (4 MiB)')
-      return true
+      if (u32(cursor) !== 0x02014b50 || file.name in files) throw new Error('invalid ZIP entry')
+      const local = u32(cursor + 42)
+      cursor += 46 + u16(cursor + 28) + u16(cursor + 30) + u16(cursor + 32)
+      if (u32(local) !== 0x04034b50) throw new Error('invalid ZIP header')
+      const start = local + 30 + u16(local + 26) + u16(local + 28)
+      if (start + file.size > data.length) throw new Error('invalid ZIP entry size')
+      const compressed = data.subarray(start, start + file.size)
+      if (file.compression === 0) files[file.name] = compressed.slice()
+      else if (file.compression === 8) {
+        const result = inflateSync(compressed, { out: new Uint8Array(file.originalSize + 1) })
+        if (result.length !== file.originalSize) throw new Error('invalid ZIP output size')
+        files[file.name] = result
+      } else throw new Error('unsupported ZIP compression')
+      return false
     }
   })
+  return files
 }
 
 export class H5FileSystemManager implements FS {
@@ -65,6 +105,10 @@ export class H5FileSystemManager implements FS {
   private descriptor (fd: string, permission?: 'read' | 'write') {
     const descriptor = this.descriptors.get(fd)
     if (!descriptor) throw new Error('bad file descriptor')
+    if (load()[descriptor.path]?.id !== descriptor.id) {
+      this.descriptors.delete(fd)
+      throw new Error('bad file descriptor')
+    }
     if (permission && !descriptor[permission]) throw new Error('permission denied')
     return descriptor
   }
@@ -127,7 +171,7 @@ export class H5FileSystemManager implements FS {
   renameSync (oldPath: string, newPath: string) {
     const table = load()
     const { key } = entry(table, oldPath)
-    const target = pathName(newPath)
+    const target = locate(table, newPath)
     if (key === target) return
     if (key === '/usr' || target === '/usr' || target.startsWith(key + '/')) throw new Error('invalid rename target')
     entry(table, target.slice(0, target.lastIndexOf('/')), true)
@@ -173,8 +217,9 @@ export class H5FileSystemManager implements FS {
     if (flag.includes('x') && existing) throw new Error('file already exists')
     if (flag.startsWith('r') && !existing) throw new Error('no such file or directory')
     if (flag.startsWith('w') || (!existing && flag.startsWith('a'))) { setFile(table, path, new Uint8Array()); commit(table) }
+    if (!table[path].id) { table[path].id = fileIdentity(); commit(table) }
     const fd = String(++this.nextDescriptor)
-    this.descriptors.set(fd, { path, position: 0, read: flag.startsWith('r') || flag.includes('+'), write: !flag.startsWith('r') || flag.includes('+'), append: flag.startsWith('a') })
+    this.descriptors.set(fd, { path, id: table[path].id!, position: 0, read: flag.startsWith('r') || flag.includes('+'), write: !flag.startsWith('r') || flag.includes('+'), append: flag.startsWith('a') })
     return fd
   }
 
@@ -201,6 +246,7 @@ export class H5FileSystemManager implements FS {
     let data = encode(option.data, option.encoding)
     if (isArrayBuffer(option.data)) {
       const offset = integer(option.offset, 'offset')
+      if (offset > data.length) throw new RangeError('buffer offset is invalid')
       const length = integer(option.length, 'length', data.length - offset)
       if (offset + length > data.length) throw new RangeError('buffer range is invalid')
       data = data.subarray(offset, offset + length)
@@ -209,6 +255,7 @@ export class H5FileSystemManager implements FS {
     const old = entry(table, fd.path, false).value
     const previous = bytes(old)
     const position = fd.append ? previous.length : typeof option.position === 'number' ? integer(option.position, 'position') : fd.position
+    if (data.length === 0) return { bytesWritten: 0 }
     if (position + data.length > MAX_FILE_SIZE) throw new Error('file exceeds H5 size limit (4 MiB)')
     const next = new Uint8Array(Math.max(previous.length, position + data.length))
     next.set(previous); next.set(data, position)
@@ -225,19 +272,14 @@ export class H5FileSystemManager implements FS {
 
   private saveData (sourcePath: string, source: { data: Uint8Array, mime: string }, filePath?: string) {
     const table = load()
-    const target = filePath || `saved-${Date.now()}-${Math.random().toString(36).slice(2)}`
+    const sourceKey = !isExternal(sourcePath) || savedIdentity(sourcePath) ? entry(table, sourcePath, false).key : undefined
+    const target = filePath || `saved-${fileIdentity()}`
     const key = setFile(table, target, source.data, source.mime)
-    const url = makeUrl(source.data, source.mime)
+    const url = makeUrl(source.data, source.mime, savedIdentity(table[key].savedUrl || ''))
     table[key].savedUrl = url
-    if (!/^(data:|blob:|https?:)/i.test(sourcePath)) {
-      const old = locate(table, sourcePath)
-      if (old !== key) delete table[old]
-    } else if (sourcePath.includes('#taro-saved-')) {
-      const old = Object.keys(table).find(path => path !== key && table[path].savedUrl === sourcePath)
-      if (old) delete table[old]
-    }
+    if (sourceKey && sourceKey !== key) delete table[sourceKey]
     commit(table)
-    if (sourcePath.startsWith('blob:')) URL.revokeObjectURL(sourcePath)
+    if (/^blob:/i.test(sourcePath)) URL.revokeObjectURL(sourcePath)
     return url
   }
 
@@ -267,7 +309,17 @@ export class H5FileSystemManager implements FS {
   getFileInfo (o: Parameters<FS['getFileInfo']>[0]) { dispatch('getFileInfo', o, async () => { const { data } = await readAsync(o.filePath); return { size: data.length, digest: digest(data, o.digestAlgorithm) } }) }
   getSavedFileList (o: Parameters<FS['getSavedFileList']>[0] = {}) { dispatch('getSavedFileList', o, () => ({ fileList: Object.values(load()).filter(file => file.savedUrl).map(file => ({ filePath: file.savedUrl!, size: bytes(file).length, createTime: file.created })) })) }
   removeSavedFile (o: Parameters<FS['removeSavedFile']>[0]) { dispatch('removeSavedFile', o, () => { const table = load(); const file = entry(table, o.filePath, false); if (!file.value.savedUrl) throw new Error('not a saved file'); delete table[file.key]; commit(table) }) }
-  saveFile (o: Parameters<FS['saveFile']>[0]) { dispatch('saveFile', o, async () => ({ savedFilePath: this.saveData(o.tempFilePath, await readAsync(o.tempFilePath), o.filePath) })) }
+  saveFile (o: Parameters<FS['saveFile']>[0]) {
+    dispatch('saveFile', o, () => {
+      // Read and move local records in one synchronous section. A queued write
+      // cannot be deleted after an awaited read of an older snapshot.
+      if (!isExternal(o.tempFilePath) || /^data:/i.test(o.tempFilePath)) {
+        return { savedFilePath: this.saveFileSync(o.tempFilePath, o.filePath) }
+      }
+      return readAsync(o.tempFilePath).then(source => ({ savedFilePath: this.saveData(o.tempFilePath, source, o.filePath) }))
+    })
+  }
+
   readCompressedFile (o: Parameters<FS['readCompressedFile']>[0]) {
     return fileOperation('readCompressedFile', o, async () => {
       if (o.compressionAlgorithm !== 'br') throw new Error('compressionAlgorithm must be br')

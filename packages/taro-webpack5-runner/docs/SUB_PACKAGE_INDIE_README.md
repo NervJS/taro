@@ -1,6 +1,8 @@
 # 子分包独立模板功能 (subPackageIndie)
 
 > 该能力仅在微信小程序 `weapp` 的 `--new-blended` 构建中生效，其他平台会静默忽略相关配置。
+>
+> **废弃提醒**：`mainPackageRoot` 已废弃、不鼓励继续使用。新的异步分包需求请使用顶层 `asyncSubPackages`；`mainPackageRoot` 与顶层 `asyncSubPackages` 不兼容，混用会在构建时报错。
 
 ## 功能目的
 
