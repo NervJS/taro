@@ -17,6 +17,20 @@ it('downloads a saved H5 file by its persistent URL', async () => {
   expect((click.mock.instances[0] as HTMLAnchorElement).hasAttribute('download')).toBe(true)
 })
 
+it('downloads current content when an older saved URL is used after overwrite', async () => {
+  const fs = getFileSystemManager()
+  fs.writeFileSync('temporary', 'old content')
+  const oldUrl = fs.saveFileSync('temporary')
+  fs.writeFileSync(oldUrl, 'updated content')
+  const click = jest.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => {})
+  const result = await saveFileToDisk({ filePath: oldUrl })
+  expect(result.errMsg).toBe('saveFileToDisk:ok')
+  const href = (click.mock.instances[0] as HTMLAnchorElement).href
+  expect(href).not.toBe(oldUrl)
+  expect(href).toContain(Buffer.from('updated content').toString('base64'))
+  expect(href.endsWith(oldUrl.slice(oldUrl.indexOf('#taro-saved-')))).toBe(true)
+})
+
 it('rejects a deleted or fabricated saved URL and arbitrary data URLs', async () => {
   const fs = getFileSystemManager()
   fs.writeFileSync('temporary', 'saved content')

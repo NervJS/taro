@@ -2,7 +2,7 @@ import Taro from '@tarojs/api'
 
 import { createDownload, shouldBeObject } from '../../utils'
 import { MethodHandler } from '../../utils/handler'
-import { entry, load } from './store'
+import { entry, load, savedIdentity } from './store'
 
 export const saveFileToDisk: typeof Taro.saveFileToDisk = async options => {
   const name = 'saveFileToDisk'
@@ -17,16 +17,20 @@ export const saveFileToDisk: typeof Taro.saveFileToDisk = async options => {
 
   try {
     const url = new URL(filePath, document.baseURI)
-    const savedDataUrl = url.protocol === 'data:' && filePath.includes('#taro-saved-')
-    if (savedDataUrl) {
+    const savedId = url.protocol === 'data:' ? savedIdentity(filePath) : undefined
+    let downloadUrl = url.href
+    if (savedId) {
       const { value } = entry(load(), filePath, false)
-      if (value.savedUrl !== filePath) throw new Error('file is not a saved H5 file')
+      if (!value.savedUrl || savedIdentity(value.savedUrl) !== savedId) {
+        throw new Error('file is not a saved H5 file')
+      }
+      downloadUrl = value.savedUrl
     }
-    if (!savedDataUrl && url.protocol !== 'blob:' &&
+    if (!savedId && url.protocol !== 'blob:' &&
       ((url.protocol !== 'http:' && url.protocol !== 'https:') || url.origin !== window.location.origin)) {
       throw new Error('filePath must be a same-origin HTTP(S) URL or a Blob URL')
     }
-    createDownload(url.href)
+    createDownload(downloadUrl)
   } catch (error) {
     return handler.fail({ errMsg: error instanceof Error ? error.message : String(error) })
   }
