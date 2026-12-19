@@ -5,7 +5,7 @@ export * from './saveFileToDisk'
 export const saveFile = /* @__PURE__ */ temporarilyNotSupport('saveFile')
 export const removeSavedFile = /* @__PURE__ */ temporarilyNotSupport('removeSavedFile')
 export const openDocument = /* @__PURE__ */ temporarilyNotSupport('openDocument')
-export const getSavedFileList = /* @__PURE__ */ temporarilyNotSupport('getSavedFileList')
+export { getSavedFileList } from './getSavedFileList'
 export const getSavedFileInfo = /* @__PURE__ */ temporarilyNotSupport('getSavedFileInfo')
-export const getFileSystemManager = /* @__PURE__ */ temporarilyNotSupport('getFileSystemManager')
+export { getFileSystemManager } from './FileSystemManager'
 export const getFileInfo = /* @__PURE__ */ temporarilyNotSupport('getFileInfo')
