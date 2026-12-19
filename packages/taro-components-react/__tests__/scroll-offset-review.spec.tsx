@@ -219,6 +219,19 @@ describe('controlled anchor scrolling', () => {
     expect(scrollTo).toHaveBeenCalledWith({ top: 120 + offset, behavior: 'auto' })
   })
 
+  it('combines target scroll margin with scroll padding at zero offset', () => {
+    const container = document.createElement('div')
+    const target = document.createElement('div')
+    target.id = 'anchor'
+    container.appendChild(target)
+    Object.defineProperty(container, 'clientHeight', { value: 200 })
+    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+      node === target ? { scrollMarginTop: '15px' } : { scrollPaddingTop: '30px' }
+    ) as CSSStyleDeclaration)
+    scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: false, scrollY: true, alignment: 'start', behavior: 'auto' })
+    expect(scrollTo).toHaveBeenCalledWith({ top: 105, behavior: 'auto' })
+  })
+
   it('converges nearest alignment in scaled containers and bypasses instance overrides', () => {
     const container = document.createElement('div')
     const target = document.createElement('div')

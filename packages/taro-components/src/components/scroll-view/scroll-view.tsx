@@ -41,6 +41,7 @@ export class ScrollView implements ComponentInterface {
   private _scrollLeft = 0
   private _scrollTop = 0
   private anchorUpdatePending = false
+  private coordinateAfterAnchor = false
   private verticalAnchorVersion = 0
   private horizontalAnchorVersion = 0
 
@@ -80,6 +81,7 @@ export class ScrollView implements ComponentInterface {
 
   @Watch('mpScrollLeft')
   watchScrollLeft (newVal) {
+    if (this.anchorUpdatePending) this.coordinateAfterAnchor = true
     const left = Number(newVal)
     const { animated } = this
 
@@ -90,6 +92,7 @@ export class ScrollView implements ComponentInterface {
 
   @Watch('mpScrollTop')
   watchScrollTop (newVal) {
+    if (this.anchorUpdatePending) this.coordinateAfterAnchor = true
     const top = Number(newVal)
     const { animated } = this
 
@@ -118,11 +121,13 @@ export class ScrollView implements ComponentInterface {
   }
 
   private scheduleAnchorUpdate () {
+    this.coordinateAfterAnchor = false
     if (this.anchorUpdatePending) return
     this.anchorUpdatePending = true
     // React wrappers can set the anchor, offset and controlled coordinates in any order.
     Promise.resolve().then(() => {
       this.anchorUpdatePending = false
+      if (this.coordinateAfterAnchor && this.mpScrollIntoViewOffset == null) return
       if (this.el.isConnected) this.mpScrollIntoViewMethod(this.mpScrollIntoView)
     })
   }

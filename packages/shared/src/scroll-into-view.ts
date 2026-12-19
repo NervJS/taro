@@ -52,12 +52,17 @@ export function scrollIntoViewWithOffset (
     }
   }
 
+  const targetStyle = container.ownerDocument.defaultView?.getComputedStyle(target)
+  const margin = (value?: string) => Number.parseFloat(value || '') || 0
   const position: ScrollToOptions = { behavior }
   if (scrollY) {
     const top = scrollPadding(css?.scrollPaddingTop, container.clientHeight)
     const bottom = scrollPadding(css?.scrollPaddingBottom, container.clientHeight)
+    const marginStart = margin(targetStyle?.scrollMarginTop)
+    const marginEnd = margin(targetStyle?.scrollMarginBottom)
     position.top = container.scrollTop + delta(
-      (inner.top - outer.top) / (scaleY || 1) - container.clientTop - top + offset, inner.height / (scaleY || 1), Math.max(0, container.clientHeight - top - bottom), alignment || 'center'
+      (inner.top - outer.top) / (scaleY || 1) - container.clientTop - top - marginStart + offset,
+      inner.height / (scaleY || 1) + marginStart + marginEnd, Math.max(0, container.clientHeight - top - bottom), alignment || 'center'
     )
   }
   if (scrollX) {
@@ -67,8 +72,11 @@ export function scrollIntoViewWithOffset (
     if (rtl) inline = inline === 'start' ? 'end' : 'start'
     const left = scrollPadding(css?.scrollPaddingLeft, container.clientWidth)
     const right = scrollPadding(css?.scrollPaddingRight, container.clientWidth)
+    const marginStart = margin(targetStyle?.scrollMarginLeft)
+    const marginEnd = margin(targetStyle?.scrollMarginRight)
     position.left = container.scrollLeft + delta(
-      (inner.left - outer.left) / (scaleX || 1) - container.clientLeft - left + offset, inner.width / (scaleX || 1), Math.max(0, container.clientWidth - left - right), inline
+      (inner.left - outer.left) / (scaleX || 1) - container.clientLeft - left - marginStart + offset,
+      inner.width / (scaleX || 1) + marginStart + marginEnd, Math.max(0, container.clientWidth - left - right), inline
     )
   }
   // SelectorQuery can replace the instance method with the mini-program adapter.
