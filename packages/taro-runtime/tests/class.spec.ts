@@ -42,6 +42,13 @@ describe('Class', () => {
       expect(div.classList.value).toBe('test1 test2')
     })
 
+    test('empty and whitespace-only classes have no tokens', () => {
+      const div = document.createElement('div')
+      expect(div.classList.length).toBe(0)
+      div.className = ' \t\n '
+      expect(div.classList.length).toBe(0)
+    })
+
     test('get length', () => {
       const div = document.createElement('div')
       div.classList.add('test1')
