@@ -1,11 +1,11 @@
 export class ClassList {
   private el: any
 
-  private tokenList: string[] = []
+  private tokenList: string[]
 
   constructor (className: string, el: any) {
     this.el = el
-    className.trim().split(/\s+/).forEach(token => this.tokenList.push(token))
+    this.tokenList = className.match(/\S+/g) || []
   }
 
   public get value () {
