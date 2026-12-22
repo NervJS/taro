@@ -158,4 +158,50 @@ describe('cookie', () => {
     expect(portDomainCookie.getCookie('http://taro.com/p')).toBe('')
     expect(portDomainCookie.getCookie('http://sub.taro.com:9090/p')).toBe('')
   })
+
+  it('带端口的 IPv4 地址不应按后缀匹配 Domain', () => {
+    const ipCookie = new runtime.Cookie()
+    const url = 'http://192.0.2.1:8080/'
+
+    ipCookie.setCookie('aaa=bbb; domain=0.2.1', url)
+    ipCookie.setCookie('ccc=ddd; domain=0.2.1:8080', url)
+    expect(ipCookie.getCookie(url)).toBe('')
+  })
+
+  it('不带端口的 IPv4 地址不应按后缀匹配 Domain', () => {
+    const ipCookie = new runtime.Cookie()
+    const url = 'http://192.0.2.1/'
+
+    ipCookie.setCookie('aaa=bbb; domain=0.2.1', url)
+    expect(ipCookie.getCookie(url)).toBe('')
+  })
+
+  it('IPv4 地址可以完整匹配 Domain', () => {
+    const ipCookie = new runtime.Cookie()
+    const url = 'http://192.0.2.1:8080/'
+
+    ipCookie.setCookie('aaa=bbb; domain=192.0.2.1', url)
+    expect(ipCookie.getCookie(url)).toBe('aaa=bbb')
+    expect(ipCookie.getCookie('http://192.0.2.1/')).toBe('aaa=bbb')
+    expect(ipCookie.getCookie('http://192.0.2.2:8080/')).toBe('')
+  })
+
+  it('旧版本存储的 cookie 在 IPv4 地址下沿用原来的匹配规则', () => {
+    const legacyCookie = new runtime.Cookie()
+    const item = {
+      key: 'aaa',
+      value: 'bbb',
+      path: '/',
+      domain: '0.2.1',
+      expires: null,
+      maxAge: null,
+      secure: false,
+      httpOnly: false,
+      createTime: Date.now(),
+    }
+
+    legacyCookie.deserialize(JSON.stringify({ '0.2.1': { '/': { aaa: item } } }))
+    expect(legacyCookie.getCookie('http://192.0.2.1/')).toBe('aaa=bbb')
+    expect(legacyCookie.getCookie('http://192.0.2.1:8080/')).toBe('')
+  })
 })
