@@ -17,6 +17,8 @@ import { parseUrl } from '@tarojs/runtime'
 import { getStorageSync, setStorage } from '@tarojs/taro'
 
 const STORAGE_KEY = 'PAGE_COOKIE'
+const IPV4_REG = /^\d{1,3}(\.\d{1,3}){3}$/
+
 export class Cookie {
   #map: any
   constructor () {
@@ -99,11 +101,16 @@ export class Cookie {
    * 判断 domain
    */
   $_checkDomain (host, cookieDomain) {
+    const hostname = host.replace(/:\d+$/, '')
+
+    // IPv4 地址只能完整匹配，不能按后缀匹配（RFC 6265 5.1.3）
+    if (IPV4_REG.test(hostname)) return cookieDomain === hostname || cookieDomain === host
+
     // Domain 属性带端口（非标准写法）时，沿用原来包含端口的匹配规则
     if (/:\d+$/.test(cookieDomain)) return this.$_checkLegacyDomain(host, cookieDomain)
 
     // 与浏览器一致，Domain 属性只匹配主机名，不包含端口
-    return this.$_checkLegacyDomain(host.replace(/:\d+$/, ''), cookieDomain)
+    return this.$_checkLegacyDomain(hostname, cookieDomain)
   }
 
   /**
@@ -212,9 +219,11 @@ export class Cookie {
     const domainList = Object.keys(map)
 
     for (const domainItem of domainList) {
-      // 判断 domain（原有规则能匹配的 host，新规则也一定能匹配）
-      if (this.$_checkDomain(host, domainItem)) {
-        const legacyDomainMatched = this.$_checkLegacyDomain(host, domainItem)
+      // 判断 domain
+      const domainMatched = this.$_checkDomain(host, domainItem)
+      const legacyDomainMatched = this.$_checkLegacyDomain(host, domainItem)
+
+      if (domainMatched || legacyDomainMatched) {
         const domainMap = map[domainItem] || {}
         const pathList = Object.keys(domainMap)
 
@@ -231,8 +240,10 @@ export class Cookie {
               if (cookie.hostOnly) {
                 // host-only cookie 只发送给完全相同的 host
                 if (cookie.domain !== host) return
-              } else if (cookie.hostOnly === undefined && !legacyDomainMatched) {
+              } else if (cookie.hostOnly === undefined) {
                 // 旧版本存储的 cookie 没有 hostOnly 标记，无法区分是否 host-only，沿用原来的匹配规则
+                if (!legacyDomainMatched) return
+              } else if (!domainMatched) {
                 return
               }
 
