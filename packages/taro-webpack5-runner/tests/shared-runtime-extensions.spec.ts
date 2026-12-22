@@ -668,6 +668,7 @@ describe('shared runtime extensions', () => {
       },
     }
     fs.outputJSONSync(path.join(providerDist, 'app.json'), appJsonWithUserRules)
+    const providerAsyncDir = path.join(providerDist, SHARED_ASYNC_ROOT)
     await buildSharedRuntime({
       appPath,
       outputDir: providerDist,
@@ -681,11 +682,17 @@ describe('shared runtime extensions', () => {
       },
     } as any)
 
-    expect(fs.existsSync(path.join(providerDist, SHARED_ASYNC_ROOT, 'async-provider.js'))).toBe(true)
-    expect(fs.existsSync(path.join(providerDist, SHARED_ASYNC_ROOT, 'index.js'))).toBe(true)
-    expect(fs.existsSync(path.join(providerDist, SHARED_ASYNC_ROOT, 'runtime-manifest.json'))).toBe(true)
+    expect(fs.existsSync(path.join(providerAsyncDir, 'async-provider.js'))).toBe(true)
+    expect(fs.existsSync(path.join(providerAsyncDir, 'index.js'))).toBe(true)
+    expect(fs.existsSync(path.join(providerAsyncDir, 'index.wxml'))).toBe(false)
+    expect(fs.existsSync(path.join(providerAsyncDir, 'index.json'))).toBe(false)
+    expect(fs.readFileSync(path.join(providerAsyncDir, 'placeholder.js'), 'utf8')).toBe("Page({ onLoad: function () { require('./index.js') } })\n")
+    expect(fs.readFileSync(path.join(providerAsyncDir, 'placeholder.wxml'), 'utf8')).toBe('<view/>\n')
+    expect(fs.readFileSync(path.join(providerAsyncDir, 'placeholder.json'), 'utf8')).toBe('{}\n')
+    expect(fs.existsSync(path.join(providerAsyncDir, 'runtime-manifest.json'))).toBe(true)
     const providerAppJson = fs.readJSONSync(path.join(providerDist, 'app.json'))
-    expect(providerAppJson.subPackages).toContainEqual({ root: SHARED_ASYNC_ROOT, pages: ['index'], independent: false })
+    expect(providerAppJson.subPackages).toContainEqual({ root: SHARED_ASYNC_ROOT, pages: ['placeholder'], independent: false })
+    expect(providerAppJson.preloadRule?.[`${SHARED_ASYNC_ROOT}/placeholder`]).toBeUndefined()
 
     // 模拟 clean: false / watch 下切回不产出异步核：自动清理旧框架产物与 app.json 注册，保留业务配置。
     await buildSharedRuntime({
@@ -703,11 +710,49 @@ describe('shared runtime extensions', () => {
     expect(fs.existsSync(path.join(providerDist, SHARED_ASYNC_ROOT))).toBe(false)
     expect(fs.readJSONSync(path.join(providerDist, 'app.json'))).toEqual(appJsonWithUserRules)
 
+    // 小写 subpackages 下的 sharedRuntimeEmitAsyncProvider: true -> false 自动清理验证
+    const lowerSubPkgDist = path.join(appPath, 'dist-lower-subpackages')
+    const lowerAppJson = {
+      pages: ['pages/index/index'],
+      subpackages: [{ root: 'sub-user', pages: ['index'] }],
+      preloadRule: {
+        'pages/index/index': { packages: ['sub-user'], network: 'all' },
+      },
+    }
+    fs.outputJSONSync(path.join(lowerSubPkgDist, 'app.json'), lowerAppJson)
+    await buildSharedRuntime({
+      appPath,
+      outputDir: lowerSubPkgDist,
+      config: {
+        sharedRuntimeEmitAsyncProvider: true,
+        sharedRuntimeWebpackChain (chain: any) {
+          chain.optimization.minimize(false)
+        },
+      },
+    } as any)
+    const lowerProviderAppJson = fs.readJSONSync(path.join(lowerSubPkgDist, 'app.json'))
+    expect(lowerProviderAppJson.subpackages).toContainEqual({ root: SHARED_ASYNC_ROOT, pages: ['placeholder'], independent: false })
+    expect(lowerProviderAppJson.subPackages).toBeUndefined()
+    expect(lowerProviderAppJson.preloadRule?.[`${SHARED_ASYNC_ROOT}/placeholder`]).toBeUndefined()
+    await buildSharedRuntime({
+      appPath,
+      outputDir: lowerSubPkgDist,
+      config: {
+        sharedRuntimeAsyncRequest: '../shared-taro-v1/index',
+        sharedRuntimeEmitAsyncProvider: false,
+        sharedRuntimeWebpackChain (chain: any) {
+          chain.optimization.minimize(false)
+        },
+      },
+    } as any)
+    expect(fs.existsSync(path.join(lowerSubPkgDist, SHARED_ASYNC_ROOT))).toBe(false)
+    expect(fs.readJSONSync(path.join(lowerSubPkgDist, 'app.json'))).toEqual(lowerAppJson)
+
     // 1) 外部/宿主 provider 即使携带相同的 generatedBy 标记和 index.js 内容（如由另一项目构建并复制而来），也不得误删目录或改写 app.json，并输出告警。
     const hostProviderDir = path.join(consumerDist, SHARED_ASYNC_ROOT)
     const hostAppJson = {
       pages: ['pages/index/index'],
-      subPackages: [{ root: SHARED_ASYNC_ROOT, pages: ['index'], independent: false }],
+      subPackages: [{ root: SHARED_ASYNC_ROOT, pages: ['placeholder'], independent: false }],
       preloadRule: {
         'pages/index/index': { packages: [SHARED_ASYNC_ROOT], network: 'all' },
       },
@@ -773,7 +818,7 @@ describe('shared runtime extensions', () => {
       pages: ['pages/index/index'],
       subPackages: [
         { root: 'sub-user', pages: ['index'] },
-        { root: SHARED_ASYNC_ROOT, pages: ['index'], independent: false },
+        { root: SHARED_ASYNC_ROOT, pages: ['placeholder'], independent: false },
       ],
       preloadRule: {
         'pages/index/index': { packages: ['sub-user', SHARED_ASYNC_ROOT], network: 'all' },

@@ -66,7 +66,7 @@ export default {
 **怎么算这个路径**（两条约束）：
 
 1. 相对基准是「同步核 `taro-shared-sync.js` 在宿主里的所在目录」，终点是「异步核分包入口 `shared-async-v1/index`」。用 `path.relative(同步核目录, 'shared-async-v1')` + `/index` 即得。
-2. 微信 `require.async` 只能加载**已在宿主 `app.json` 注册过的分包页面入口**，所以 `shared-async-v1` 必须先注册为宿主分包（见「四、产物结构与宿主接线」），这个路径才生效。
+2. `shared-async-v1` 必须先注册为宿主分包（`subPackages[].pages` 注册占位页 `["placeholder"]`，见「四、产物结构与宿主接线」），而 `sharedRuntimeAsyncRequest` 仍指向纯 JS 入口 `.../shared-async-v1/index`（低版本微信如基础库 2.15.0 中，`require.async` 仅支持纯 JS 文件，不能有同名 `.wxml`/`.json`）。
 
 **常见布局对照**：
 
@@ -135,16 +135,16 @@ export default {
 
 - `app.js`：头部会自动 `require('./taro-shared-sync')`。
 - `taro-shared-sync.js`：同步核，随业务包。
-- `shared-async-v1/`：异步核分包，含 `async-provider.js`、`index.js/json/wxml`、`runtime-manifest.json`（仅在 `sharedRuntimeEmitAsyncProvider` 生效为 `true` 时产出）。
+- `shared-async-v1/`：异步核分包，含 `async-provider.js`、纯 JS 入口 `index.js`、独立占位页 `placeholder.js/wxml/json` 及 `runtime-manifest.json`（仅在 `sharedRuntimeEmitAsyncProvider` 生效为 `true` 时产出）。
 - `.taro-shared-runtime-owner.json`：框架生成的异步核归属标记，记录当前项目 owner 信息；仅在产出异步核时写入，请勿手动编辑或作为业务配置使用。
-- `app.json`：产出异步核时会自动注册 `shared-async-v1` 分包与 `preloadRule`，因此未配置 `sharedRuntimeAsyncRequest` 时 **`dist/` 本身即可直接用开发者工具打开预览**；配置 `sharedRuntimeAsyncRequest` 后默认不新增自动注册，但关闭产出且当前项目归属标记匹配时会清理此前的旧自动注册。
+- `app.json`：产出异步核时会自动注册 `shared-async-v1` 分包（`pages: ["placeholder"]`）与 `preloadRule`，因此未配置 `sharedRuntimeAsyncRequest` 时 **`dist/` 本身即可直接用开发者工具打开预览**；配置 `sharedRuntimeAsyncRequest` 后默认不新增自动注册，但关闭产出且当前项目归属标记匹配时会清理此前的旧自动注册。
 
 **接入原生宿主时**（blended 场景），需要把产物搬进宿主并在宿主 `app.json` 里注册：
 
 1. 业务包产物（含 `taro-shared-sync.js`）搬进宿主一个业务分包目录（如 `pages/xxx/`）。
 2. `shared-async-v1/` 搬进宿主，作为一个独立分包（与业务分包平级，如宿主 `pages/shared-async-v1/`）。
-3. 宿主 `app.json` 的 `subPackages` 里注册这两个分包；`preloadRule` 里对业务页预下载 `shared-async-v1`，缩小首屏异步窗口。
-4. 按业务分包与异步核在宿主里的实际层级，配好 `sharedRuntimeAsyncRequest`（见上表）。
+3. 宿主 `app.json` 的 `subPackages` 里注册这两个分包，其中 `shared-async-v1` 的 `pages` 须配为 `["placeholder"]`；`preloadRule` 里对业务页预下载 `shared-async-v1`，缩小首屏异步窗口。
+4. 按业务分包与异步核在宿主里的实际层级，配好 `sharedRuntimeAsyncRequest`（仍指向 `.../shared-async-v1/index`，见上表）。
 
 多个业务包接入同一宿主时，`shared-async-v1` 只需搬一份、共用。**要求所有业务包与该异步核用同一 Taro 版本编译**。运行时只校验协议版本；manifest 中包版本的来源与人工核对方式见[版本一致性](./shared-runtime-scope.md#版本一致性)。
 

@@ -11,8 +11,7 @@
     },
     {
       "root": "pages/shared-async-v1",
-      "pages": ["index"],
-      "independent": false
+      "pages": ["placeholder"]
     }
   ],
   "window": {
