@@ -33,7 +33,7 @@ const EMPTY_OBJ = Object.freeze({})
 
 interface FakeHot {
   data?: { reactMeta?: any }
-  dispose?: (callback: (data: { reactMeta: any }) => void) => void
+  dispose?: (callback: (data: { reactMeta?: any }) => void) => void
 }
 
 // 共享同一个 globalThis，但每次加载用独立的 module / exports / hot，模拟同页多 runtime。
@@ -56,7 +56,7 @@ function loadRuntime(hot?: FakeHot) {
 
 describe('reactMeta 的 module.hot 持久化与隔离', () => {
   test('HMR 重执行后 reactMeta 及其 R、PageContext 的身份保持不变', () => {
-    let disposeCb: ((data: { reactMeta: any }) => void) | undefined
+    let disposeCb: ((data: { reactMeta?: any }) => void) | undefined
     const rRef = { react: 'A' }
     const pageContextRef = { page: 'A' }
 
@@ -70,7 +70,7 @@ describe('reactMeta 的 module.hot 持久化与隔离', () => {
     first.reactMeta.PageContext = pageContextRef
 
     // 模拟 webpack/rspack 的 dispose 阶段，把当前 reactMeta 写入 data。
-    const disposeData: { reactMeta: any } = {}
+    const disposeData: { reactMeta?: any } = {}
     disposeCb!(disposeData)
     expect(disposeData.reactMeta).toBe(first.reactMeta)
 
