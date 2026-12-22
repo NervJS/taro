@@ -785,7 +785,12 @@ require("./runtime");
             }
         });
         mergeReconciler(hostConfig);
-        mergeInternalComponents(components);
+        const runtime_internalComponents = mergeInternalComponents(components);
+        const slider = runtime_internalComponents.Slider;
+        if (slider) {
+            delete slider["block-size"];
+            delete slider["block-color"];
+        }
         var taro_runtime = __webpack_require__("../../mocks/taro-runtime.ts");
         function setReconciler() {}
         function connectReactPage() {}
@@ -4498,7 +4503,6 @@ exports[`mini-platform qq should base template loop 10 times 2`] = `
 /** filePath: dist/js/app.js **/
 (function() {
     "use strict";
-    var __webpack_exports__ = {};
     const react_Component = {};
     var react = "react-mock";
     var App = null && function(_Component) {
@@ -4540,7 +4544,6 @@ exports[`mini-platform qq should build qq app 2`] = `
 /** filePath: dist/js/app.js **/
 (function() {
     "use strict";
-    var __webpack_exports__ = {};
     const react_Component = {};
     var react = "react-mock";
     var App = null && function(_Component) {
@@ -4582,7 +4585,6 @@ exports[`mini-platform swan should build swan app 2`] = `
 /** filePath: dist/js/app.js **/
 (function() {
     "use strict";
-    var __webpack_exports__ = {};
     const react_Component = {};
     var react = "react-mock";
     var App = null && function(_Component) {

@@ -274,8 +274,8 @@ interface ButtonProps extends StandardProps {
    */
   onChooseAvatar?: CommonEventFunction
   /**
-   * 用户同意隐私协议事件回调，`open-type="agreePrivacyAuthorization"`时有效
-   * @supported weapp
+   * 用户同意隐私协议事件回调，`open-type="agreePrivacyAuthorization"` 时有效
+   * @supported weapp, alipay
    */
   onAgreePrivacyAuthorization?: CommonEventFunction
   /** 点击。
@@ -433,6 +433,10 @@ declare namespace ButtonProps {
       share
       /** 支持小程序授权 */
       getAuthorize
+      /** 用户同意隐私协议
+       * @see https://opendocs.alipay.com/mini/0ba4k9
+       */
+      agreePrivacyAuthorization
       /** 分享到通讯录好友 */
       contactShare
       /** 关注生活号 */

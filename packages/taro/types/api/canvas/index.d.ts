@@ -1843,7 +1843,7 @@ declare module '../../index' {
   }
 
   /** 离屏 canvas 实例，可通过 Taro.createOffscreenCanvas 创建。
-   * @supported weapp
+   * @supported weapp, h5
    * @see https://developers.weixin.qq.com/miniprogram/dev/api/canvas/OffscreenCanvas.html
    */
   interface OffscreenCanvas {
@@ -1854,14 +1854,14 @@ declare module '../../index' {
     /** 创建一个图片对象。支持在 2D Canvas 和 WebGL Canvas 下使用, 但不支持混用 2D 和 WebGL 的方法
      *
      * > 注意不允许混用 webgl 和 2d 画布创建的图片对象，使用时请注意尽量使用 canvas 自身的 createImage 创建图片对象。
-     * @supported weapp
+     * @supported weapp, h5
      * @see https://developers.weixin.qq.com/miniprogram/dev/api/canvas/OffscreenCanvas.createImage.html
      */
     createImage(): Image
     /** 该方法返回 OffscreenCanvas 的绘图上下文
      *
-     * > 当前仅支持获取 WebGL 绘图上下文
-     * @supported weapp, tt
+     * H5 返回浏览器的绘图上下文，无法创建时返回 null。
+     * @supported weapp, tt, h5
      * @see https://developers.weixin.qq.com/miniprogram/dev/api/canvas/OffscreenCanvas.getContext.html
      */
     getContext(contextType: 'webgl' | '2d'): RenderingContext
@@ -2013,19 +2013,25 @@ declare module '../../index' {
 
   interface TaroStatic {
     /** 创建离屏 canvas 实例
-     * @supported weapp, tt
+     * H5 在页面中调用，默认尺寸为 300×150，可用时使用浏览器 OffscreenCanvas。
+     * H5 公共入口的专用类型可通过 `@tarojs/taro-h5/types/h5` 启用，也可从 `@tarojs/taro-h5` 导入同名函数。
+     * @supported weapp, tt, h5
      * @example
      * ```tsx
-     * // 创建离屏 2D canvas 实例
+     * /// <reference types="@tarojs/taro-h5/types/h5" />
+     * import Taro from '@tarojs/taro'
+     *
      * const canvas = Taro.createOffscreenCanvas({type: '2d', width: 300, height: 150})
      * // 获取 context。注意这里必须要与创建时的 type 一致
      * const context = canvas.getContext('2d')
+     * if (!context) throw new Error('2D context is unavailable')
      *
      * // 创建一个图片
      * const image = canvas.createImage()
      * // 等待图片加载
-     * await new Promise(resolve => {
-     *   image.onload = resolve
+     * await new Promise<void>((resolve, reject) => {
+     *   image.onload = () => resolve()
+     *   image.onerror = reject
      *   image.src = IMAGE_URL // 要加载的图片 url
      * })
      *
@@ -2078,7 +2084,7 @@ declare module '../../index' {
     createCanvasContext(
       /** 要获取上下文的 [canvas](/docs/components/canvas) 组件 canvas-id 属性 */
       canvasId: string,
-      /** 在自定义组件下，当前组件实例的this，表示在这个自定义组件下查找拥有 canvas-id 的 [canvas](/docs/components/canvas) ，如果省略则不在任何自定义组件内查找 */
+      /** 在自定义组件下，当前组件实例的this，表示在这个自定义组件下查找拥有 canvas-id 的 [canvas](/docs/components/canvas) ，如果省略则不在任何自定义组件内查找；weapp 也接受已挂载 Taro 节点（React ref.current），使用最近原生作用域 */
       component?: TaroGeneral.IAnyObject,
     ): CanvasContext
 
@@ -2107,7 +2113,7 @@ declare module '../../index' {
      */
     canvasToTempFilePath(
       option: canvasToTempFilePath.Option,
-      /** 在自定义组件下，当前组件实例的this，以操作组件内 [canvas](/docs/components/canvas) 组件 */
+      /** 在自定义组件下，当前组件实例的this，以操作组件内 [canvas](/docs/components/canvas) 组件；weapp 也接受已挂载 Taro 节点（React ref.current），使用最近原生作用域 */
       component?: TaroGeneral.IAnyObject,
     ): Promise<canvasToTempFilePath.SuccessCallbackResult>
 
@@ -2129,7 +2135,7 @@ declare module '../../index' {
      */
     canvasPutImageData(
       option: canvasPutImageData.Option,
-      /** 在自定义组件下，当前组件实例的this，以操作组件内 [canvas](/docs/components/canvas) 组件 */
+      /** 在自定义组件下，当前组件实例的this，以操作组件内 [canvas](/docs/components/canvas) 组件；weapp 也接受已挂载 Taro 节点（React ref.current），使用最近原生作用域 */
       component?: TaroGeneral.IAnyObject,
     ): Promise<TaroGeneral.CallbackResult>
 
@@ -2155,7 +2161,7 @@ declare module '../../index' {
      */
     canvasGetImageData(
       option: canvasGetImageData.Option,
-      /** 在自定义组件下，当前组件实例的this，以操作组件内 [canvas](/docs/components/canvas) 组件 */
+      /** 在自定义组件下，当前组件实例的this，以操作组件内 [canvas](/docs/components/canvas) 组件；weapp 也接受已挂载 Taro 节点（React ref.current），使用最近原生作用域 */
       component?: TaroGeneral.IAnyObject,
     ): Promise<canvasGetImageData.SuccessCallbackResult>
   }

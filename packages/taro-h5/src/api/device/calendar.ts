@@ -19,7 +19,7 @@ export const addPhoneRepeatCalendar: typeof Taro.addPhoneRepeatCalendar = (optio
 
   const {
     title,
-    startTime = new Date().getTime(),
+    startTime = Math.floor(Date.now() / 1000),
     allDay = false,
     description = '',
     location = '',
@@ -43,8 +43,8 @@ export const addPhoneRepeatCalendar: typeof Taro.addPhoneRepeatCalendar = (optio
     })
   }
 
-  const start = new Date(startTime)
-  const end = new Date(endTime || startTime)
+  const start = parseUnixTime(startTime)
+  const end = parseUnixTime(endTime || startTime)
   if (!endTime && allDay) {
     end.setDate(end.getDate() + 1)
   }
@@ -53,7 +53,7 @@ export const addPhoneRepeatCalendar: typeof Taro.addPhoneRepeatCalendar = (optio
   let days = 1
   let repeat = 1
   if (repeatEndTime) {
-    const repeatEnd = new Date(repeatEndTime)
+    const repeatEnd = parseUnixTime(repeatEndTime)
     if (repeatEnd < start) {
       return handle.fail({
         errMsg: 'repeatEndTime must be greater than startTime'
@@ -114,7 +114,7 @@ export const addPhoneCalendar: typeof Taro.addPhoneCalendar = (options) => {
 
   const {
     title,
-    startTime = new Date().getTime(),
+    startTime = Math.floor(Date.now() / 1000),
     allDay = false,
     description = '',
     location = '',
@@ -136,8 +136,8 @@ export const addPhoneCalendar: typeof Taro.addPhoneCalendar = (options) => {
     })
   }
 
-  const start = new Date(startTime)
-  const end = new Date(endTime || startTime)
+  const start = parseUnixTime(startTime)
+  const end = parseUnixTime(endTime || startTime)
   if (!endTime && allDay) {
     end.setDate(end.getDate() + 1)
   }
@@ -164,6 +164,10 @@ export const addPhoneCalendar: typeof Taro.addPhoneCalendar = (options) => {
   const url = URL.createObjectURL(new Blob([value]))
   createDownload(url, `${title}.ics`)
   return handle.success()
+}
+
+function parseUnixTime (time: number | string): Date {
+  return new Date(Number(time) * 1000)
 }
 
 function parseTime2Array (time: Date, allDay = false): DateArray {

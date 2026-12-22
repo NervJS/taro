@@ -5,7 +5,7 @@ import {
   isAliasPath,
   isEmptyObject,
   META_TYPE,
-  NODE_MODULES,
+  normalizePath,
   printLog,
   processTypeEnum,
   readConfig,
@@ -412,6 +412,7 @@ export default class TaroHarmonyPlugin {
     }
     delete appConfig.forceCustomWrapper
     delete appConfig.subPackageIndie
+    delete appConfig.asyncSubPackages
     return appConfig as AppConfig
   }
 
@@ -598,6 +599,17 @@ export default class TaroHarmonyPlugin {
       }
       depComponents.forEach(item => {
         const componentPath = resolveMainFilePath(path.resolve(path.dirname(file.path), item.path))
+        // 路径里含 `node_modules` 的组件，产物路径来自 getComponentName()（`node_modules` 换成 `npm`，前面的目录保留），
+        // 所以引用直接指向实际的产物路径，否则页面找不到组件
+        if (
+          (path.isAbsolute(item.path) || /^\.{1,2}[\\/]/.test(item.path)) &&
+          REG_NODE_MODULES.test(item.path) &&
+          fs.existsSync(componentPath)
+        ) {
+          // 和 generateConfigFile 里的 getConfigPath() 一样去掉最后的扩展名（如 index.weapp -> index），
+          // 引用才能对上生成的组件配置
+          fileConfig.usingComponents[item.name] = `/${this.getTargetFilePath(this.getComponentName(componentPath), '')}`
+        }
         if (fs.existsSync(componentPath) && !Array.from(this.components).some(item => item.path === componentPath)) {
           const componentName = this.getComponentName(componentPath)
           if (this.nativeComponents.has(componentName)) return
@@ -819,17 +831,31 @@ export default class TaroHarmonyPlugin {
   // 调整 config 文件中 usingComponents 的路径
   // 1. 将 node_modules 调整为 npm
   // 2. 将 ../../../node_modules/xxx 调整为 /npm/xxx
-  adjustConfigContent (config: Config) {
+  adjustConfigContent (config: Config, filePath?: string) {
     const { usingComponents } = config
 
     if (!usingComponents) return
 
     for (const [key, value] of Object.entries(usingComponents)) {
       const compPath = value instanceof Array ? value[0] : value
-      if (!compPath.includes(NODE_MODULES)) return
+      // 插件引用（如 `plugin://vendor/node_modules`）不是文件路径，保持原样
+      if (/^plugin(-private)?:\/\//.test(compPath)) continue
 
-      const match = compPath.replace(NODE_MODULES, 'npm').match(/npm.*/)
-      usingComponents[key] = match ? `${path.sep}${match[0]}` : compPath
+      // 只有完整的 `node_modules` 目录段才表示 npm 组件
+      const match = compPath.match(/(?:^|[\\/])node_modules([\\/].*)$/)
+      if (!match) continue
+
+      // 指向已收集组件的 `node_modules` 引用（例如 modifyMiniConfigs 钩子在组件收集之后加的）
+      // 和收集组件时一样指向实际的产物路径；没收集的组件（如只由 copy.patterns 复制）不会生成该产物，保留下面的 /npm 回退
+      if (filePath && (path.isAbsolute(compPath) || /^\.{1,2}[\\/]/.test(compPath))) {
+        const componentPath = resolveMainFilePath(path.resolve(path.dirname(filePath), compPath))
+        if (Array.from(this.components).some(component => component.path === componentPath)) {
+          usingComponents[key] = `/${this.getTargetFilePath(this.getComponentName(componentPath), '')}`
+          continue
+        }
+      }
+
+      usingComponents[key] = `/npm${normalizePath(match[1])}`
     }
   }
 
@@ -917,7 +943,7 @@ export default class TaroHarmonyPlugin {
       delete config[item]
     })
 
-    this.adjustConfigContent(config)
+    this.adjustConfigContent(config, filePath)
 
     const fileConfigStr = JSON.stringify(config)
     compilation.assets[fileConfigName] = new RawSource(fileConfigStr)

@@ -1,8 +1,9 @@
-import { CONTAINER, Current, document, getPageInstance, incrementId, injectPageInstance, PAGE_INIT, perf } from '@tarojs/runtime'
+import { CONTAINER, Current, document, getPageInstance, incrementId, injectPageInstance, PAGE_INIT, perf, removePageInstance } from '@tarojs/runtime'
 import { EMPTY_OBJ, ensure, hooks } from '@tarojs/shared'
 
+import { getReactComponentDOMRoots } from './component-dom-roots'
 import { reactMeta } from './react-meta'
-import { ensureIsArray, HOOKS_APP_ID, isClassComponent, setDefaultDescriptor, setRouterParams } from './utils'
+import { ensureIsArray, exposeSharedAppChildren, HOOKS_APP_ID, isClassComponent, setDefaultDescriptor, setRouterParams } from './utils'
 
 import type { AppInstance, Instance, PageLifeCycle, PageProps, ReactAppInstance, ReactPageComponent } from '@tarojs/runtime'
 import type { AppConfig } from '@tarojs/taro'
@@ -18,7 +19,7 @@ let Fragment: typeof React.Fragment
 
 const pageKeyId = incrementId()
 
-export function setReconciler (ReactDOM?) {
+export function setReconciler (ReactDOM?: Pick<typeof TReactDOM, 'findDOMNode' | 'unstable_batchedUpdates'>) {
   hooks.tap('getLifecycle', function (instance, lifecycle: string) {
     lifecycle = lifecycle.replace(/^on(Show|Hide)$/, 'componentDid$1')
     return instance[lifecycle]
@@ -78,6 +79,28 @@ export function setReconciler (ReactDOM?) {
       })
     })
 
+    hooks.tap('getComponentDOMRoots', instance => {
+      if (!instance || typeof instance !== 'object') return []
+
+      if ('$taroPath' in instance && typeof instance.$taroPath === 'string') {
+        const root = document.getElementById(instance.$taroPath)
+        return root instanceof Element ? [root] : []
+      }
+
+      const component = instance as React.Component
+      if (!('isReactComponent' in component)) return []
+      const roots = getReactComponentDOMRoots(component)
+      if (roots) return roots
+      try {
+        // Preserve the single-root fallback for compatible renderers without a React DOM Fiber.
+        const root = ReactDOM?.findDOMNode?.(component)
+        return root instanceof Element ? [root] : []
+      } catch {
+        // findDOMNode throws for unmounted class instances.
+        return []
+      }
+    })
+
     hooks.tap('getDOMNode', (inst) => {
       // 由于react 18移除了ReactDOM.findDOMNode方法，修复H5端 Taro.createSelectorQuery设置in(scope)时，报错问题
       // https://zh-hans.react.dev/reference/react-dom/findDOMNode
@@ -97,10 +120,22 @@ export function connectReactPage (
   R: typeof React,
   id: string
 ) {
-  return (Page: ReactPageComponent): React.ComponentClass<PageProps> => {
+  return (Page: ReactPageComponent & {
+    // 支付宝热更新页面提供的订阅入口。
+    __taroHotSubscribe?: (notify: () => void) => () => void
+  }): React.ComponentClass<PageProps> => {
     // eslint-disable-next-line dot-notation
     const isReactComponent = isClassComponent(R, Page)
-    const inject = (node?: Instance) => node && injectPageInstance(node, id)
+    let instance: Instance | null = null
+    // 热替换不会触发原生 onUnload，须在新页面注册生命周期前解绑旧实例。
+    const inject = (node: Instance | null) => {
+      if (node) {
+        injectPageInstance(node, id)
+      } else if (Page.__taroHotSubscribe && instance && getPageInstance(id) === instance) {
+        removePageInstance(id)
+      }
+      instance = node
+    }
     const refs = isReactComponent ? { ref: inject } : {
       forwardedRef: inject,
       // 兼容 react-redux 7.20.1+
@@ -111,10 +146,12 @@ export function connectReactPage (
       reactMeta.PageContext = R.createContext('')
     }
 
-    return class PageWrapper extends R.Component<PageProps, { hasError: boolean }> {
+    class PageWrapper extends R.Component<PageProps, { hasError: boolean }> {
       state = {
         hasError: false
       }
+
+      private unsubscribeHotUpdate?: () => void
 
       static getDerivedStateFromError (error: Error) {
         Current.app?.onError?.(error.message + error.stack)
@@ -128,6 +165,17 @@ export function connectReactPage (
           console.warn(error)
           console.error(info.componentStack)
         }
+        // 错误边界已卸载热更新组件，由仍挂载的外层页面等待下一次更新。
+        this.unsubscribeHotUpdate?.()
+        this.unsubscribeHotUpdate = Page.__taroHotSubscribe?.(() => {
+          this.unsubscribeHotUpdate?.()
+          this.unsubscribeHotUpdate = undefined
+          this.setState({ hasError: false })
+        })
+      }
+
+      componentWillUnmount () {
+        this.unsubscribeHotUpdate?.()
       }
 
       render () {
@@ -138,6 +186,9 @@ export function connectReactPage (
             ...refs
           }))
 
+        if (Page.__taroHotSubscribe) {
+          return children
+        }
         if (process.env.TARO_PLATFORM === 'web') {
           return h(
             'div',
@@ -151,6 +202,17 @@ export function connectReactPage (
             children
           )
         }
+      }
+    }
+
+    if (!Page.__taroHotSubscribe) {
+      return PageWrapper
+    }
+    // 错误边界会重建整个子树，热更新时将绑定原生页面的根节点保留在边界外。
+    return class HotPageRoot extends R.Component<PageProps> {
+      // 只让页面内容随错误恢复重新挂载。
+      render () {
+        return h('root', { id }, h(PageWrapper, this.props))
       }
     }
   }
@@ -208,6 +270,10 @@ export function createReactApp (
       container.id = appId
       appContainer?.appendChild(container)
     }
+    const sharedRuntimePkgId = (config as AppConfig & { __taroSharedRuntimePkgId?: string })?.__taroSharedRuntimePkgId
+    if (sharedRuntimePkgId) {
+      exposeSharedAppChildren(container)
+    }
     if ((react.version || '').startsWith('18')) {
       const root = ReactDOM.createRoot((container as unknown as Element))
       root.render?.(h(AppWrapper))
@@ -242,7 +308,11 @@ export function createReactApp (
     public unmount (id: string, cb: () => void) {
       const elements = this.elements
       const idx = elements.findIndex(item => item.props.tid === id)
-      elements.splice(idx, 1)
+      // idx is -1 when the page is not in elements (e.g. still queued in this.pages);
+      // splice(-1, 1) would remove the last, unrelated element tree.
+      if (idx !== -1) {
+        elements.splice(idx, 1)
+      }
       this.forceUpdate(cb)
     }
 

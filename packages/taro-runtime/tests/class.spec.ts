@@ -72,6 +72,28 @@ describe('Class', () => {
       expect(div.className).toBe('')
     })
 
+    describe.each(['add', 'remove'] as const)('%s without tokens', (method) => {
+      test.each(['', 'kept', 'kept undefined'])('preserves the class list %j', (className) => {
+        const div = document.createElement('div')
+        div.className = className
+        const classList = div.classList
+        const length = classList.length
+        const tokens: string[] = []
+
+        classList[method](...tokens)
+
+        expect(div.className).toBe(className)
+        expect(classList.value).toBe(className)
+        expect(classList.length).toBe(length)
+
+        classList[method]()
+
+        expect(div.className).toBe(className)
+        expect(classList.value).toBe(className)
+        expect(classList.length).toBe(length)
+      })
+    })
+
     test('trigger toggle function', () => {
       const div = document.createElement('div')
       div.classList.toggle('test')
@@ -88,6 +110,31 @@ describe('Class', () => {
       expect(div.className).toBe('test3 test2')
       div.classList.replace('test4', 'test5')
       expect(div.className).toBe('test3 test2')
+    })
+
+    test('replace with an existing class', () => {
+      const div = document.createElement('div')
+      div.className = 'test1 test2 test3'
+      div.classList.replace('test1', 'test3')
+      expect(div.className).toBe('test3 test2')
+      div.classList.replace('test2', 'test3')
+      expect(div.className).toBe('test3')
+      div.classList.remove('test3')
+      expect(div.className).toBe('')
+    })
+
+    test('replace a token with itself keeps the list unchanged', () => {
+      const div = document.createElement('div')
+      div.className = 'x a x'
+      div.classList.replace('x', 'x')
+      expect(div.className).toBe('x a x')
+    })
+
+    test('replace a token with itself still writes the class attribute', () => {
+      const div = document.createElement('div')
+      div.className = '  x   a  '
+      div.classList.replace('x', 'x')
+      expect(div.className).toBe('x a')
     })
 
     test('trigger contains function', () => {

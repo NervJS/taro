@@ -25,7 +25,7 @@ export default class TaroRemoteRuntimeModule extends RuntimeModule {
       const remotes: (string | number)[] = (chunkToRemotesMapping[chunk.id!] = [])
       for (const module of modules) {
         const name = module.internalRequest
-        const id = chunkGraph.getModuleId(module)
+        const id = chunkGraph.getModuleId(module)!
         const shareScope = module.shareScope
         const dep = module.dependencies[0]
         const externalModule = moduleGraph.getModule(dep)
@@ -33,6 +33,17 @@ export default class TaroRemoteRuntimeModule extends RuntimeModule {
           externalModule && chunkGraph.getModuleId(externalModule)
         remotes.push(id)
         idToExternalAndNameMapping[id] = [shareScope, name, externalModuleId]
+      }
+    }
+    // 增量编译时遍历顺序可能变化，固定依赖表顺序，避免纯样式修改重写小程序运行时。
+    if (this.platformType === 'mini' && compilation.compiler.watchMode) {
+      return {
+        chunkToRemotesMapping: Object.fromEntries(
+          Object.keys(chunkToRemotesMapping).sort().map(id => [id, chunkToRemotesMapping[id].sort()])
+        ),
+        idToExternalAndNameMapping: Object.fromEntries(
+          Object.keys(idToExternalAndNameMapping).sort().map(id => [id, idToExternalAndNameMapping[id]])
+        )
       }
     }
     return {

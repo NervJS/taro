@@ -6,6 +6,8 @@ import os from 'node:os'
 import path from 'node:path'
 import { promisify } from 'node:util'
 
+import ts from 'typescript'
+
 import {
   type ICollectProjectFactsOptions,
   type IDependencyFacts,
@@ -94,15 +96,20 @@ export async function collectProjectFacts(options: ICollectProjectFactsOptions):
     .filter((value): value is string => value !== undefined)
     .join('\n')
   const taroConfigFiles = configFiles.filter(relativePath => /^config\/index\.(?:[cm]?js|ts)$/.test(relativePath))
-  const taroConfigText = (await Promise.all(taroConfigFiles.map(relativePath => readText(path.join(root, relativePath)))))
-    .filter((value): value is string => value !== undefined)
-    .join('\n')
+  const taroConfigEntries = (await Promise.all(
+    taroConfigFiles.map(async relativePath => {
+      const content = await readText(path.join(root, relativePath))
+      return content === undefined ? undefined : { relativePath, content }
+    })
+  )).filter((entry): entry is { relativePath: string, content: string } => entry !== undefined)
+  const taroConfigText = taroConfigEntries.map(entry => entry.content).join('\n')
   const { createProjectGraph } = await import('./graph')
   const projectGraph = createProjectGraph({
     root,
     ...(options.captureContext?.kernel ? { kernel: options.captureContext.kernel } : {}),
   }).getProjectGraph()
-  const project = collectProjectMetadata(requestedRoot, packageJson, configFiles, configText, taroConfigText, projectGraph.framework)
+  const compilerConfig = detectCompilerConfig(taroConfigEntries)
+  const project = collectProjectMetadata(requestedRoot, packageJson, configFiles, configText, taroConfigText, projectGraph.framework, compilerConfig.compiler)
   const workspaceState = await collectWorkspaceState(
     root,
     packageJson,
@@ -127,7 +134,7 @@ export async function collectProjectFacts(options: ICollectProjectFactsOptions):
   const repository = await collectRepositoryFacts(root)
   const invocation = options.captureContext?.invocation
   const environment = options.captureContext?.environment ?? collectEnvironmentFacts(workspaceState.roots)
-  const toolchain = await collectToolchainFacts(root, dependencies)
+  const toolchain = await collectToolchainFacts(root, dependencies, project.compiler, compilerConfig.runner)
   const platformTargets = uniqueStrings([
     ...detectPlatforms(packageJson, project.plugins),
     ...(options.captureContext?.target ? [options.captureContext.target.platform] : []),
@@ -185,7 +192,8 @@ function collectProjectMetadata(
   configFiles: string[],
   configText: string,
   taroConfigText: string,
-  framework: IProjectFacts['framework']
+  framework: IProjectFacts['framework'],
+  compiler: IProjectFacts['compiler']
 ): IProjectFacts {
   return {
     root,
@@ -193,13 +201,67 @@ function collectProjectMetadata(
     ...(packageJson.version ? { version: packageJson.version } : {}),
     ...(packageJson.private === undefined ? {} : { private: packageJson.private }),
     framework,
-    compiler: /compiler\s*:\s*['"]vite['"]/.test(configText) ? 'vite'
-      : /compiler\s*:\s*['"]webpack5?['"]/.test(configText) ? 'webpack5' : 'unknown',
+    compiler,
     ...readConfigPath(configText, 'sourceRoot'),
     ...readConfigPath(configText, 'outputRoot'),
     configFiles,
     plugins: extractPluginNames(taroConfigText),
   }
+}
+
+interface IDetectedCompilerConfig {
+  compiler: IProjectFacts['compiler']
+  runner?: string
+}
+
+function parseCompilerType(value: string): Exclude<IProjectFacts['compiler'], 'unknown'> | undefined {
+  if (value === 'vite' || value === 'rspack') return value
+  if (value === 'webpack' || value === 'webpack5') return 'webpack5'
+  return undefined
+}
+
+function unwrapExpr(node: ts.Expression): ts.Expression {
+  let cur = node
+  while (ts.isParenthesizedExpression(cur) || ts.isAsExpression(cur) || ts.isSatisfiesExpression(cur)) cur = cur.expression
+  return cur
+}
+
+function readPropName(name: ts.PropertyName): string | undefined {
+  return ts.isIdentifier(name) || ts.isStringLiteralLike(name) ? name.text : undefined
+}
+
+function detectCompilerConfig(configEntries: Array<{ relativePath: string, content: string }>): IDetectedCompilerConfig {
+  for (const { relativePath, content } of configEntries) {
+    const sf = ts.createSourceFile(relativePath, content, ts.ScriptTarget.Latest, false, relativePath.endsWith('.ts') ? ts.ScriptKind.TS : ts.ScriptKind.JS)
+    let found: IDetectedCompilerConfig | undefined
+    const visit = (node: ts.Node) => {
+      if (found) return
+      if (ts.isPropertyAssignment(node) && readPropName(node.name) === 'compiler') {
+        const init = unwrapExpr(node.initializer)
+        if (ts.isStringLiteralLike(init)) {
+          const parsed = parseCompilerType(init.text)
+          if (parsed) { found = { compiler: parsed }; return }
+        } else if (ts.isObjectLiteralExpression(init)) {
+          let compiler: IProjectFacts['compiler'] = 'unknown'
+          let runner: string | undefined
+          for (const prop of init.properties) {
+            if (!ts.isPropertyAssignment(prop)) continue
+            const key = readPropName(prop.name)
+            const val = unwrapExpr(prop.initializer)
+            if (!ts.isStringLiteralLike(val)) continue
+            if (key === 'type') compiler = parseCompilerType(val.text) ?? compiler
+            else if (key === 'runner' && val.text) runner = val.text
+          }
+          found = { compiler, ...(runner ? { runner } : {}) }
+          return
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    visit(sf)
+    if (found) return found
+  }
+  return { compiler: 'unknown' }
 }
 
 function readConfigPath(configText: string, key: 'outputRoot' | 'sourceRoot'): Partial<IProjectFacts> {
@@ -418,7 +480,25 @@ function parseGitStatus(value: string): IRepositoryChangedFileFacts[] {
   }))
 }
 
-async function collectToolchainFacts(root: string, dependencies: IDependencyFacts): Promise<IToolchainFacts> {
+const RUNNER_PACKAGES: Record<Exclude<IProjectFacts['compiler'], 'unknown'>, string> = {
+  vite: '@tarojs/vite-runner',
+  webpack5: '@tarojs/webpack5-runner',
+  rspack: '@tarojs/rspack-runner',
+}
+
+async function collectToolchainFacts(
+  root: string,
+  dependencies: IDependencyFacts,
+  compilerType: IProjectFacts['compiler'] = 'unknown',
+  configuredRunner?: string
+): Promise<IToolchainFacts> {
+  const candidateRunners = configuredRunner
+    ? [configuredRunner]
+    : compilerType !== 'unknown'
+      ? [RUNNER_PACKAGES[compilerType]]
+      : Object.values(RUNNER_PACKAGES)
+  const runner = await firstInstalledTool(root, candidateRunners)
+
   return {
     node: { name: 'node', version: process.version, path: process.execPath },
     packageManager: {
@@ -426,8 +506,8 @@ async function collectToolchainFacts(root: string, dependencies: IDependencyFact
       ...(dependencies.packageManagerVersion ? { version: dependencies.packageManagerVersion } : {}),
     },
     ...await readInstalledTool(root, '@tarojs/cli', 'taroCli'),
-    compiler: await firstInstalledTool(root, ['@tarojs/vite-runner', '@tarojs/webpack5-runner']),
-    runner: await firstInstalledTool(root, ['@tarojs/vite-runner', '@tarojs/webpack5-runner']),
+    compiler: runner,
+    runner,
     platformPlugins: await collectPlatformPluginVersions(root, dependencies),
     operatingSystem: {
       platform: process.platform,
