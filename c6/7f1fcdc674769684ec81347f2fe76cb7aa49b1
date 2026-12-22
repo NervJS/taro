@@ -1,0 +1,22 @@
+examples/shared-runtime/miniapp/app.json
+  h_9aa72df2b085c9 14
+packages/taro-webpack5-runner/docs/shared-runtime-usage.md
+  h_9aa72df2b085c9 69,138,140,146-147
+packages/taro-webpack5-runner/src/shared-runtime/build-shared-runtime.ts
+  h_9aa72df2b085c9 41-45,49,55-56,62-74,76,230-233,237,552-554,557-559,805
+packages/taro-webpack5-runner/tests/runtime-manifest.spec.ts
+  h_9aa72df2b085c9 110,112,115-116,173-193
+packages/taro-webpack5-runner/tests/shared-runtime-extensions.spec.ts
+  h_9aa72df2b085c9 671,685-692,694-695,713-750,755,821
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "c67f1fcdc674769684ec81347f2fe76cb7aa49b1",
+  "prompts": {},
+  "humans": {
+    "h_9aa72df2b085c9": {
+      "author": "sammyfeng <sammyfeng0530@outlook.com>"
+    }
+  }
+}
