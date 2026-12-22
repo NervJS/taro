@@ -107,12 +107,13 @@ describe('shared runtime reserved output protection', () => {
 })
 
 describe('direct shared runtime build disk config validation', () => {
-  const generatedDeclaration = { root: SHARED_ASYNC_ROOT, pages: ['index'], independent: false }
+  const generatedDeclaration = { root: SHARED_ASYNC_ROOT, pages: ['placeholder'], independent: false }
   const declarations = [
+    { ...generatedDeclaration, pages: ['index'] },
     { ...generatedDeclaration, pages: ['business'] },
     { ...generatedDeclaration, pages: [] },
-    { ...generatedDeclaration, pages: ['index', 'business'] },
-    { root: SHARED_ASYNC_ROOT, pages: ['index'] },
+    { ...generatedDeclaration, pages: ['placeholder', 'business'] },
+    { root: SHARED_ASYNC_ROOT, pages: ['placeholder'] },
     { ...generatedDeclaration, independent: true },
     { ...generatedDeclaration, name: 'business' },
   ]
@@ -168,6 +169,27 @@ describe('direct shared runtime build disk config validation', () => {
     const combination = setup({ subPackages: [generatedDeclaration], subpackages: [generatedDeclaration] })
     await expect(buildSharedRuntime(combination)).rejects.toThrow(SHARED_ASYNC_ROOT)
     expect(compile).not.toHaveBeenCalled()
+  })
+
+  it.each(['placeholder.js', 'placeholder.wxml', 'placeholder.json'])('rejects existing business %s without index.js or with matching index.js', async (filename) => {
+    for (const hasMatchingEntry of [false, true]) {
+      const outputDir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-placeholder-conflict-'))
+      tempDirs.push(outputDir)
+      fs.outputJSONSync(path.join(outputDir, 'app.json'), { pages: [] })
+      if (hasMatchingEntry) {
+        fs.outputFileSync(path.join(outputDir, SHARED_ASYNC_ROOT, 'index.js'), "require('./async-provider.js');\n")
+      }
+      const conflictPath = path.join(outputDir, SHARED_ASYNC_ROOT, filename)
+      const original = 'business placeholder content'
+      fs.outputFileSync(conflictPath, original)
+      compile.mockImplementation((configs, callback) => {
+        configs.forEach(config => fs.ensureDirSync(config.output.path))
+        callback(null, { hasErrors: () => false })
+      })
+      await expect(buildSharedRuntime({ appPath: outputDir, outputDir, config: {} } as any)).rejects.toThrow(filename)
+      expect(compile).not.toHaveBeenCalled()
+      expect(fs.readFileSync(conflictPath, 'utf8')).toBe(original)
+    }
   })
 })
 

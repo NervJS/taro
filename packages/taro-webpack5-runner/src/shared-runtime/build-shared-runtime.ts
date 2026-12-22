@@ -38,25 +38,44 @@ export function buildSharedRuntime (combination: MiniCombination, businessAssetN
   return current
 }
 
+const SHARED_ASYNC_PLACEHOLDER_PAGE = 'placeholder'
+// 在 onLoad 内保留静态 require('./index.js')，建立 app.json -> placeholder.js -> index.js -> async-provider.js 依赖边，
+// 防止微信开启 ignoreUploadUnusedFiles/ignoreDevUnusedFiles 时误删异步核；占位页不会被导航，使用 ES5 兼容低版本且不会提前执行。
+const SHARED_ASYNC_PLACEHOLDER_JS = "Page({ onLoad: function () { require('./index.js') } })\n"
+const SHARED_ASYNC_PLACEHOLDER_TEMPL = '<view/>\n'
+const SHARED_ASYNC_PLACEHOLDER_CONFIG = '{}\n'
+
 function isGeneratedAsyncSubPackageDeclaration (sub: { root?: string, pages?: string[], independent?: boolean }): boolean {
   return Object.keys(sub).length === 3 &&
     sub.root === SHARED_ASYNC_ROOT && sub.independent === false &&
-    sub.pages?.length === 1 && sub.pages[0] === 'index'
+    sub.pages?.length === 1 && sub.pages[0] === SHARED_ASYNC_PLACEHOLDER_PAGE
 }
 
 function assertAsyncProviderTargetAvailable (
   outputDir: string,
   providerEntry: string,
+  configExt: string,
+  templExt: string,
   sourceAppConfig: any,
   diskAppConfig: any,
   businessAssets: ReadonlySet<string>
 ) {
   if (sourceAppConfig) assertSharedRuntimeRootAvailable(sourceAppConfig)
-  const existingEntry = path.join(outputDir, SHARED_ASYNC_ROOT, 'index.js')
-  // 直接调用子构建时也保护已有业务产物；正常 watch 重建允许自己的占位入口。
-  if (fs.existsSync(existingEntry) && fs.readFileSync(existingEntry, 'utf8') !== providerEntry) {
-    throw new Error(`[taro-shared] 共享运行时保留目录 "${SHARED_ASYNC_ROOT}" 已有业务 index.js，请修改分包 root。`)
+  const asyncDir = path.join(outputDir, SHARED_ASYNC_ROOT)
+  const expectedFiles: [string, string][] = [
+    ['index.js', providerEntry],
+    [`${SHARED_ASYNC_PLACEHOLDER_PAGE}.js`, SHARED_ASYNC_PLACEHOLDER_JS],
+    [`${SHARED_ASYNC_PLACEHOLDER_PAGE}${templExt}`, SHARED_ASYNC_PLACEHOLDER_TEMPL],
+    [`${SHARED_ASYNC_PLACEHOLDER_PAGE}${configExt}`, SHARED_ASYNC_PLACEHOLDER_CONFIG],
+  ]
+  // 直接调用子构建时也保护已有业务产物；正常 watch 重建允许自己的占位入口与占位页。
+  for (const [filename, expectedContent] of expectedFiles) {
+    const filePath = path.join(asyncDir, filename)
+    if (fs.existsSync(filePath) && fs.readFileSync(filePath, 'utf8') !== expectedContent) {
+      throw new Error(`[taro-shared] 共享运行时保留目录 "${SHARED_ASYNC_ROOT}" 已有业务 ${filename}，请修改分包 root。`)
+    }
   }
+  const existingEntry = path.join(asyncDir, 'index.js')
   if (diskAppConfig) {
     let canReuseGeneratedDeclaration = fs.existsSync(existingEntry)
     const keepBusinessDeclaration = (sub: { root: string, pages?: string[], independent?: boolean }) => {
@@ -210,11 +229,14 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
   const config = combination.config
   const emitAsyncProvider = shouldEmitAsyncProvider(config)
   const providerEntry = `require('./${SHARED_ASYNC_PROVIDER_NAME}.js');\n`
-  const appConfigPath = path.join(outputDir, `app${config.fileType?.config || '.json'}`)
+  const fileType = config.fileType || { templ: '.wxml', config: '.json' }
+  const configExt = fileType.config || '.json'
+  const templExt = fileType.templ || '.wxml'
+  const appConfigPath = path.join(outputDir, `app${configExt}`)
   const sourceAppConfig = combination.miniPlugin?.appConfig
   const diskAppConfig = !sourceAppConfig && fs.existsSync(appConfigPath) ? fs.readJSONSync(appConfigPath) : undefined
   if (emitAsyncProvider) {
-    assertAsyncProviderTargetAvailable(outputDir, providerEntry, sourceAppConfig, diskAppConfig, businessAssets)
+    assertAsyncProviderTargetAvailable(outputDir, providerEntry, configExt, templExt, sourceAppConfig, diskAppConfig, businessAssets)
   }
   const mainPackageRoots = combination.subPackageIndiePlugin?.getAllMainPackageRoots?.() || []
   const appConfig = sourceAppConfig || diskAppConfig || {}
@@ -528,15 +550,15 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
     })
   copySyncCoreIntoMainPackageRoots(outputDir, mainPackageRoots, hasRootNativeComponents)
 
-  const fileType = config.fileType || { templ: '.wxml', config: '.json' }
-  const configExt = fileType.config || '.json'
   if (emitAsyncProvider) {
-    // 生成 shared-async 占位入口：index.js 同步 require 真实 chunk（async-provider.js），
-    // 微信 require.async 只能加载 app.json 注册过的分包页面入口。
+    // 低版本微信（如基础库 2.15.0）require.async 仅支持纯 JS 文件，存在同名 .wxml/.json 会报错。
+    // 因此 index.js 保持纯 JS 供业务 require.async('../shared-async-v1/index') 加载，
+    // subPackages[].pages 注册独立占位页 placeholder（含 placeholder.js/wxml/json）。
     const asyncDir = path.join(outputDir, SHARED_ASYNC_ROOT)
     fs.writeFileSync(path.join(asyncDir, 'index.js'), providerEntry)
-    fs.writeFileSync(path.join(asyncDir, `index${configExt}`), '{"usingComponents":{}}\n')
-    fs.writeFileSync(path.join(asyncDir, `index${fileType.templ || '.wxml'}`), '<view/>\n')
+    fs.writeFileSync(path.join(asyncDir, `${SHARED_ASYNC_PLACEHOLDER_PAGE}.js`), SHARED_ASYNC_PLACEHOLDER_JS)
+    fs.writeFileSync(path.join(asyncDir, `${SHARED_ASYNC_PLACEHOLDER_PAGE}${templExt}`), SHARED_ASYNC_PLACEHOLDER_TEMPL)
+    fs.writeFileSync(path.join(asyncDir, `${SHARED_ASYNC_PLACEHOLDER_PAGE}${configExt}`), SHARED_ASYNC_PLACEHOLDER_CONFIG)
 
     // 产物元数据 manifest：记录项目根安装的包版本及其来源，以及运行时协议版本。
     // 供宿主/接入方排查版本一致性（多业务包 + 宿主 provider 的 react 单例必须版本一致）。
@@ -782,7 +804,7 @@ function registerAsyncSubPackage (outputDir: string, configExt: string) {
   const key = appConfig.subpackages && !appConfig.subPackages ? 'subpackages' : 'subPackages'
   const subPackages = appConfig[key] || []
   if (!subPackages.some((s: any) => s.root === SHARED_ASYNC_ROOT)) {
-    subPackages.push({ root: SHARED_ASYNC_ROOT, pages: ['index'], independent: false })
+    subPackages.push({ root: SHARED_ASYNC_ROOT, pages: [SHARED_ASYNC_PLACEHOLDER_PAGE], independent: false })
   }
   appConfig[key] = subPackages
   addPreloadRule(appConfig)
