@@ -198,3 +198,45 @@ it.each([[false, false], [false, true], [true, false], [true, true]])('keeps no-
     scrollTo.mockRestore()
   }
 })
+
+it.each([
+  { scrollX: false, scrollY: true, attribute: 'scroll-left', value: '400', left: 0, top: 150 },
+  { scrollX: true, scrollY: false, attribute: 'scroll-top', value: '400', left: 250, top: 0 },
+  { scrollX: true, scrollY: true, attribute: 'scroll-left', value: '400', left: 400, top: 150 },
+  { scrollX: true, scrollY: true, attribute: 'scroll-top', value: '400', left: 250, top: 400 },
+  { scrollX: true, scrollY: true, attribute: 'scroll-left', value: '0', left: 250, top: 150 },
+  { scrollX: true, scrollY: true, attribute: 'scroll-top', value: 'invalid', left: 250, top: 150 },
+])('preserves anchor axes not changed by $attribute=$value (x=$scrollX, y=$scrollY)', async ({
+  scrollX, scrollY, attribute, value, left, top
+}) => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({
+    scrollX, scrollY, mpScrollIntoViewAlignment: 'start',
+  })
+  root.scrollLeft = 0
+  target.scrollIntoView = jest.fn(() => {
+    if (scrollX) root.scrollLeft = 250
+    if (scrollY) root.scrollTop = 150
+  })
+  try {
+    root.setAttribute('scroll-into-view', 'anchor')
+    root.setAttribute(attribute, value)
+    await page.waitForChanges()
+    expect([root.scrollLeft, root.scrollTop]).toEqual([left, top])
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it('gives an offset added after a controlled coordinate the final position', async () => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({ mpScrollIntoViewAlignment: 'start' })
+  try {
+    root.setAttribute('scroll-into-view', 'anchor')
+    root.setAttribute('scroll-top', '400')
+    root.setAttribute('scroll-into-view-offset', '20')
+    await page.waitForChanges()
+    expect(target.scrollIntoView).not.toHaveBeenCalled()
+    expect(root.scrollTop).toBe(170)
+  } finally {
+    scrollTo.mockRestore()
+  }
+})

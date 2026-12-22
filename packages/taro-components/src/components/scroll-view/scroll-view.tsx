@@ -40,8 +40,8 @@ function easeOutScroll (from: number, to: number, duration = 500, callback?, isC
 export class ScrollView implements ComponentInterface {
   private _scrollLeft = 0
   private _scrollTop = 0
-  private anchorUpdatePending = false
-  private coordinateAfterAnchor = false
+  // Coordinates written after the last queued anchor, before the batch is flushed.
+  private pendingAnchor?: { left?: number, top?: number }
   private verticalAnchorVersion = 0
   private horizontalAnchorVersion = 0
 
@@ -81,29 +81,27 @@ export class ScrollView implements ComponentInterface {
 
   @Watch('mpScrollLeft')
   watchScrollLeft (newVal) {
-    if (this.anchorUpdatePending) this.coordinateAfterAnchor = true
     const left = Number(newVal)
-    const { animated } = this
-
-    this.mpScrollToMethod({
-      left, animated
-    })
+    if (this.pendingAnchor && this.mpScrollIntoViewOffset == null && this.scrollX && Number.isFinite(left)) {
+      this.pendingAnchor.left = left
+      return
+    }
+    this.mpScrollToMethod({ left, animated: this.animated })
   }
 
   @Watch('mpScrollTop')
   watchScrollTop (newVal) {
-    if (this.anchorUpdatePending) this.coordinateAfterAnchor = true
     const top = Number(newVal)
-    const { animated } = this
-
-    this.mpScrollToMethod({
-      top, animated
-    })
+    if (this.pendingAnchor && this.mpScrollIntoViewOffset == null && this.scrollY && Number.isFinite(top)) {
+      this.pendingAnchor.top = top
+      return
+    }
+    this.mpScrollToMethod({ top, animated: this.animated })
   }
 
   @Watch('mpScrollIntoView')
   watchScrollIntoView () {
-    if (this.el.__taroLegacyScrollAnchor && this.mpScrollIntoViewOffset == null && !this.anchorUpdatePending) {
+    if (this.el.__taroLegacyScrollAnchor && this.mpScrollIntoViewOffset == null && !this.pendingAnchor) {
       this.mpScrollIntoViewMethod(this.mpScrollIntoView)
       return
     }
@@ -121,14 +119,32 @@ export class ScrollView implements ComponentInterface {
   }
 
   private scheduleAnchorUpdate () {
-    this.coordinateAfterAnchor = false
-    if (this.anchorUpdatePending) return
-    this.anchorUpdatePending = true
-    // React wrappers can set the anchor, offset and controlled coordinates in any order.
+    if (this.pendingAnchor) {
+      // A newer anchor (or an explicit offset) takes precedence over earlier writes.
+      const { left, top } = this.pendingAnchor
+      if (left !== undefined || top !== undefined) this.mpScrollToMethod({ left, top, animated: this.animated })
+      this.pendingAnchor = {}
+      return
+    }
+
+    this.pendingAnchor = {}
     Promise.resolve().then(() => {
-      this.anchorUpdatePending = false
-      if (this.coordinateAfterAnchor && this.mpScrollIntoViewOffset == null) return
-      if (this.el.isConnected) this.mpScrollIntoViewMethod(this.mpScrollIntoView)
+      const { left, top } = this.pendingAnchor!
+      this.pendingAnchor = undefined
+      if (!this.el.isConnected) return
+
+      const overrideX = left !== undefined && left !== this._scrollLeft
+      const overrideY = top !== undefined && top !== this._scrollTop
+      if (!overrideX && !overrideY) {
+        this.mpScrollIntoViewMethod(this.mpScrollIntoView)
+        return
+      }
+
+      // Native scrollIntoView may move both axes. Apply later coordinates last.
+      if ((this.scrollX && !overrideX) || (this.scrollY && !overrideY)) {
+        this.mpScrollIntoViewMethod(this.mpScrollIntoView)
+      }
+      this.mpScrollToMethod({ left, top, animated: this.animated })
     })
   }
 
