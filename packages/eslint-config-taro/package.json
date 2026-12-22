@@ -23,7 +23,7 @@
     "jsx"
   ],
   "engines": {
-    "node": ">= 18"
+    "node": "^18.18.0 || ^20.9.0 || >=21.1.0"
   },
   "dependencies": {
     "@babel/eslint-parser": "^7.24.1",
