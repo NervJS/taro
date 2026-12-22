@@ -1,12 +1,14 @@
 /**
- * 覆盖 reactMeta 的 globalThis 持久化隔离行为：
- * 1. 生产态应用间隔离（对应「同页独立应用不互相覆盖 React 实例」）。
- * 2. 开发态 HMR 跨 factory 重建持久（对应「单应用热更新后保留原 React/PageContext」）。
+ * 覆盖 reactMeta 在同页多份独立 runtime 之间的隔离。
+ *
+ * reactMeta 的持久化走 module.hot（webpack／rspack 的模块级 HMR 状态），
+ * 不同 bundle 的 module.hot 互不相通，因此各自的 reactMeta 天然隔离。
+ * 本测试在无 module.hot 的 Jest 环境（等价生产态／非 webpack）下，用两份
+ * 隔离的模块注册表模拟「同页两份独立 runtime」，断言二者互不覆盖。
  */
-const GLOBAL_KEY = '__taroReactMeta'
 const reactMetaPath = '../../packages/taro-framework-react/src/runtime/react-meta'
 
-function loadOneRuntime (env: 'production' | 'development', inject: (meta: any) => void) {
+function loadOneRuntime (inject: (meta: any) => void) {
   let meta: any
   jest.isolateModules(() => {
     const { reactMeta } = require(reactMetaPath)
@@ -16,22 +18,13 @@ function loadOneRuntime (env: 'production' | 'development', inject: (meta: any) 
   return () => meta
 }
 
-describe('reactMeta globalThis 持久化隔离', () => {
-  const prevEnv = process.env.NODE_ENV
-
-  afterEach(() => {
-    process.env.NODE_ENV = prevEnv
-    ;(globalThis as any)[GLOBAL_KEY] = undefined
-  })
-
-  test('生产态：同页两份独立 runtime 各自持有独立 reactMeta，互不覆盖', () => {
-    process.env.NODE_ENV = 'production'
-
-    const getA = loadOneRuntime('production', meta => {
+describe('reactMeta 多 runtime 隔离', () => {
+  test('同页两份独立 runtime 各自持有独立 reactMeta，互不覆盖', () => {
+    const getA = loadOneRuntime(meta => {
       meta.R = { app: 'A' }
       meta.PageContext = { app: 'A' }
     })
-    const getB = loadOneRuntime('production', meta => {
+    const getB = loadOneRuntime(meta => {
       meta.R = { app: 'B' }
       meta.PageContext = { app: 'B' }
     })
@@ -44,22 +37,5 @@ describe('reactMeta globalThis 持久化隔离', () => {
     expect(metaA.PageContext).toEqual({ app: 'A' })
     expect(metaB.R).toEqual({ app: 'B' })
     expect(metaB.PageContext).toEqual({ app: 'B' })
-  })
-
-  test('开发态：factory 重执行后复用 globalThis 中的 reactMeta，保留 R 与 PageContext', () => {
-    process.env.NODE_ENV = 'development'
-
-    const getA = loadOneRuntime('development', meta => {
-      meta.R = { app: 'A' }
-      meta.PageContext = { app: 'A' }
-    })
-    const getB = loadOneRuntime('development', () => {})
-
-    const metaA = getA()
-    const metaB = getB()
-
-    expect(metaB).toBe(metaA)
-    expect(metaB.R).toEqual({ app: 'A' })
-    expect(metaB.PageContext).toEqual({ app: 'A' })
   })
 })
