@@ -44,6 +44,12 @@ const SHARED_ASYNC_PLACEHOLDER_PAGE = 'placeholder'
 const SHARED_ASYNC_PLACEHOLDER_JS = "Page({ onLoad: function () { require('./index.js') } })\n"
 const SHARED_ASYNC_PLACEHOLDER_TEMPL = '<view/>\n'
 const SHARED_ASYNC_PLACEHOLDER_CONFIG = '{}\n'
+const LEGACY_SHARED_ASYNC_INDEX_TEMPL = '<view/>\n'
+const LEGACY_SHARED_ASYNC_INDEX_CONFIG = '{"usingComponents":{}}\n'
+
+function findBusinessAssetInAsyncRoot (businessAssets: ReadonlySet<string>): string | undefined {
+  return Array.from(businessAssets).find(asset => path.posix.normalize(asset).startsWith(`${SHARED_ASYNC_ROOT}/`))
+}
 
 function isGeneratedAsyncSubPackageDeclaration (sub: { root?: string, pages?: string[], independent?: boolean }): boolean {
   return Object.keys(sub).length === 3 &&
@@ -75,6 +81,17 @@ function assertAsyncProviderTargetAvailable (
       throw new Error(`[taro-shared] 共享运行时保留目录 "${SHARED_ASYNC_ROOT}" 已有业务 ${filename}，请修改分包 root。`)
     }
   }
+  // 仅迁移能确认由旧版生成器产出的同名模板/配置；归属不明时中止构建并提示清理。
+  const legacyIndexFiles: [string, string][] = [
+    [`index${templExt}`, LEGACY_SHARED_ASYNC_INDEX_TEMPL],
+    [`index${configExt}`, LEGACY_SHARED_ASYNC_INDEX_CONFIG],
+  ]
+  for (const [filename, legacyContent] of legacyIndexFiles) {
+    const filePath = path.join(asyncDir, filename)
+    if (fs.existsSync(filePath) && fs.readFileSync(filePath, 'utf8') !== legacyContent) {
+      throw new Error(`[taro-shared] 共享运行时保留目录 "${SHARED_ASYNC_ROOT}" 已有无法确认归属的 ${filename}，请先清理后再构建。`)
+    }
+  }
   const existingEntry = path.join(asyncDir, 'index.js')
   if (diskAppConfig) {
     let canReuseGeneratedDeclaration = fs.existsSync(existingEntry)
@@ -93,7 +110,7 @@ function assertAsyncProviderTargetAvailable (
     })
   }
   // 仅检查本轮业务产物，允许 watch 重建更新磁盘上的旧框架产物。
-  const asyncConflict = Array.from(businessAssets).find(asset => path.posix.normalize(asset).startsWith(`${SHARED_ASYNC_ROOT}/`))
+  const asyncConflict = findBusinessAssetInAsyncRoot(businessAssets)
   if (asyncConflict) {
     throw new Error(`[taro-shared] 业务产物 "${asyncConflict}" 占用了共享运行时保留目录 "${SHARED_ASYNC_ROOT}"。`)
   }
@@ -199,7 +216,12 @@ function cleanupGeneratedAsyncSubPackageConfig (outputDir: string, configExt: st
  * - 无归属标记（宿主手动放置、外部复制或旧版本无标记产物）时绝不删除目录也不改写 app.json，
  *   但检测到残留目录或声明时输出明确告警提示 clean build，避免静默保留。
  */
-function cleanupGeneratedAsyncProvider (appPath: string, outputDir: string, configExt: string) {
+function cleanupGeneratedAsyncProvider (
+  appPath: string,
+  outputDir: string,
+  configExt: string,
+  businessAssets: ReadonlySet<string>
+) {
   const projectId = computeProjectOwnerId(appPath, outputDir)
   const asyncDir = path.join(outputDir, SHARED_ASYNC_ROOT)
   const asyncDirExists = fs.existsSync(asyncDir)
@@ -214,6 +236,10 @@ function cleanupGeneratedAsyncProvider (appPath: string, outputDir: string, conf
   }
 
   if (asyncDirExists) {
+    const asyncConflict = findBusinessAssetInAsyncRoot(businessAssets)
+    if (asyncConflict) {
+      throw new Error(`[taro-shared] 业务产物 "${asyncConflict}" 占用了共享运行时保留目录 "${SHARED_ASYNC_ROOT}"，已中止清理以避免误删。`)
+    }
     if (!isOwnedAsyncDir(asyncDir, projectId)) {
       console.warn(`[taro-shared] 检测到 ${SHARED_ASYNC_ROOT}/ 非当前项目生成的异步核，已跳过清理以避免误删外部/宿主产物。`)
       return
@@ -555,6 +581,10 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
     // 因此 index.js 保持纯 JS 供业务 require.async('../shared-async-v1/index') 加载，
     // subPackages[].pages 注册独立占位页 placeholder（含 placeholder.js/wxml/json）。
     const asyncDir = path.join(outputDir, SHARED_ASYNC_ROOT)
+    for (const legacyFile of [`index${templExt}`, `index${configExt}`]) {
+      const legacyPath = path.join(asyncDir, legacyFile)
+      if (fs.existsSync(legacyPath)) fs.removeSync(legacyPath)
+    }
     fs.writeFileSync(path.join(asyncDir, 'index.js'), providerEntry)
     fs.writeFileSync(path.join(asyncDir, `${SHARED_ASYNC_PLACEHOLDER_PAGE}.js`), SHARED_ASYNC_PLACEHOLDER_JS)
     fs.writeFileSync(path.join(asyncDir, `${SHARED_ASYNC_PLACEHOLDER_PAGE}${templExt}`), SHARED_ASYNC_PLACEHOLDER_TEMPL)
@@ -572,7 +602,7 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
     if (config.sharedRuntimeEmitAsyncProvider === undefined) {
       console.warn(`[taro-shared] 已配置 sharedRuntimeAsyncRequest ("${asyncRequest}")，默认跳过产出 ${SHARED_ASYNC_ROOT}/（如需产出请设置 mini.sharedRuntimeEmitAsyncProvider: true）。`)
     }
-    cleanupGeneratedAsyncProvider(appPath, outputDir, configExt)
+    cleanupGeneratedAsyncProvider(appPath, outputDir, configExt, businessAssets)
   }
 }
 

@@ -42,7 +42,7 @@ function isJavaScriptModule (module: any): boolean {
   const moduleType = module?.type || ''
   const resource = getModuleResource(module)
   if (moduleType.startsWith('css') || REG_STYLE.test(resource)) return false
-  return REG_SCRIPTS.test(resource)
+  return REG_SCRIPTS.test(resource) || /\.cjs$/i.test(resource)
 }
 
 function isJsonModule (module: any): boolean {
