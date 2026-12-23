@@ -60,18 +60,73 @@ async function createOffsetFixture (props = {}) {
   const root = page.root!
   const target = root.querySelector<HTMLElement>('#anchor')!
   root.scrollTop = 0
-  root.getBoundingClientRect = () => ({ top: 0, height: 100 }) as DOMRect
+  root.scrollLeft = 0
+  root.getBoundingClientRect = () => ({ top: 0, left: 0, height: 100, width: 100 }) as DOMRect
   target.getBoundingClientRect = () => ({
-    top: 150 - root.scrollTop, left: 0, width: 20, height: 20,
+    top: 150 - root.scrollTop, left: 250 - root.scrollLeft, width: 20, height: 20,
   }) as DOMRect
   Object.defineProperties(root, {
-    clientTop: { value: 0 }, clientHeight: { value: 100 },
+    clientTop: { value: 0 },
+    clientHeight: { value: 100 },
+    clientLeft: { value: 0 },
+    clientWidth: { value: 100 },
   })
   target.scrollIntoView = jest.fn()
   const scrollTo = jest.spyOn(page.win.HTMLElement.prototype, 'scrollTo')
-    .mockImplementation((options: any) => { root.scrollTop = options.top })
+    .mockImplementation((options: any) => {
+      if (options.top !== undefined) root.scrollTop = options.top
+      if (options.left !== undefined) root.scrollLeft = options.left
+    })
   return { page, root, target, scrollTo }
 }
+
+it.each([
+  { axis: 'x', offset: 0, position: { left: 250 } },
+  { axis: 'y', offset: 20, position: { top: 170 } },
+])('reapplies the offset anchor after rendering the first scroll-$axis axis', async ({ axis, offset, position }) => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    scrollY: false, mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: offset, mpScrollIntoViewAlignment: 'start',
+  })
+  let scrollable = false
+  scrollTo.mockImplementation(() => { scrollable = root.classList.contains(`taro-scroll-view__scroll-${axis}`) })
+  try {
+    root.setAttribute(`scroll-${axis}`, 'true')
+    await page.waitForChanges()
+    expect(scrollTo).toHaveBeenCalledTimes(1)
+    expect(scrollTo).toHaveBeenCalledWith({ ...position, behavior: 'auto' })
+    expect(scrollable).toBe(true)
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it('coalesces axis changes with the final offset and alignment', async () => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'center',
+  })
+  try {
+    root.setAttribute('scroll-into-view-offset', '20')
+    root.setAttribute('scroll-x', 'true')
+    root.setAttribute('scroll-into-view-alignment', 'start')
+    await page.waitForChanges()
+    expect(scrollTo).toHaveBeenCalledTimes(1)
+    expect(scrollTo).toHaveBeenCalledWith({ left: 270, top: 170, behavior: 'auto' })
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it('does not reapply a native anchor when the scroll axes change without an offset', async () => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({ mpScrollIntoView: 'anchor' })
+  try {
+    root.setAttribute('scroll-x', 'true')
+    await page.waitForChanges()
+    expect(target.scrollIntoView).not.toHaveBeenCalled()
+    expect(scrollTo).not.toHaveBeenCalled()
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
 
 it.each([false, true])('coalesces anchor and offset updates regardless of write order (%s)', async offsetFirst => {
   const { page, root, target, scrollTo } = await createOffsetFixture({ mpScrollIntoViewAlignment: 'start' })

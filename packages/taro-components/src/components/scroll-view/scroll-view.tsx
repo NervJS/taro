@@ -42,6 +42,7 @@ export class ScrollView implements ComponentInterface {
   private _scrollTop = 0
   // Coordinates written after the last queued anchor, before the batch is flushed.
   private pendingAnchor?: { left?: number, top?: number }
+  private scrollAxesChanged = false
   private verticalAnchorVersion = 0
   private horizontalAnchorVersion = 0
 
@@ -113,6 +114,12 @@ export class ScrollView implements ComponentInterface {
     this.scheduleAnchorUpdate()
   }
 
+  @Watch('scrollX')
+  @Watch('scrollY')
+  watchScrollAxes () {
+    this.scrollAxesChanged = true
+  }
+
   @Watch('mpScrollIntoViewAlignment')
   watchScrollIntoViewAlignment () {
     if (this.mpScrollIntoViewOffset != null) this.scheduleAnchorUpdate()
@@ -132,6 +139,8 @@ export class ScrollView implements ComponentInterface {
       const { left, top } = this.pendingAnchor!
       this.pendingAnchor = undefined
       if (!this.el.isConnected) return
+      // Wait for the new overflow classes before measuring the scrollport.
+      if (this.scrollAxesChanged && this.mpScrollIntoViewOffset != null) return
 
       const overrideX = left !== undefined && left !== this._scrollLeft
       const overrideY = top !== undefined && top !== this._scrollTop
@@ -282,6 +291,10 @@ export class ScrollView implements ComponentInterface {
 
   componentDidRender () {
     handleStencilNodes(this.el)
+    if (this.scrollAxesChanged) {
+      this.scrollAxesChanged = false
+      if (this.mpScrollIntoViewOffset != null) this.scheduleAnchorUpdate()
+    }
   }
 
   render () {

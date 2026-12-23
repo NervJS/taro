@@ -162,7 +162,12 @@ function ScrollView (props: IProps) {
     if (pending) clearTimeout(pending.timer)
     pendingHiddenAnchorRef.current = null
   }
-  useEffect(() => cancelHiddenAnchor, [])
+  useEffect(() => () => {
+    cancelHiddenAnchor()
+    // StrictMode replays mount effects with the same refs after clearing the initial retry.
+    isInitializedRef.current = false
+    lastAppliedAnchorRef.current = null
+  }, [])
 
   useEffect(() => {
     const root = container.current as HTMLElement | null
@@ -201,6 +206,9 @@ function ScrollView (props: IProps) {
         id, props.scrollWithAnimation, !!props.scrollX, !!props.scrollY,
         props.scrollIntoViewAlignment, root, offset
       )
+      // A stationary anchor emits no scroll event to replace a cancelled animation's target.
+      _scrollTop.current = root.scrollTop
+      _scrollLeft.current = root.scrollLeft
       if (remember) lastAppliedAnchorRef.current = key
     }
     if (target.getClientRects().length === 0) {

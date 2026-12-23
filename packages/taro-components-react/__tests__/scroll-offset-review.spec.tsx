@@ -47,6 +47,47 @@ describe('controlled anchor scrolling', () => {
     expect(nativeScrollIntoView).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the visible native anchor and its initial retry in StrictMode', () => {
+    nativeScrollIntoView.mockImplementation(function () { this.parentElement.scrollTop = 150 })
+    const { container } = render(
+      <React.StrictMode>
+        <ScrollView scrollY scrollIntoView='anchor' scrollIntoViewAlignment='start' scrollTop={0} scrollWithAnimation={false}>
+          <div id='anchor' />
+        </ScrollView>
+      </React.StrictMode>
+    )
+    const root = container.firstElementChild!
+    jest.advanceTimersByTime(10)
+    expect(root.scrollTop).toBe(150)
+    // Layout changes during mount can move the target before the delayed retry.
+    root.scrollTop = 0
+    jest.advanceTimersByTime(590)
+    expect(root.scrollTop).toBe(150)
+  })
+
+  it('resumes controlled animation after a stationary anchor cancels the first frame', () => {
+    const view = (active: boolean, coordinate?: number) => (
+      <ScrollView scrollX scrollY scrollWithAnimation scrollTop={coordinate} scrollLeft={coordinate}
+        scrollIntoView={active ? 'anchor' : undefined} scrollIntoViewOffset={0} scrollIntoViewAlignment='nearest'
+      ><div id='anchor' /></ScrollView>
+    )
+    const { container, rerender } = render(view(false))
+    const root = container.firstElementChild!
+    Object.defineProperties(root, {
+      clientHeight: { value: 200 }, clientWidth: { value: 200 },
+    })
+    fireEvent.scroll(root)
+    rerender(view(false, 400))
+    jest.advanceTimersByTime(10)
+    rerender(view(true, 400))
+    expect(scrollTo).toHaveBeenCalledWith({ top: 0, left: 0, behavior: 'smooth' })
+    jest.advanceTimersByTime(600)
+    expect([root.scrollTop, root.scrollLeft]).toEqual([0, 0])
+    rerender(view(false, 400))
+    jest.advanceTimersByTime(600)
+    expect([root.scrollTop, root.scrollLeft]).toEqual([400, 400])
+  })
+
   it('retries the initial native anchor after its ancestor becomes visible', () => {
     const view = (hidden: boolean) => (
       <div data-hidden={hidden} style={{ display: hidden ? 'none' : 'block' }}>
