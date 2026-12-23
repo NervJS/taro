@@ -22,14 +22,17 @@ jobs:
     name: Need Publish
     runs-on: ubuntu-latest
     outputs:
-      ABORT: ${{ env.ABORT }}
-    env:
-      ABORT: false
-      COMMIT_MESSAGE: ''
+      ABORT: ${{ steps.guard.outputs.ABORT }}
+      PUBLISH_TAG: ${{ steps.guard.outputs.PUBLISH_TAG }}
     steps:
       # Setup
       - name: Checkout
         uses: actions/checkout@v5
+      - name: Setup Node 24
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
 
       # Log meta
       - name: GITHUB CONTEXT
@@ -45,34 +48,24 @@ jobs:
       - name: Show commit message
         run: echo "$COMMIT_MESSAGE"
 
-      - name: Determine if should abort publish
-        run: |
-          ABORT=false
-
-          if [[ "${{ env.COMMIT_MESSAGE }}" == *"--skip"* ]]; then
-            echo "Found --skip flag, aborting publish"
-            ABORT=true
-          elif [[ "${{ env.COMMIT_MESSAGE }}" != "chore(release):"* ]]; then
-            echo "Not a release commit"
-            ABORT=${{ !env.MOCK_PUBLISH }}
-          elif [[ "${{ github.event_name }}" == "push" && "${{ env.COMMIT_MESSAGE }}" != *"--tag="* ]]; then
-            echo "Push event without tag"
-            ABORT=${{ !env.MOCK_PUBLISH }}
-          fi
-
-          echo "ABORT=$ABORT" >> $GITHUB_ENV
-          echo "Final ABORT value: $ABORT"
+      - name: Test release tag policy
+        run: node --test scripts/__tests__/check-publish-tag.test.js
+      - name: Validate release tag
+        id: guard
+        env:
+          PR_MERGED: ${{ github.event.pull_request.merged }}
+        run: node scripts/check-publish-tag.js
 
   build-rust-binding:
     name: Build Rust Binding
     needs: [need-publish]
-    if: needs.need-publish.outputs.ABORT != 'true'
+    if: needs.need-publish.outputs.ABORT == 'false' && needs.need-publish.outputs.PUBLISH_TAG != ''
     uses: ./.github/workflows/build-rust-binding.yml
 
   build-rust-wasm:
     name: Build Rust WASM
     needs: [need-publish]
-    if: needs.need-publish.outputs.ABORT != 'true'
+    if: needs.need-publish.outputs.ABORT == 'false' && needs.need-publish.outputs.PUBLISH_TAG != ''
     uses: ./.github/workflows/build-rust-wasm.yml
 
   publish:
@@ -84,16 +77,17 @@ jobs:
     name: Publish
     runs-on: ubuntu-24.04
     needs: [need-publish, build-rust-binding, build-rust-wasm]
-    if: needs.need-publish.outputs.ABORT != 'true'
+    if: needs.need-publish.outputs.ABORT == 'false' && needs.need-publish.outputs.PUBLISH_TAG != ''
     env:
       CURRENT_VERSION: ''
-      PUBLISH_PARAMS: ''
     steps:
       # Setup
       - name: Checkout
         uses: actions/checkout@v5
         with:
           ref: ${{ github.ref_name }}
+      - name: Verify checked-out release commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
@@ -123,19 +117,6 @@ jobs:
         run: |
           COMMIT_MESSAGE=$(git log --format=%s -n 1)
           echo "COMMIT_MESSAGE=${COMMIT_MESSAGE}" >> $GITHUB_ENV
-
-      # ------------------ If event is push -------------
-
-      # Get & check npm publish
-      - name: Get publish params
-        if: github.event_name == 'push'
-        run: |
-          PUBLISH_PARAMS=`echo $COMMIT_MESSAGE | grep -oE "^chore\(release\): publish \S*\s(.*)" | cut -d " " -f 4-`
-          echo "PUBLISH_PARAMS=${PUBLISH_PARAMS}" >> $GITHUB_ENV
-
-      - name: Show publish params
-        if: github.event_name == 'push'
-        run: echo "Publish pushing provide parameter [$PUBLISH_PARAMS]."
 
       # Define ${CURRENT_VERSION}
       - name: Set Current Version
@@ -395,12 +376,9 @@ jobs:
       - name: Publish
         if: env.MOCK_PUBLISH != 'true'
         run: |
-          if [ '${{ github.event_name }}' == 'pull_request' ] ; then
-            pnpm publish --registry=https://registry.npmjs.org/ --publish-branch=${{ github.ref_name }} -r
-          elif [ '${{ github.event_name }}' == 'push' ] ; then
-            pnpm publish --registry=https://registry.npmjs.org/ --publish-branch=${{ github.ref_name }} -r ${{ env.PUBLISH_PARAMS }}
-          fi
+          pnpm publish --registry=https://registry.npmjs.org/ --publish-branch="$GITHUB_REF_NAME" -r --tag="${PUBLISH_TAG:?Missing validated release tag}"
         env:
+          PUBLISH_TAG: ${{ needs.need-publish.outputs.PUBLISH_TAG }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
