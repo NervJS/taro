@@ -100,7 +100,9 @@ export default class TaroNormalModulesPlugin {
             const attrs = componentConfig.thirdPartyComponents.get(key)
             if (!attrs) continue
 
-            module.collectProps[key].split('|').forEach(item => attrs.add(item))
+            module.collectProps[key].split('|').forEach(item => {
+              if (item) attrs.add(item)
+            })
           }
         }
       })

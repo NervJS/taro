@@ -67,4 +67,31 @@ describe('cached third-party component props', () => {
     const props = [...componentConfig.thirdPartyComponents.get('iconfont')!].sort()
     expect(props).toEqual(['color', 'name', 'size', 'style'])
   })
+
+  test('does not add an empty attribute name for a component with no props', () => {
+    // 首次解析的组件只有 id 时，collectProps 为空字符串，不应产生空属性名
+    const module = createModule()
+    module.collectProps = { iconfont: '' }
+
+    let onCompilation: any
+    const compiler = { hooks: { compilation: { tap: (_name, fn) => { onCompilation = fn } } } }
+    const onParseCreateElement = (name: string, config: typeof componentConfig) => {
+      config.thirdPartyComponents.set(name, new Set())
+    }
+    new TaroNormalModulesPlugin(onParseCreateElement).apply(compiler as any)
+
+    let onFinishModules: any
+    const compilation = { hooks: { finishModules: { tap: (_name, fn) => { onFinishModules = fn } } } }
+    const normalModuleFactory = {
+      hooks: {
+        createModule: { tapPromise: () => {} },
+        parser: { for: () => ({ tap: () => {} }) }
+      }
+    }
+    onCompilation(compilation, { normalModuleFactory })
+    elementNameSet.add('iconfont')
+    onFinishModules(new Set([module]))
+
+    expect([...componentConfig.thirdPartyComponents.get('iconfont')!]).toEqual([])
+  })
 })
