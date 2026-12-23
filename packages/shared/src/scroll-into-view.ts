@@ -6,6 +6,9 @@ export function scrollIntoViewWithOffset (
     offset: number
     scrollX: boolean
     scrollY: boolean
+    // A later controlled coordinate can replace either axis of the same smooth scroll.
+    top?: number
+    left?: number
     alignment?: ScrollLogicalPosition
     behavior: ScrollBehavior
   }
@@ -60,7 +63,7 @@ export function scrollIntoViewWithOffset (
     const bottom = scrollPadding(css?.scrollPaddingBottom, container.clientHeight)
     const marginStart = margin(targetStyle?.scrollMarginTop)
     const marginEnd = margin(targetStyle?.scrollMarginBottom)
-    position.top = container.scrollTop + delta(
+    position.top = options.top ?? container.scrollTop + delta(
       (inner.top - outer.top) / (scaleY || 1) - container.clientTop - top - marginStart + offset,
       inner.height / (scaleY || 1) + marginStart + marginEnd, Math.max(0, container.clientHeight - top - bottom), alignment || 'center'
     )
@@ -74,7 +77,7 @@ export function scrollIntoViewWithOffset (
     const right = scrollPadding(css?.scrollPaddingRight, container.clientWidth)
     const marginStart = margin(targetStyle?.scrollMarginLeft)
     const marginEnd = margin(targetStyle?.scrollMarginRight)
-    position.left = container.scrollLeft + delta(
+    position.left = options.left ?? container.scrollLeft + delta(
       (inner.left - outer.left) / (scaleX || 1) - container.clientLeft - left - marginStart + offset,
       inner.width / (scaleX || 1) + marginStart + marginEnd, Math.max(0, container.clientWidth - left - right), inline
     )

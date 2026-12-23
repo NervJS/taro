@@ -240,6 +240,59 @@ describe('controlled anchor scrolling', () => {
     expect(container.firstElementChild!.scrollTop).toBe(400)
   })
 
+  it.each([
+    [undefined, 'scrollLeft'],
+    [undefined, 'scrollTop'],
+    [0, 'scrollLeft'],
+    [0, 'scrollTop'],
+  ] as const)('only applies the changed coordinate on the same anchor (offset=%s, axis=%s)', (offset, axis) => {
+    const view = (active: boolean, top: number, left: number) => (
+      <ScrollView scrollX scrollY scrollTop={top} scrollLeft={left} scrollWithAnimation={false}
+        scrollIntoView={active ? 'anchor' : undefined} scrollIntoViewOffset={offset} scrollIntoViewAlignment='start'
+      ><div id='anchor' /></ScrollView>
+    )
+    const { container, rerender } = render(view(false, 400, 500))
+    const root = container.firstElementChild!
+    root.firstElementChild!.getBoundingClientRect = () => ({
+      top: 150 - root.scrollTop, left: 250 - root.scrollLeft, width: 20, height: 20,
+    }) as DOMRect
+    nativeScrollIntoView.mockImplementation(() => {
+      root.scrollTop = 150
+      root.scrollLeft = 250
+    })
+    scrollTo.mockImplementation(({ top, left }) => {
+      root.scrollTop = top
+      root.scrollLeft = left
+    })
+    jest.advanceTimersByTime(10)
+    rerender(view(true, 400, 500))
+    expect([root.scrollTop, root.scrollLeft]).toEqual([150, 250])
+
+    const top = axis === 'scrollTop' ? 50 : 400
+    const left = axis === 'scrollLeft' ? 50 : 500
+    rerender(view(true, top, left))
+    jest.advanceTimersByTime(10)
+    expect([root.scrollTop, root.scrollLeft]).toEqual(axis === 'scrollTop' ? [50, 250] : [150, 50])
+
+    rerender(view(false, top, left))
+    jest.advanceTimersByTime(10)
+    expect([root.scrollTop, root.scrollLeft]).toEqual([top, left])
+  })
+
+  it('applies an existing coordinate when its axis is enabled on a native anchor', () => {
+    nativeScrollIntoView.mockImplementation(function () { this.parentElement.scrollTop = 150 })
+    const view = (scrollX: boolean) => (
+      <ScrollView scrollX={scrollX} scrollY scrollTop={400} scrollLeft={200} scrollWithAnimation={false} scrollIntoView='anchor'>
+        <div id='anchor' />
+      </ScrollView>
+    )
+    const { container, rerender } = render(view(false))
+    const root = container.firstElementChild!
+    rerender(view(true))
+    jest.advanceTimersByTime(600)
+    expect([root.scrollTop, root.scrollLeft]).toEqual([150, 200])
+  })
+
   it('falls back to controlled coordinates for an absent scoped anchor', () => {
     const { container } = render(
       <ScrollView scrollY scrollTop={300} scrollWithAnimation={false} scrollIntoView='missing' scrollIntoViewOffset={0} />

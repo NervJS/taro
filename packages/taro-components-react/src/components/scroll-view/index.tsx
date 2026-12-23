@@ -114,6 +114,12 @@ interface IProps extends React.HTMLAttributes<HTMLDivElement> {
   startOffset?: number
 }
 
+interface AppliedAnchor {
+  key: string
+  top?: number
+  left?: number
+}
+
 /** H5 等环境下 scrollTop 为整数，与带亚像素的受控值比较时允许该误差，避免反复 set scrollTop 与 scrollIntoView 打架 */
 const CONTROLLED_SCROLL_EPSILON = 0.5
 
@@ -124,7 +130,7 @@ function ScrollView (props: IProps) {
   const scrollEndTimerRef = useRef<NodeJS.Timeout | null>(null)
   const isScrollingRef = useRef<boolean>(false)
   const isInitializedRef = useRef<boolean>(false)
-  const lastAppliedAnchorRef = useRef<string | null>(null)
+  const lastAppliedAnchorRef = useRef<AppliedAnchor | null>(null)
   const pendingHiddenAnchorRef = useRef<{
     key: string
     timer: ReturnType<typeof setTimeout>
@@ -138,18 +144,18 @@ function ScrollView (props: IProps) {
     }
   }
 
-  const applyControlledScrollTopLeft = (p: IProps) => {
+  const applyControlledScrollTopLeft = (p: IProps, previous?: AppliedAnchor) => {
     const isAnimation = !!p.scrollWithAnimation
     const eps = CONTROLLED_SCROLL_EPSILON
     const version = controlledScrollVersionRef.current
     const isCurrent = () => controlledScrollVersionRef.current === version
-    if (p.scrollY && typeof p.scrollTop === 'number' &&
+    if (p.scrollY && typeof p.scrollTop === 'number' && p.scrollTop !== previous?.top &&
         (_scrollTop.current === null || Math.abs(p.scrollTop - _scrollTop.current) >= eps)) {
       setTimeout(() => {
         if (isCurrent()) scrollVertical(container, _scrollTop, p.scrollTop, isAnimation, isCurrent)
       }, 10)
     }
-    if (p.scrollX && typeof p.scrollLeft === 'number' &&
+    if (p.scrollX && typeof p.scrollLeft === 'number' && p.scrollLeft !== previous?.left &&
         (_scrollLeft.current === null || Math.abs(p.scrollLeft - _scrollLeft.current) >= eps)) {
       setTimeout(() => {
         if (isCurrent()) scrollHorizontal(container, _scrollLeft, p.scrollLeft, isAnimation, isCurrent)
@@ -194,8 +200,16 @@ function ScrollView (props: IProps) {
       id, offset, props.scrollIntoViewAlignment, props.scrollX, props.scrollY,
     ])
     if (pendingHiddenAnchorRef.current?.key !== key) cancelHiddenAnchor()
-    if (lastAppliedAnchorRef.current === key) {
-      applyControlledScrollTopLeft(props)
+    // An anchor can move both axes without changing either controlled prop.
+    const anchor = {
+      key,
+      top: props.scrollY ? props.scrollTop : undefined,
+      left: props.scrollX ? props.scrollLeft : undefined,
+    }
+    const previous = lastAppliedAnchorRef.current
+    if (previous?.key === key) {
+      lastAppliedAnchorRef.current = anchor
+      applyControlledScrollTopLeft(props, previous)
       return
     }
 
@@ -209,7 +223,7 @@ function ScrollView (props: IProps) {
       // A stationary anchor emits no scroll event to replace a cancelled animation's target.
       _scrollTop.current = root.scrollTop
       _scrollLeft.current = root.scrollLeft
-      if (remember) lastAppliedAnchorRef.current = key
+      if (remember) lastAppliedAnchorRef.current = anchor
     }
     if (target.getClientRects().length === 0) {
       // Keep the retry across coordinate-only updates and StrictMode effect replay.
