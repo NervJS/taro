@@ -1,7 +1,7 @@
 import { Current, getPageInstance, injectPageInstance } from '@tarojs/runtime'
 import { isArray, isFunction } from '@tarojs/shared'
 
-import { reactMeta } from './react-meta'
+import { getRouterContext, reactMeta } from './react-meta'
 import { HOOKS_APP_ID } from './utils'
 
 import type { AppInstance, Instance, PageLifeCycle, PageProps } from '@tarojs/runtime'
@@ -87,8 +87,12 @@ export const useTitleClick = createTaroHook('onTitleClick')
 /** Router */
 export const useReady = createTaroHook('onReady')
 export const useRouter = (dynamic = false) => {
+  if (dynamic) {
+    return Current.router
+  }
   const React = reactMeta.R
-  return dynamic ? Current.router : React.useMemo(() => Current.router, [])
+  const router = React.useContext(getRouterContext())
+  return React.useMemo(() => router ?? Current.router, [])
 }
 export const useTabItemTap = createTaroHook('onTabItemTap')
 

@@ -38,7 +38,7 @@
     <img src="https://img.shields.io/github/release-date/NervJS/taro" alt="GitHub Release Date">
   </a>
   <p>
-    <a href="https://github.com/NervJS/taro/blob/next/README.md">简体中文</a> | <a href="https://github.com/NervJS/taro/blob/next/README_EN.md">English</a>
+    <a href="./README.md">简体中文</a> | <a href="./README_EN.md">English</a>
   </p>
 </div>
 
@@ -117,8 +117,6 @@ Taro 非常欢迎社区开发者为 Taro 贡献代码，在贡献之前请先阅
 [给 Taro 提 ISSUE](https://nervjs.github.io/taro-issue-helper/)
 
 > 强烈推荐阅读 [《提问的智慧》](https://github.com/ryanhanwu/How-To-Ask-Questions-The-Smart-Way)、[《如何向开源社区提问题》](https://github.com/seajs/seajs/issues/545) 和 [《如何有效地报告 Bug》](http://www.chiark.greenend.org.uk/%7Esgtatham/bugs-cn.html)、[《如何向开源项目提交无法解答的问题》](https://zhuanlan.zhihu.com/p/25795393)，更好的问题更容易获得帮助。
-
-[![Let's fund issues in this repository](https://issuehunt.io/static/embed/issuehunt-button-v1.svg)](https://issuehunt.io/repos/128624453)
 
 ## 特别鸣谢
 

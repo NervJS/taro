@@ -6,12 +6,13 @@ import {
   isAliasPath,
   isEmptyObject,
   META_TYPE,
-  NODE_MODULES,
+  normalizePath,
   printLog,
   processTypeEnum,
   promoteRelativePath,
   readConfig,
   REG_NODE_MODULES,
+  REG_NODE_MODULES_DIR,
   REG_STYLE,
   replaceAliasPath,
   resolveMainFilePath,
@@ -42,8 +43,41 @@ export const baseCompName = 'comp'
 export const customWrapperName = 'custom-wrapper'
 export const STYLE_ISOLATION_APPLY_SHARED = 'apply-shared'
 export const STYLE_ISOLATION_SHARED = 'shared'
+export const CHILD_COMPILER_TAG = 'child'
 
 export type IndependentPackage = { pages: string[], components: string[] }
+
+export interface IIndependentChildEntry {
+  request: string
+  name: string
+  miniType: META_TYPE
+  options?: Record<string, any>
+}
+
+export interface IIndependentChildCompilerAdapters {
+  /** Whether to copy compiler.outputFileSystem onto childCompiler (true in webpack5, false in Rspack to prevent double-emit) */
+  setChildOutputFileSystem?: boolean
+  /** Whether to set output.path = `${output.path}/${name}` on childCompiler (true in webpack5, false in Rspack) */
+  setChildOutputPath?: boolean
+  /** Apply JsonpTemplatePlugin, optional NaturalChunkIdsPlugin, CssExtractPlugin, etc. */
+  applyChildBasePlugins: (childCompiler: any, compiler: any) => void
+  /** SplitChunksPlugin class */
+  SplitChunksPlugin: any
+  /** RuntimeChunkPlugin class */
+  RuntimeChunkPlugin: any
+  /** Look up and remove an entry from the main compilation's entry collection */
+  takeEntryForIndependent: (entryPath: string) => IIndependentChildEntry | undefined
+  /** Register an entry on the child compiler */
+  addChildEntry: (childCompiler: any, compiler: any, entry: IIndependentChildEntry) => void
+  /** Create LoadChunksPlugin for the child compiler */
+  createChildLoadChunksPlugin: (options: {
+    commonChunks: string[]
+    pages: Set<IComponent>
+    needAddCommon: string[]
+  }) => { apply: (compiler: any) => void }
+  /** Optional hook invoked after a child compiler finishes */
+  onChildCompiled?: (parentCompilation: any, childCompilation: any) => void
+}
 
 export interface MiniPluginHooks {
   /** 修改是否跳过根目录入口（comp/custom-wrapper）的生成 */
@@ -200,6 +234,8 @@ export abstract class BaseMiniPlugin<
   }
 
   public abstract getComponentConfig (): IComponentConfig
+
+  /** runner 自带的 comp / custom-wrapper 模板所在目录（构建产物中的绝对路径） */
   protected abstract getTemplateDir (): string
 
   protected getDefinePluginClass (compiler: any): any {
@@ -211,9 +247,12 @@ export abstract class BaseMiniPlugin<
   protected abstract createLoadChunksPlugin (): { apply: (compiler: any) => void }
   protected abstract addLoadChunksPlugin (compiler: any): void
 
-  protected shouldSkipIndependentPageInMainGenerate (_page: IComponent): boolean {
-    return false
+  protected shouldSkipIndependentPageInMainGenerate (page: IComponent): boolean {
+    return Boolean(this.getIndependentPackage(page.path))
   }
+
+  protected removeAppEntry (): void {}
+  protected onAfterBuildNativeRun (_compiler: any): void {}
 
   protected onSubPackageIndieCustomWrapperRoots (compilation: any, roots: Set<string>): void {
     compilation[subPackageIndieCustomWrapperRootsKey] = roots
@@ -291,7 +330,11 @@ export abstract class BaseMiniPlugin<
   protected onCompilation (_compilation: any, _normalModuleFactory: any, _compiler: any): void {}
 
   protected async onProcessAssetsAdditional (compilation: any, compiler: any) {
-    await this.generateMiniFiles(compilation, compiler)
+    if ((compilation as any).__tag === CHILD_COMPILER_TAG) {
+      await this.generateIndependentMiniFiles(compilation, compiler)
+    } else {
+      await this.generateMiniFiles(compilation, compiler)
+    }
   }
 
   protected applyExtraCompilerPlugins (_compiler: any): void {}
@@ -361,6 +404,9 @@ export abstract class BaseMiniPlugin<
         normalModuleFactory.hooks.afterResolve.tap(PLUGIN_NAME, (resolveData: any) => {
           this.hooks.afterResolveModule.call(resolveData)
         })
+        compilation.hooks?.finishModules?.tap(PLUGIN_NAME, (modules: any) => {
+          this.subPackageIndiePlugin?.collectResolvedRequestsFromModules(compilation, modules)
+        })
       }
 
       this.onCompilation(compilation, normalModuleFactory, compiler)
@@ -420,9 +466,13 @@ export abstract class BaseMiniPlugin<
     this.onBeforeRun()
 
     if (this.options.isBuildPlugin) {
+      this.pages.clear()
+      this.components.clear()
       this.getPluginFiles()
       this.getConfigFiles(compiler)
     } else {
+      this.components.clear()
+      this.independentPackages.clear()
       this.appConfig = await this.getAppConfig()
       this.getPages()
       this.getPagesConfig()
@@ -926,6 +976,18 @@ export abstract class BaseMiniPlugin<
 
       depComponents.forEach(item => {
         const componentPath = resolveMainFilePath(path.resolve(path.dirname(file.path), item.path))
+        // 路径里含 `node_modules` 的组件，产物路径来自 getComponentName()（`node_modules` 换成 `npm`，前面的目录保留），
+        // 所以引用直接指向实际的产物路径，否则页面找不到组件
+        if (
+          !this.options.skipProcessUsingComponents &&
+          (path.isAbsolute(item.path) || /^\.{1,2}[\\/]/.test(item.path)) &&
+          REG_NODE_MODULES.test(item.path) &&
+          fs.existsSync(componentPath)
+        ) {
+          // 和 generateConfigFile 里的 getConfigPath() 一样去掉最后的扩展名（如 index.weapp -> index），
+          // 引用才能对上生成的组件配置
+          fileConfig.usingComponents[item.name] = `/${this.getTargetFilePath(this.getComponentName(componentPath), '')}`
+        }
         if (fs.existsSync(componentPath) && !Array.from(this.components).some(c => c.path === componentPath)) {
           const componentName = this.getComponentName(componentPath)
           if (this.nativeComponents.has(componentName)) { return }
@@ -1046,16 +1108,30 @@ export abstract class BaseMiniPlugin<
     return filePath.replace(this.context, '').replace(/\\/g, '/').replace(/^\//, '')
   }
 
-  adjustConfigContent (config: Config) {
+  adjustConfigContent (config: Config, filePath?: string) {
     const { usingComponents } = config
     if (!usingComponents || this.options.skipProcessUsingComponents) { return }
 
     for (const [key, value] of Object.entries(usingComponents)) {
       const compPath = value instanceof Array ? value[0] : value
-      if (!compPath.includes(NODE_MODULES)) { return }
+      // 插件引用（如 `plugin://vendor/node_modules`）不是文件路径，保持原样
+      if (/^plugin(-private)?:\/\//.test(compPath)) continue
 
-      const match = compPath.replace(NODE_MODULES, 'npm').match(/npm.*/)
-      usingComponents[key] = match ? `${path.sep}${match[0]}` : compPath
+      // 只有完整的 `node_modules` 目录段才表示 npm 组件
+      const match = compPath.match(/(?:^|[\\/])node_modules([\\/].*)$/)
+      if (!match) continue
+
+      // 指向已收集组件的 `node_modules` 引用（例如 modifyMiniConfigs 钩子在组件收集之后加的）
+      // 和收集组件时一样指向实际的产物路径；没收集的组件（如只由 copy.patterns 复制）不会生成该产物，保留下面的 /npm 回退
+      if (filePath && (path.isAbsolute(compPath) || /^\.{1,2}[\\/]/.test(compPath))) {
+        const componentPath = resolveMainFilePath(path.resolve(path.dirname(filePath), compPath))
+        if (Array.from(this.components).some(component => component.path === componentPath)) {
+          usingComponents[key] = `/${this.getTargetFilePath(this.getComponentName(componentPath), '')}`
+          continue
+        }
+      }
+
+      usingComponents[key] = `/npm${normalizePath(match[1])}`
     }
   }
 
@@ -1242,7 +1318,7 @@ export abstract class BaseMiniPlugin<
       delete config[item]
     })
 
-    this.adjustConfigContent(config)
+    this.adjustConfigContent(config, filePath)
 
     compilation.assets[fileConfigName] = new RawSource(JSON.stringify(config))
   }
@@ -1462,6 +1538,209 @@ export abstract class BaseMiniPlugin<
     }
   }
 
+  compileIndependentPagesWith (
+    compiler: any,
+    compilation: any,
+    promises: Promise<null>[],
+    adapters: IIndependentChildCompilerAdapters
+  ) {
+    const independentPackages = this.independentPackages
+    if (!independentPackages.size) return
+
+    const PLUGIN_NAME = 'TaroMiniPlugin'
+    const DefinePlugin = this.getDefinePluginClass(compiler)
+
+    independentPackages.forEach(({ pages, components }, name) => {
+      const outputOptions: Record<string, any> = {
+        chunkLoadingGlobal: `subpackage_${name}`
+      }
+      if (adapters.setChildOutputPath !== false) {
+        outputOptions.path = `${compiler.options.output.path}/${name}`
+      }
+      const childCompiler = compilation.createChildCompiler(PLUGIN_NAME, outputOptions)
+      const compPath = this.getCompTemplatePath()
+      childCompiler.inputFileSystem = compiler.inputFileSystem
+      if (adapters.setChildOutputFileSystem !== false) {
+        childCompiler.outputFileSystem = compiler.outputFileSystem
+      }
+      childCompiler.context = compiler.context
+
+      adapters.applyChildBasePlugins(childCompiler, compiler)
+
+      const constantsReplaceList = this.isWeappSubPackageIndieEnabled()
+        ? {
+          ...this.options.constantsReplaceList,
+          TARO_FORCE_CUSTOM_WRAPPER: JSON.stringify(this.computeForceCustomWrapperForIndieRoot(pages))
+        }
+        : this.options.constantsReplaceList
+      new DefinePlugin(constantsReplaceList).apply(childCompiler)
+
+      if (compiler.options.optimization) {
+        const nodeModulesDirRegx = new RegExp(REG_NODE_MODULES_DIR)
+        const templateDir = this.getTemplateDir()
+        new adapters.SplitChunksPlugin({
+          chunks: 'all',
+          maxInitialRequests: Infinity,
+          minSize: 0,
+          cacheGroups: {
+            common: {
+              name: `${name}/common`,
+              minChunks: 2,
+              priority: 1
+            },
+            vendors: {
+              name: `${name}/vendors`,
+              minChunks: 1,
+              test: (module: any) => {
+                const resource = module?.resource || ''
+                return Boolean(
+                  resource &&
+                  nodeModulesDirRegx.test(resource) &&
+                  resource.indexOf(compPath) < 0 &&
+                  !resource.startsWith(templateDir)
+                )
+              },
+              priority: 10
+            }
+          }
+        }).apply(childCompiler)
+        new adapters.RuntimeChunkPlugin({
+          name: `${name}/runtime`
+        }).apply(childCompiler)
+      }
+
+      const childPages = new Set<IComponent>()
+      pages.forEach(pagePath => {
+        const entry = adapters.takeEntryForIndependent(pagePath)
+        if (entry) {
+          adapters.addChildEntry(childCompiler, compiler, entry)
+        }
+        this.pages.forEach(item => {
+          if (item.path === pagePath) {
+            childPages.add(item)
+          }
+        })
+      })
+      components.forEach(componentPath => {
+        const entry = adapters.takeEntryForIndependent(componentPath)
+        if (entry) {
+          adapters.addChildEntry(childCompiler, compiler, entry)
+        }
+      })
+
+      adapters.createChildLoadChunksPlugin({
+        commonChunks: [`${name}/runtime`, `${name}/vendors`, `${name}/common`],
+        pages: childPages,
+        needAddCommon: [`${name}/comp`, `${name}/custom-wrapper`]
+      }).apply(childCompiler)
+
+      adapters.addChildEntry(childCompiler, compiler, {
+        request: this.getCompTemplatePath(),
+        name: `${name}/comp`,
+        miniType: META_TYPE.STATIC
+      })
+      adapters.addChildEntry(childCompiler, compiler, {
+        request: this.getCustomWrapperTemplatePath(),
+        name: `${name}/custom-wrapper`,
+        miniType: META_TYPE.STATIC
+      })
+
+      childCompiler.hooks.compilation.tap(PLUGIN_NAME, (childCompilation: any) => {
+        childCompilation.__name = name
+        childCompilation.__tag = CHILD_COMPILER_TAG
+      })
+
+      promises.push(new Promise<null>((resolve, reject) => {
+        childCompiler.runAsChild((err: any, _entries: any, childCompilation: any) => {
+          if (err) {
+            return reject(err)
+          }
+          if (childCompilation) {
+            adapters.onChildCompiled?.(compilation, childCompilation)
+          }
+          resolve(null)
+        })
+      }).catch(err => {
+        // eslint-disable-next-line no-console
+        console.log(err)
+        return null
+      }))
+    })
+  }
+
+  /** 生成小程序独立分包的相关文件 */
+  async generateIndependentMiniFiles (compilation: any, compiler: any) {
+    const { template, sourceDir } = this.options
+    const componentConfig = this.getComponentConfig()
+    const baseTemplateName = 'base'
+    const isUsingCustomWrapper = componentConfig.thirdPartyComponents.has('custom-wrapper')
+    const childName = compilation.__name
+    this.independentPackages.forEach((_pages, name) => {
+      if (name !== childName) return
+
+      this.generateTemplateFile(compilation, compiler, `${name}/${baseTemplateName}`, template.buildTemplate, componentConfig)
+      if (!template.isSupportRecursive) {
+        const compConfig = {
+          component: true,
+          styleIsolation: STYLE_ISOLATION_APPLY_SHARED,
+          usingComponents: {
+            [baseCompName]: `./${baseCompName}`
+          }
+        } as Config & { component?: boolean, usingComponents: Record<string, string> }
+        if (!this.isWeappSubPackageIndieEnabled() || isUsingCustomWrapper) {
+          compConfig.usingComponents[customWrapperName] = `./${customWrapperName}`
+        }
+        this.generateConfigFile(compilation, compiler, `${name}/${baseCompName}`, compConfig)
+        this.generateTemplateFile(compilation, compiler, `${name}/${baseCompName}`, template.buildBaseComponentTemplate, this.options.fileType.templ)
+      }
+      this.generateConfigFile(compilation, compiler, `${name}/${customWrapperName}`, {
+        component: true,
+        styleIsolation: STYLE_ISOLATION_APPLY_SHARED,
+        usingComponents: {
+          [customWrapperName]: `./${customWrapperName}`
+        }
+      })
+      this.generateTemplateFile(compilation, compiler, `${name}/${customWrapperName}`, template.buildCustomComponentTemplate, this.options.fileType.templ)
+      this.generateXSFile(compilation, compiler, `${name}/utils`)
+    })
+
+    this.pages.forEach(page => {
+      let importBaseTemplatePath = promoteRelativePath(path.relative(page.path, path.join(sourceDir, this.getTemplatePath(baseTemplateName))))
+      const config = this.filesConfig[this.getConfigFilePath(page.name)]
+      let isIndependent = false
+      let independentName = ''
+      this.independentPackages.forEach(({ pages }, name) => {
+        if (pages.includes(page.path) && name === childName) {
+          isIndependent = true
+          independentName = name
+          importBaseTemplatePath = promoteRelativePath(path.relative(page.path, path.join(sourceDir, name, this.getTemplatePath(baseTemplateName))))
+        }
+      })
+
+      if (!isIndependent) return
+
+      if (!page.isNative) {
+        this.generateTemplateFile(compilation, compiler, page.path, template.buildPageTemplate, importBaseTemplatePath, config)
+      }
+
+      if (config) {
+        const importBaseCompPath = promoteRelativePath(path.relative(page.path, path.join(sourceDir, independentName, this.getTargetFilePath(baseCompName, ''))))
+        const importCustomWrapperPath = promoteRelativePath(path.relative(page.path, path.join(sourceDir, independentName, this.getTargetFilePath(customWrapperName, ''))))
+        config.content.usingComponents = {
+          ...config.content.usingComponents
+        }
+
+        if (isUsingCustomWrapper) {
+          config.content.usingComponents[customWrapperName] = importCustomWrapperPath
+        }
+        if (!template.isSupportRecursive && !page.isNative) {
+          config.content.usingComponents[baseCompName] = importBaseCompPath
+        }
+        this.generateConfigFile(compilation, compiler, page.path, config.content)
+      }
+    })
+  }
+
   addTabBarFilesToDependencies (compilation: any) {
     const { fileDependencies, missingDependencies } = compilation
     this.tabBarIcons.forEach(icon => {
@@ -1473,6 +1752,59 @@ export abstract class BaseMiniPlugin<
       }
     })
   }
+}
+
+type Constructor<T = Record<string, any>> = new (...args: any[]) => T
+
+export function createBuildNativePluginClass<TBase extends Constructor<BaseMiniPlugin<any, any>>> (
+  Base: TBase
+): TBase {
+  const BaseClass: new (...args: any[]) => any = Base
+
+  class BaseBuildNativePlugin extends BaseClass {
+    pageLoaderName = '@tarojs/taro-loader/lib/native-component'
+
+    apply (compiler: any) {
+      super.apply(compiler)
+      this.addLoadChunksPlugin(compiler)
+    }
+
+    async run (compiler: any) {
+      this.onBeforeRun()
+      this.appConfig = await this.getAppConfig()
+      this.getPages()
+      this.getPagesConfig()
+      this.getConfigFiles(compiler)
+      this.addEntries()
+      this.onAfterBuildNativeRun(compiler)
+    }
+
+    getPages () {
+      collectBuildNativePages(this as any)
+    }
+
+    addEntries () {
+      super.addEntries()
+      this.removeAppEntry()
+    }
+
+    generateConfigFile (compilation: any, compiler: any, filePath: string, config: Config & { component?: boolean }) {
+      if (filePath === this.appEntry) return
+      super.generateConfigFile(compilation, compiler, filePath, config)
+    }
+
+    injectCommonStyles ({ assets }: any, compiler: any) {
+      injectNativeComponentCommonStyles({
+        assets,
+        sources: this.getSources(compiler),
+        pages: this.pages,
+        commonChunks: this.options.commonChunks,
+        styleExt: this.options.fileType.style
+      })
+    }
+  }
+
+  return BaseBuildNativePlugin as unknown as TBase
 }
 
 export function collectBuildNativePages (plugin: BaseMiniPlugin) {

@@ -59,7 +59,8 @@ export const getVideoInfo: typeof Taro.getVideoInfo = async function (options) {
 
     video.onloadedmetadata = () => {
       clearListeners()
-      res.duration = video.duration
+      const { duration } = video
+      res.duration = duration
       res.height = video.videoHeight
       res.width = video.videoWidth
 
@@ -70,8 +71,8 @@ export const getVideoInfo: typeof Taro.getVideoInfo = async function (options) {
           }
           const blob = await response.blob()
           res.type = blob.type
-          res.size = blob.size
-          res.bitrate = blob.size / video.duration
+          res.size = blob.size / 1000
+          res.bitrate = duration > 0 ? res.size * 8 / duration : 0
 
           handle.success(res, { resolve, reject })
         })

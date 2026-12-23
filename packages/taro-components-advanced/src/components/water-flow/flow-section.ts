@@ -1,4 +1,7 @@
+import './style/flow-section.css'
+
 import { View } from '@tarojs/components'
+import classNames from 'classnames'
 import {
   type CSSProperties,
   type PropsWithChildren,
@@ -10,6 +13,7 @@ import {
 import { FlowItemContainer } from './flow-item'
 import { Section } from './section'
 import { useObservedAttr } from './use-observed-attr'
+import { isH5 } from './utils'
 
 import type { FlowSectionProps } from './interface'
 
@@ -33,14 +37,15 @@ export function FlowSection({
   const height$ = useObservedAttr(section, 'height')
   const renderRange$ = useObservedAttr(section, 'renderRange')
   const scrollTop$ = useObservedAttr(section, 'scrollTop')
+  const useColumnGapClass = isH5 && !(style && ('gap' in style || 'columnGap' in style))
 
   const sectionStyle: CSSProperties = useMemo(() => {
     const baseStyle: CSSProperties = {
-      display: 'flex',
-      flexDirection: 'row',
+      ...(useColumnGapClass
+        ? { '--taro-water-flow-column-gap': `${columnGap}px` }
+        : { display: 'flex', flexDirection: 'row', gap: columnGap }),
       width: '100%',
       height: height$,
-      gap: columnGap,
       visibility: layouted$ ? 'visible' : 'hidden',
       ...style,
     }
@@ -56,7 +61,7 @@ export function FlowSection({
       transform: `translate3d(0px, ${scrollTop$}px, 0px)`,
       left: 0,
     }
-  }, [height$, style, layouted$, scrollTop$, columnGap])
+  }, [height$, style, layouted$, scrollTop$, columnGap, useColumnGapClass])
 
   const columns = useMemo(() => {
     const childNodes = Children.toArray(children)
@@ -111,7 +116,11 @@ export function FlowSection({
 
   return createElement(
     View,
-    { style: sectionStyle, className, id: id ?? section.id },
+    {
+      style: sectionStyle,
+      className: useColumnGapClass ? classNames('taro-water-flow-section', className) : className,
+      id: id ?? section.id,
+    },
     columns
   )
 }
