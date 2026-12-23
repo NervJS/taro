@@ -32,6 +32,105 @@ jobs:
     name: Build Rust WASM
     uses: ./.github/workflows/build-rust-wasm.yml
 
+  node-version-policy:
+    name: Node.js Version Policy & Tarball Gate
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.0.0
+      - name: Prepare Node 18.20.8 (unsupported)
+        uses: actions/setup-node@v6
+        with:
+          node-version: '18.20.8'
+      - name: Record Node 18.20.8 path
+        shell: bash
+        run: echo "NODE_18_20_8=$(which node)" >> "$GITHUB_ENV"
+      - name: Prepare Node 20.18.3 (transitional)
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20.18.3'
+      - name: Record Node 20.18.3 path
+        shell: bash
+        run: echo "NODE_20_18_3=$(which node)" >> "$GITHUB_ENV"
+      - name: Prepare Node 20.19.0 (core floor)
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20.19.0'
+      - name: Record Node 20.19.0 path
+        shell: bash
+        run: echo "NODE_20_19_0=$(which node)" >> "$GITHUB_ENV"
+      - name: Prepare Node 22.12.0 (22.x floor)
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22.12.0'
+      - name: Record Node 22.12.0 path
+        shell: bash
+        run: echo "NODE_22_12_0=$(which node)" >> "$GITHUB_ENV"
+      - name: Setup Node.js 24.x (recommended)
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24.x'
+          cache: 'pnpm'
+      - name: Record Node 24 path
+        shell: bash
+        run: echo "NODE_24=$(which node)" >> "$GITHUB_ENV"
+      - name: Install dependencies
+        run: pnpm -r install --frozen-lockfile
+      - name: Verify engines.node consistency (D01/D02)
+        shell: bash
+        run: |
+          mkdir -p /tmp/node-policy-reports
+          node scripts/check-node-engines.js --self-test
+          node scripts/check-node-engines.js --mode=check --expected "^20.19.0 || >=22.12.0" --json /tmp/node-policy-reports/engines-check.json
+      - name: Verify tarball validator self-test (D06)
+        shell: bash
+        run: node scripts/verify-node-tarball.js --self-test
+      - name: Build CLI workspace dependencies
+        run: pnpm --filter-prod '@tarojs/service...' run build
+      - name: Run @tarojs/cli Node version & entry unit tests (D03/D04/D07)
+        shell: bash
+        run: pnpm --filter @tarojs/cli test -- node-version.spec.ts node-version-integration.spec.ts cli.spec.ts project.spec.ts
+      - name: Build & pack @tarojs/cli tarball (D06)
+        shell: bash
+        run: |
+          pnpm --filter @tarojs/cli build
+          mkdir -p /tmp/node-policy-tgz
+          (cd packages/taro-cli && pnpm pack --pack-destination /tmp/node-policy-tgz)
+          CLI_TGZ=$(ls /tmp/node-policy-tgz/tarojs-cli-*.tgz | head -n 1)
+          CLI_VER=$(node -p 'require("./packages/taro-cli/package.json").version')
+          echo "CLI_TGZ=$CLI_TGZ" >> "$GITHUB_ENV"
+          echo "CLI_VER=$CLI_VER" >> "$GITHUB_ENV"
+      - name: Audit @tarojs/cli tarball (D06)
+        shell: bash
+        run: |
+          node scripts/verify-node-tarball.js audit-tgz \
+            --cli-tgz "$CLI_TGZ" \
+            --expected-version "$CLI_VER" \
+            --report /tmp/node-policy-reports/audit-tgz.json
+      - name: Verify clean consumer across Node 18/20.18/20.19/22.12/24 (D04/D07)
+        shell: bash
+        run: |
+          node scripts/verify-node-tarball.js verify-consumer \
+            --cli-tgz "$CLI_TGZ" \
+            --expected-version "$CLI_VER" \
+            --node "$NODE_18_20_8" \
+            --node "$NODE_20_18_3" \
+            --node "$NODE_20_19_0" \
+            --node "$NODE_22_12_0" \
+            --node "$NODE_24" \
+            --with-pnpm \
+            --report /tmp/node-policy-reports/verify-consumer.json
+      - name: Upload Node version policy reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: node-version-policy-reports
+          path: /tmp/node-policy-reports
+
   nodejs-testing:
     name: Testing on Node.js ${{ matrix.node-version }} (${{ matrix.host }})
     needs:
@@ -77,6 +176,8 @@ jobs:
           pnpm -v
       - name: Install dependencies
         run: pnpm -r install --frozen-lockfile
+      - name: Verify engines.node consistency (D01/D02)
+        run: node scripts/check-node-engines.js --mode=check --expected "^20.19.0 || >=22.12.0"
       - name: Lint
         run: pnpm lint
       - name: Download artifact bindings-${{ matrix.target }}
