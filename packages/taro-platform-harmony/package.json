@@ -31,6 +31,9 @@
   "bugs": {
     "url": "https://gitee.com/openharmony-sig/taro/issues"
   },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "dependencies": {
     "@tarojs/components": "workspace:*",
     "@tarojs/helper": "workspace:*",
