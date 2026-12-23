@@ -1,0 +1,21 @@
+packages/taro-runner-utils/src/bundler/asyncSubPackagePlugin.ts
+  s_b98ee2bc271dc5::t_d653462a2b1d4e 45
+packages/taro-webpack5-runner/src/shared-runtime/build-shared-runtime.ts
+  s_b98ee2bc271dc5::t_7ee882be2e7591 47-52,84-94,113,219-224,239-242,584-587,605
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "39c00d6c10eb4d63c58e62cac90834b2ba331018",
+  "prompts": {},
+  "sessions": {
+    "s_b98ee2bc271dc5": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2a27e-9656-7d50-856a-b897994f5b42",
+        "model": "DeepSeek-V4.1-Flash-1214-Local-joybuilder"
+      },
+      "human_author": "sammyfeng <sammyfeng0530@outlook.com>"
+    }
+  }
+}
