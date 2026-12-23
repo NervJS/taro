@@ -1,0 +1,135 @@
+const assert = require('node:assert/strict')
+const { execFileSync, spawnSync } = require('node:child_process')
+const fs = require('node:fs')
+const os = require('node:os')
+const path = require('node:path')
+const { test } = require('node:test')
+
+const root = path.resolve(__dirname, '..')
+const expectPath = execFileSync('which', ['expect'], { encoding: 'utf8' }).trim()
+const beta = '4.4.0-beta.7'
+const dummy = 'fixture-only'
+
+// Use a real PTY but never inherit the developer's PATH, home or credentials.
+function run (t, mode, { version = beta, code = dummy, args = ['--', code], har = true } = {}) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ohpm-test-')))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  const bin = path.join(dir, 'bin')
+  fs.mkdirSync(bin)
+  fs.mkdirSync(path.join(dir, 'scripts'))
+  fs.mkdirSync(path.join(dir, 'src/utils'), { recursive: true })
+  for (const name of ['src/utils/constant.ts', 'scripts/ohpm-publish.ts']) {
+    fs.copyFileSync(path.join(root, name), path.join(dir, name))
+  }
+  fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ version }))
+  const file = path.join(dir, 'static', '@taro-oh', 'library-' + version + '.har')
+  fs.mkdirSync(path.dirname(file), { recursive: true })
+  if (har) fs.writeFileSync(file, 'fixture')
+  fs.symlinkSync(process.execPath, path.join(bin, 'node'))
+  // Compress only Expect's timers, without adding a production test switch.
+  fs.writeFileSync(path.join(bin, 'expect'), `#!/usr/bin/env node
+const args = process.argv.slice(2)
+// Expect rounds to seconds. One-second deadlines can expire at a clock boundary.
+const deadlines = { 120: 3, 10: 2, 300: process.env.MODE === 'slow' ? 6 : 2 }
+const input = require('node:fs').readFileSync(0, 'utf8').replace(/set timeout ([0-9]+)/g, (_, seconds) =>
+  'set timeout ' + deadlines[seconds])
+const result = require('node:child_process').spawnSync(${JSON.stringify(expectPath)}, args, { input, stdio: ['pipe', 'inherit', 'inherit'] })
+process.exit(result.status ?? 1)
+`, { mode: 0o755 })
+  fs.writeFileSync(path.join(bin, 'ohpm'), `#!/usr/bin/env node
+const fs = require('node:fs')
+const { HOME, MODE, INPUT } = process.env
+const args = process.argv.slice(2)
+fs.appendFileSync(HOME + '/calls', JSON.stringify(args) + '\\n')
+if (MODE === 'missing') fs.renameSync(process.argv[1], process.argv[1] + '.disabled')
+if (args[0] === 'config') process.exit(MODE === 'config' ? 8 : 0)
+if (MODE === 'premature') process.exit(0)
+if (MODE === 'early') process.exit(17)
+if (MODE === 'signal') process.kill(process.pid, 'SIGTERM')
+if (MODE === 'silent') setInterval(() => {}, 500)
+else {
+  process.stdin.setRawMode(true)
+  const prompt = 'what is your passphrase of the private key: '
+  process.stdout.write(prompt.slice(0, 18))
+  setTimeout(() => process.stdout.write(prompt.slice(18)), 20)
+  process.stdin.on('data', chunk => {
+    if (chunk.toString() === INPUT) {
+      if (MODE !== 'no-mask') setTimeout(() => process.stdout.write('*'), 300)
+      return
+    }
+    if (chunk.toString() !== '\\r') process.exit(22)
+    if (MODE === 'repeat') return process.stdout.write(prompt)
+    if (MODE === 'stall') return
+    if (MODE === 'slow') return setTimeout(() => process.exit(0), 3500)
+    process.stderr.write(INPUT)
+    process.exit(MODE === 'failure' ? 23 : 0)
+  })
+}
+`, { mode: 0o755 })
+  const result = spawnSync(process.execPath, [
+    '-r', require.resolve('ts-node/register/transpile-only'), 'scripts/ohpm-publish.ts', ...args
+  ], {
+    cwd: dir,
+    env: {
+      HOME: dir,
+      PATH: bin,
+      MODE: mode,
+      INPUT: code,
+      TS_NODE_PROJECT: path.join(root, 'tsconfig.json')
+    },
+    encoding: 'utf8',
+    timeout: 10000
+  })
+  assert.ifError(result.error)
+  const log = result.stdout + result.stderr
+  const calls = path.join(dir, 'calls')
+  const commands = fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : []
+  return { status: result.status, commands, file, log }
+}
+
+for (const [mode, status] of [['early', 17], ['failure', 23], ['config', 8], ['signal', 1], ['repeat', 1], ['missing', 1], ['premature', 1]]) {
+  test('propagates ' + mode, t => {
+    const result = run(t, mode)
+    assert.equal(result.status, status, result.log)
+    assert.equal(result.commands.length, ['config', 'missing'].includes(mode) ? 1 : 2)
+    assert.ok(!result.log.includes(dummy))
+  })
+}
+
+for (const [mode, stage] of [['silent', 'prompt'], ['no-mask', 'input'], ['stall', 'completion']]) {
+  test('times out at ' + stage, t => {
+    const result = run(t, mode)
+    assert.equal(result.status, 124, result.log)
+    assert.match(result.log, new RegExp('timeout.*' + stage))
+    assert.ok(!result.log.includes(dummy))
+  })
+}
+
+test('allows a slow completion beyond the initial prompt deadline', t => {
+  const result = run(t, 'slow')
+  assert.equal(result.status, 0, result.log)
+  assert.equal(result.commands.length, 2)
+})
+
+test('preserves beta tag and passes special characters literally without logging them', t => {
+  const code = 'dummy$[x];"\\value'
+  const result = run(t, 'success', { code })
+  assert.equal(result.status, 0, result.log)
+  assert.deepEqual(result.commands[1], ['publish', '--publish_id', code, result.file, '--tag', 'beta'])
+  assert.ok(!result.log.includes('dummy'))
+})
+
+test('does not attach a tag to a stable version', t => {
+  const result = run(t, 'success', { version: '4.4.0' })
+  assert.equal(result.status, 0, result.log)
+  assert.deepEqual(result.commands[1], ['publish', '--publish_id', dummy, result.file])
+  assert.ok(!result.log.includes(dummy))
+})
+
+test('rejects missing arguments, control characters and missing HAR before invoking OHPM', t => {
+  for (const options of [{ args: [] }, { code: 'bad\ninput' }, { har: false }]) {
+    const result = run(t, 'success', options)
+    assert.equal(result.status, 1, result.log)
+    assert.deepEqual(result.commands, [])
+  }
+})
