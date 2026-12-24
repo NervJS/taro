@@ -153,6 +153,51 @@ describe('controlled anchor scrolling', () => {
     expect(root.scrollTop).toBe(150)
   })
 
+  it('does not measure an offset anchor that becomes hidden before initialization', () => {
+    const { container } = render(
+      <ScrollView scrollY scrollIntoView='anchor' scrollIntoViewOffset={20} scrollWithAnimation={false}>
+        <div id='anchor' />
+      </ScrollView>
+    )
+    const root = container.firstElementChild!
+    root.scrollTop = 300
+    jest.advanceTimersByTime(80)
+    root.firstElementChild!.setAttribute('data-hidden', 'true')
+    jest.advanceTimersByTime(500)
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(root.scrollTop).toBe(300)
+  })
+
+  it.each([undefined, 0, 20])('retries a new hidden anchor only on the untouched axis (offset=%s)', offset => {
+    const view = (active: boolean, top?: number) => (
+      <ScrollView scrollX scrollY scrollIntoView={active ? 'anchor' : undefined} scrollIntoViewOffset={offset}
+        scrollIntoViewAlignment='start' scrollWithAnimation={false} scrollTop={top}
+      ><div id='anchor' data-hidden='true' /></ScrollView>
+    )
+    const { container, rerender } = render(view(false))
+    const root = container.firstElementChild!
+    const target = root.firstElementChild!
+    target.getBoundingClientRect = () => ({
+      top: 150 - root.scrollTop, left: 250 - root.scrollLeft, width: 20, height: 20,
+    }) as DOMRect
+    nativeScrollIntoView.mockImplementation(() => {
+      root.scrollTop = 150
+      root.scrollLeft = 250
+    })
+    scrollTo.mockImplementation(({ top, left }) => {
+      if (top !== undefined) root.scrollTop = top
+      if (left !== undefined) root.scrollLeft = left
+    })
+    rerender(view(true))
+    jest.advanceTimersByTime(40)
+    rerender(view(true, 400))
+    jest.advanceTimersByTime(20)
+    expect(root.scrollTop).toBe(400)
+    target.removeAttribute('data-hidden')
+    jest.advanceTimersByTime(500)
+    expect([root.scrollLeft, root.scrollTop]).toEqual([250 + (offset ?? 0), 400])
+  })
+
   it('does not reapply an explicit anchor when only its animation preference changes', () => {
     const view = (animation: boolean, scrollTop?: number) => (
       <ScrollView scrollY scrollIntoView='anchor' scrollIntoViewOffset={0} scrollIntoViewAlignment='start'
@@ -248,6 +293,75 @@ describe('controlled anchor scrolling', () => {
     expect([root.scrollTop, root.scrollLeft]).toEqual([top, left])
     jest.advanceTimersByTime(500)
     expect([root.scrollTop, root.scrollLeft]).toEqual([top, left])
+  })
+
+  function mockResize () {
+    const observer = { observe: jest.fn(), unobserve: jest.fn(), disconnect: jest.fn() }
+    const resize = jest.spyOn(window, 'ResizeObserver').mockReturnValue(observer)
+    return () => resize.mock.calls[0][0]([], observer)
+  }
+
+  it('resumes an animation hidden past its original end time', () => {
+    const resize = mockResize()
+    const { container } = render(<ScrollView scrollY scrollTop={400} scrollWithAnimation />)
+    const root = container.firstElementChild!
+    let position = 0
+    Object.defineProperty(root, 'scrollTop', {
+      get: () => root.getClientRects().length ? position : 0,
+      set: next => { if (root.getClientRects().length) position = next },
+    })
+    jest.advanceTimersByTime(120)
+    expect(position).toBeGreaterThan(0)
+    expect(position).toBeLessThan(400)
+    container.dataset.hidden = 'true'
+    jest.advanceTimersByTime(650)
+    container.dataset.hidden = 'false'
+    resize()
+    jest.advanceTimersByTime(550)
+    expect(root.scrollTop).toBe(400)
+  })
+
+  it('keeps retrying hidden coordinates without ResizeObserver and stops on unmount', () => {
+    const originalObserver = window.ResizeObserver
+    Reflect.deleteProperty(window, 'ResizeObserver')
+    try {
+      const { container, rerender, unmount } = render(<ScrollView scrollY scrollTop={400} />)
+      container.dataset.hidden = 'true'
+      jest.advanceTimersByTime(1200)
+      container.dataset.hidden = 'false'
+      jest.advanceTimersByTime(500)
+      expect(container.firstElementChild!.scrollTop).toBe(400)
+      container.dataset.hidden = 'true'
+      rerender(<ScrollView scrollY scrollTop={200} />)
+      jest.advanceTimersByTime(20)
+      unmount()
+      expect(jest.getTimerCount()).toBe(0)
+    } finally {
+      window.ResizeObserver = originalObserver
+    }
+  })
+
+  it.each(['scrollX', 'scrollY'])('discards only the pending coordinate for disabled %s on resize', axis => {
+    const resize = mockResize()
+    const view = (value?: number, disabled?: string) => (
+      <ScrollView scrollX={disabled !== 'scrollX'} scrollY={disabled !== 'scrollY'} scrollIntoView='anchor'
+        scrollIntoViewOffset={20} scrollWithAnimation={false} scrollTop={value} scrollLeft={value}
+      ><div id='anchor' /></ScrollView>
+    )
+    const { container, rerender } = render(view())
+    const root = container.firstElementChild!
+    jest.advanceTimersByTime(500)
+    scrollTo.mockClear()
+    container.dataset.hidden = 'true'
+    rerender(view(400))
+    jest.advanceTimersByTime(20)
+    rerender(view(400, axis))
+    container.dataset.hidden = 'false'
+    resize()
+    jest.advanceTimersByTime(20)
+    expect([root.scrollLeft, root.scrollTop]).toEqual(axis === 'scrollX' ? [0, 400] : [400, 0])
+    jest.advanceTimersByTime(500)
+    expect(scrollTo).not.toHaveBeenCalled()
   })
 
   it.each([400, 0])('retains scrollTop=%d until a hidden scrollport has a layout box again', value => {
@@ -526,6 +640,25 @@ describe('controlled anchor scrolling', () => {
     rerender(view(true))
     jest.advanceTimersByTime(600)
     expect([root.scrollTop, root.scrollLeft]).toEqual([150, 200])
+  })
+
+  it.each(['scrollX', 'scrollY'])('finishes a smooth offset anchor while enabling %s', axis => {
+    const view = (active: boolean, both = false) => (
+      <ScrollView scrollX={both || axis !== 'scrollX'} scrollY={both || axis !== 'scrollY'} scrollWithAnimation
+        scrollIntoView={active ? 'anchor' : undefined} scrollIntoViewOffset={20} scrollIntoViewAlignment='start'
+      ><div id='anchor' /></ScrollView>
+    )
+    const { container, rerender } = render(view(false))
+    const root = container.firstElementChild!
+    root.firstElementChild!.getBoundingClientRect = () => ({
+      top: 150 - root.scrollTop, left: 250 - root.scrollLeft, width: 20, height: 20,
+    }) as DOMRect
+    rerender(view(true))
+    // The new axis will interrupt a native smooth scroll already in progress.
+    root[axis === 'scrollX' ? 'scrollTop' : 'scrollLeft'] = 60
+    rerender(view(true, true))
+    jest.advanceTimersByTime(550)
+    expect([root.scrollLeft, root.scrollTop]).toEqual([270, 170])
   })
 
   it.each(['scrollLeft', 'scrollTop'] as const)('finishes the other axis after %s interrupts a smooth anchor', axis => {
