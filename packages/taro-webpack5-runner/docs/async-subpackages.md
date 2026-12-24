@@ -215,7 +215,7 @@ export default defineAppConfig({
 - 若该项目仅作为纯组件交付、不希望分包产物包含 `app.js` 和 `app.json`，可直接使用 `taro build native-components --type weapp --new-blended` 构建。
 - 宿主其他原生页面复用该组件时，在页面 `.json` 中通过 `usingComponents`（跨分包时补 `componentPlaceholder`）声明，并在 WXML 中通过 `props="{{cartProps}}"` 传递属性。
 - **宿主同步/异步分包不在同级或深度不同时**：不要求同级，只要让编译期目录结构与宿主保持一致即可。通用配法为 `outputRoot: 'dist/<宿主同步分包root>'`，`asyncSubPackages[].root` 填 `path.posix.relative('<宿主同步分包root>', '<宿主异步分包root>')`（例如同步在 `pages/cart`、异步在 `subpackages/order/cart-async` 时，配 `outputRoot: 'dist/pages/cart'` 与 `root: '../../subpackages/order/cart-async'`）。注意 `outputRoot` 在 `dist/` 下的层级需不小于 `root` 中前导 `../` 的级数，避免产物写出 `dist/` 之外。
-- **跨独立构建的目标目录归属**：单次编译内的冲突校验无法感知其他独立构建；多个业务工程共用同一发布树时，构建/发布层须保证每个外部异步分包目标目录有唯一产出方，避免后一次构建覆盖先前产出的固定 `index.js` 入口。
+- **跨独立构建的目标目录归属**：单次编译内的冲突校验无法感知其他独立构建；多个业务工程共用同一发布树时，构建/发布层须汇总所有工程的同步与异步目标目录，拒绝相同或互相嵌套的目录（不要只校验异步目标是否各有唯一产出方），避免某个工程替换整个目标目录时误删另一工程的产物或覆盖固定的 `index.js` 入口。
 - **通过自定义 `mv` 插件将 `dist/` 产物同步到宿主小程序时**：不要用旧的嵌套配置（`outputRoot: 'dist'` + `root: 'pages/cart-async'`）构建后再由脚本把异步目录硬拆到并列路径（会导致 `runtime.js` 中的 `require.async` 相对路径错位）。应按上述方式让同步/异步分包在 `dist/` 内先产出对应层级，`mv` 插件在 `onBuildFinish` 中分别原样拷贝同步目录（`ctx.paths.outputPath`）与异步目录（`path.resolve(ctx.paths.outputPath, asyncRoot)`）到宿主对应分包目录即可（完整示例见 `examples/async-subpackage-sibling/taro-project/plugin-mv/index.js`）。
 
 #### 场景 5：多异步分包共享模块自动抽离 (`minChunks` / `minSize`)

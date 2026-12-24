@@ -13,8 +13,7 @@
 
 ```bash
 pnpm install
-pnpm --filter @tarojs/runner-utils build
-pnpm --filter @tarojs/webpack5-runner build
+pnpm build
 pnpm --filter async-subpackage-sibling-example run build
 ```
 
