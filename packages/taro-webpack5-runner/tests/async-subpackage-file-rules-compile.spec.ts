@@ -3092,4 +3092,42 @@ describe('async subpackage shared rules (minChunks / minSize)', () => {
     expect(markerAssets.some(name => name.startsWith('common.'))).toBe(true)
     expect(markerAssets.some(name => name.startsWith('async-a/'))).toBe(false)
   }, 60000)
+
+  test.each(['cjs', 'json'])('honors a separate regular rule for a static .%s dependency of a lazy entry', async ext => {
+    const result = await compileInlineScenario({
+      mode: 'production',
+      files: {
+        'src/pages/home.js': "globalThis.load = () => import('./lazy')",
+        'src/pages/lazy.js': "import pkg from 'pkg'; export default pkg.name + 'LAZY_OWNER'",
+        'node_modules/pkg/package.json': JSON.stringify({ name: 'pkg', main: 'index.' + ext }),
+        ['node_modules/pkg/index.' + ext]: ext === 'cjs'
+          ? 'module.exports = { name: "STATIC_PKG" }'
+          : '{"name":"STATIC_PKG"}',
+      },
+      entries: { 'pages/home': 'pages/home.js' },
+      appConfig: { pages: ['pages/home'], subPackages: [] },
+      ruleInputs: [
+        { test: 'pages/lazy', root: 'async-page' },
+        { test: /^node_modules\/pkg\//, root: 'async-pkg' },
+      ],
+    })
+    expect(result.errors).toEqual([])
+    expect(jsAssets(result.assets, 'LAZY_OWNER')).toEqual([expect.stringMatching(/^async-page\//)])
+    expect(jsAssets(result.assets, 'STATIC_PKG')).toEqual([expect.stringMatching(/^async-pkg\//)])
+    expect(result.appJson.subPackages.map(item => item.root)).toContain('async-pkg')
+  })
+
+  test.each(['cjs', 'json'])('lets a direct .%s import inherit its page rule without minChunks', async ext => {
+    const result = await compileInlineScenario({
+      files: {
+        'src/pages/home.js': "globalThis.load = () => import('../data." + ext + "')",
+        ['src/data.' + ext]: ext === 'cjs' ? 'module.exports = "INHERITED_DATA"' : '{"name":"INHERITED_DATA"}',
+      },
+      entries: { 'pages/home': 'pages/home.js' },
+      appConfig: { pages: ['pages/home'], subPackages: [] },
+      ruleInputs: [{ test: 'pages/home', root: 'async-page' }],
+    })
+    expect(result.errors).toEqual([])
+    expect(jsAssets(result.assets, 'INHERITED_DATA')).toEqual([expect.stringMatching(/^async-page\//)])
+  })
 })

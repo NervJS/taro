@@ -773,14 +773,6 @@ export default class AsyncSubPackagePlugin {
     return this.asyncRules.some(rule => rule.minChunks != null)
   }
 
-  private matchesDirectRegularRule (module: any): boolean {
-    const regularRules = this.getRegularAsyncRules()
-    if (!regularRules.length) return false
-    const matchPaths = getModuleMatchPaths(module, this.miniPlugin.options.sourceDir)
-    if (!matchPaths.length) return false
-    return regularRules.some(rule => matchesRuleConditionsForCandidates(rule, matchPaths))
-  }
-
   private isDirectlyDynamicallyImported (module: any, moduleGraph: any, chunkGraph?: any): boolean {
     if (!module || !moduleGraph?.getIncomingConnections) return false
     for (const connection of moduleGraph.getIncomingConnections(module)) {
@@ -801,19 +793,28 @@ export default class AsyncSubPackagePlugin {
     const resource = getModuleResource(module)
     if (REG_SCRIPTS.test(resource)) return true
     if (!isJavaScriptModule(module) && !isJsonModule(module)) return false
-    return this.isDirectlyDynamicallyImported(module, moduleGraph, chunkGraph) && this.matchesDirectRegularRule(module)
+    const rule = this.resolveFileRuleByDependency(module, moduleGraph)
+    if (!rule) return false
+    if (this.isDirectlyDynamicallyImported(module, moduleGraph, chunkGraph)) return true
+
+    // 同一目标内静态共享的 CJS/JSON 仍允许进入 common，只有跨目标的依赖需要单独拆包。
+    const target = this.getRuleTargetKey(rule)
+    for (const issuer of this.getModuleIssuers(module, moduleGraph)) {
+      const owner = this.resolveFileRuleByDependency(issuer, moduleGraph)
+      if (owner && this.getRuleTargetKey(owner) !== target) return true
+    }
+    return false
   }
 
   private isAsyncSubPackageModule (module: any, context: any): boolean {
     if (!this.isEnabled()) return false
     if (this.asyncRules.length > 0) {
+      if (!this.isPureAsyncModule(module, context)) return false
       const moduleGraph = context?.moduleGraph || this.currentCompilation?.moduleGraph
       const chunkGraph = context?.chunkGraph || this.currentCompilation?.chunkGraph
-      const isAllowed = this.hasMinChunksRules()
+      return this.hasMinChunksRules()
         ? (isJavaScriptModule(module) || isJsonModule(module) || this.isStyleModule(module))
         : this.isLegacyRuleAllowedModule(module, moduleGraph, chunkGraph)
-      if (!isAllowed) return false
-      return this.isPureAsyncModule(module, context)
     }
     if (!isJavaScriptModule(module)) return false
     const asyncRoot = this.getCachedAsyncRootForModule(module, context)

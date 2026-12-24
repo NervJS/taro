@@ -302,6 +302,19 @@ describe('async provider business output protection', () => {
     return { appPath: outputDir, outputDir, config: {} } as any
   }
 
+  function mockProviderAssets (assets: string[]) {
+    compile.mockImplementation((configs, callback) => {
+      const provider = configs.find(config => config.name === 'async-provider')
+      for (const name of assets) fs.outputFileSync(path.join(provider.output.path, name), 'generated ' + name)
+      const compilation = {
+        name: provider.name,
+        entries: new Map(),
+        getAssets: () => assets.map(name => ({ name })),
+      }
+      callback(null, { hasErrors: () => false, stats: [{ compilation }] })
+    })
+  }
+
   it.each([
     `${SHARED_ASYNC_ROOT}/async-provider.js`,
     `./${SHARED_ASYNC_ROOT}/async-provider.js`,
@@ -432,7 +445,7 @@ describe('async provider business output protection', () => {
     }
   })
 
-  it('preserves modified framework-named files inside owned asyncDir when provider emission is disabled', async () => {
+  it.each([true, false])('preserves modified files and only keeps default templates for registered host pages (registered=%s)', async registered => {
     const combination = setup()
     compile.mockImplementation((configs, callback) => {
       configs.forEach(config => fs.ensureDirSync(config.output.path))
@@ -440,6 +453,7 @@ describe('async provider business output protection', () => {
     })
     await buildSharedRuntime(combination)
     const asyncDir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    if (!registered) fs.writeJSONSync(path.join(combination.outputDir, 'app.json'), { pages: [] })
     const customWxml = path.join(asyncDir, 'index.wxml')
     const customPlaceholder = path.join(asyncDir, 'placeholder.js')
     fs.writeFileSync(customWxml, '<view>custom host</view>\n')
@@ -456,19 +470,12 @@ describe('async provider business output protection', () => {
     expect(fs.readFileSync(customWxml, 'utf8')).toBe('<view>custom host</view>\n')
     expect(fs.readFileSync(customPlaceholder, 'utf8')).toBe('Page({ custom: true })\n')
     expect(fs.existsSync(path.join(asyncDir, 'index.js'))).toBe(false)
-    expect(fs.existsSync(path.join(asyncDir, 'placeholder.wxml'))).toBe(false)
+    expect(fs.existsSync(path.join(asyncDir, 'placeholder.wxml'))).toBe(registered)
   })
 
   it('preserves host-placed async-provider.js.map not recorded in manifest generatedFiles when disabling provider', async () => {
     const combination = setup()
-    compile.mockImplementation((configs, callback) => {
-      configs.forEach(config => fs.ensureDirSync(config.output.path))
-      const asyncCfg = configs.find((c: any) => c.name === 'async-provider')
-      if (asyncCfg) {
-        fs.writeFileSync(path.join(asyncCfg.output.path, 'async-provider.js'), '/* generated provider */\n')
-      }
-      callback(null, { hasErrors: () => false })
-    })
+    mockProviderAssets(['async-provider.js'])
     await buildSharedRuntime(combination)
     const asyncDir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
     const hostMapPath = path.join(asyncDir, 'async-provider.js.map')
@@ -521,15 +528,7 @@ describe('async provider business output protection', () => {
 
   it('preserves tampered async-provider.js.map even when recorded in manifest generatedFiles', async () => {
     const combination = setup()
-    compile.mockImplementation((configs, callback) => {
-      configs.forEach(config => fs.ensureDirSync(config.output.path))
-      const asyncCfg = configs.find((c: any) => c.name === 'async-provider')
-      if (asyncCfg) {
-        fs.writeFileSync(path.join(asyncCfg.output.path, 'async-provider.js'), '/* generated provider */\n')
-        fs.writeFileSync(path.join(asyncCfg.output.path, 'async-provider.js.map'), '{"version":3,"sources":["generated"]}\n')
-      }
-      callback(null, { hasErrors: () => false })
-    })
+    mockProviderAssets(['async-provider.js', 'async-provider.js.map'])
     await buildSharedRuntime(combination)
     const asyncDir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
     const mapPath = path.join(asyncDir, 'async-provider.js.map')
@@ -575,5 +574,76 @@ describe('async provider business output protection', () => {
     }
     expect(fs.readFileSync(path.join(asyncDir, 'async-provider.js'), 'utf8')).toBe('/* legacy provider */\n')
     expect(fs.existsSync(path.join(asyncDir, 'index.js'))).toBe(false)
+  })
+
+  it('does not claim host maps or licenses on a second enabled build', async () => {
+    const combination = setup()
+    const dir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    mockProviderAssets(['async-provider.js'])
+    await buildSharedRuntime(combination)
+    const hostFiles = ['async-provider.js.map', 'async-provider.js.LICENSE.txt']
+    for (const name of hostFiles) fs.writeFileSync(path.join(dir, name), 'host')
+    await buildSharedRuntime(combination)
+    const manifest = fs.readJSONSync(path.join(dir, 'runtime-manifest.json'))
+    combination.config.sharedRuntimeEmitAsyncProvider = false
+    await buildSharedRuntime(combination)
+    for (const name of hostFiles) {
+      expect(manifest.generatedFiles[name]).toBeUndefined()
+      expect(fs.readFileSync(path.join(dir, name), 'utf8')).toBe('host')
+    }
+    expect(fs.existsSync(path.join(dir, 'async-provider.js'))).toBe(false)
+  })
+
+  it('cleans emitted custom map names and retains other files in the same directory', async () => {
+    const combination = setup()
+    const dir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    const names = ['async-provider.js', 'async-provider.js.custom.map', 'maps/provider.map']
+    mockProviderAssets(names)
+    await buildSharedRuntime(combination)
+    fs.outputFileSync(path.join(dir, 'maps/host.map'), 'host')
+    combination.config.sharedRuntimeEmitAsyncProvider = false
+    await buildSharedRuntime(combination)
+    for (const name of names) expect(fs.existsSync(path.join(dir, name))).toBe(false)
+    expect(fs.readFileSync(path.join(dir, 'maps/host.map'), 'utf8')).toBe('host')
+  })
+
+  it('remembers the last emitted map hash when source maps are turned off before the provider', async () => {
+    const combination = setup()
+    const dir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    mockProviderAssets(['async-provider.js', 'async-provider.js.map', 'maps/changed.map'])
+    await buildSharedRuntime(combination)
+    fs.writeFileSync(path.join(dir, 'maps/changed.map'), 'host')
+    mockProviderAssets(['async-provider.js'])
+    await buildSharedRuntime(combination)
+    combination.config.sharedRuntimeEmitAsyncProvider = false
+    await buildSharedRuntime(combination)
+    expect(fs.existsSync(path.join(dir, 'async-provider.js.map'))).toBe(false)
+    expect(fs.readFileSync(path.join(dir, 'maps/changed.map'), 'utf8')).toBe('host')
+  })
+
+  it.each(['index', 'placeholder'])('keeps the registered host %s page intact when templates match defaults', async page => {
+    const combination = setup()
+    const dir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    mockProviderAssets(['async-provider.js'])
+    await buildSharedRuntime(combination)
+    const appPath = path.join(combination.outputDir, 'app.json')
+    const config = {
+      pages: ['pages/home'],
+      subPackages: [{ root: SHARED_ASYNC_ROOT, pages: [page], independent: false }],
+      preloadRule: { 'pages/home': { packages: [SHARED_ASYNC_ROOT], network: 'all' } },
+    }
+    fs.writeJSONSync(appPath, config)
+    const files = {
+      js: 'Page({ host: true })',
+      wxml: '<view/>\n',
+      json: page === 'index' ? '{"usingComponents":{}}\n' : '{}\n',
+    }
+    for (const [ext, content] of Object.entries(files)) fs.writeFileSync(path.join(dir, page + '.' + ext), content)
+    combination.config.sharedRuntimeEmitAsyncProvider = false
+    await buildSharedRuntime(combination)
+    expect(fs.readJSONSync(appPath)).toEqual(config)
+    for (const [ext, content] of Object.entries(files)) {
+      expect(fs.readFileSync(path.join(dir, page + '.' + ext), 'utf8')).toBe(content)
+    }
   })
 })

@@ -209,23 +209,30 @@ function hasGeneratedAsyncSubPackageDeclaration (outputDir: string, configExt: s
 function cleanupGeneratedAsyncSubPackageConfig (
   outputDir: string,
   configExt: string,
-  includeLegacyDeclaration = false
-) {
+  includeLegacyDeclaration: boolean,
+  keepPlaceholder: boolean
+): Set<string> {
+  const retainedPages = new Set<string>()
   const appConfigPath = path.join(outputDir, `app${configExt}`)
-  if (!fs.existsSync(appConfigPath)) return
+  if (!fs.existsSync(appConfigPath)) return retainedPages
   const appConfig = fs.readJSONSync(appConfigPath)
   let changed = false
   let hasRemainingAsyncRoot = false
   for (const key of ['subPackages', 'subpackages'] as const) {
     if (!Array.isArray(appConfig[key])) continue
-    const filtered = appConfig[key].filter((sub: any) => !isGeneratedAsyncSubPackageDeclaration(sub, includeLegacyDeclaration))
+    const filtered = appConfig[key].filter((sub: any) => {
+      if (isLegacyGeneratedAsyncSubPackageDeclaration(sub)) return !includeLegacyDeclaration
+      return keepPlaceholder || !isGeneratedAsyncSubPackageDeclaration(sub)
+    })
     if (filtered.length !== appConfig[key].length) {
       changed = true
       if (filtered.length > 0) appConfig[key] = filtered
       else delete appConfig[key]
     }
-    if (filtered.some((sub: any) => sub?.root === SHARED_ASYNC_ROOT)) {
+    for (const sub of filtered) {
+      if (sub?.root !== SHARED_ASYNC_ROOT) continue
       hasRemainingAsyncRoot = true
+      for (const page of sub.pages || []) retainedPages.add(page)
     }
   }
   // 仍有未确认归属或宿主接管的 shared-async-v1 声明时，保留对应 preloadRule。
@@ -240,11 +247,31 @@ function cleanupGeneratedAsyncSubPackageConfig (
     if (Object.keys(appConfig.preloadRule).length === 0) delete appConfig.preloadRule
   }
   if (changed) fs.writeJSONSync(appConfigPath, appConfig, { spaces: 2 })
+  return retainedPages
+}
+
+function collectProviderFiles (asyncDir: string, names: string[]) {
+  const files: string[] = []
+  const directories: string[] = []
+  // 仅进入本次清单涉及的子目录，清理路径始终取自磁盘目录项，不跟随软链。
+  function visit (prefix: string) {
+    for (const entry of fs.readdirSync(path.join(asyncDir, prefix), { withFileTypes: true })) {
+      const name = prefix + entry.name
+      if (entry.isDirectory() && names.some(file => file.startsWith(name + '/'))) {
+        visit(name + '/')
+        directories.push(name)
+      } else {
+        files.push(name)
+      }
+    }
+  }
+  visit('')
+  return { files, directories }
 }
 
 /**
  * 关闭异步核产出时，仅当当前项目拥有 dist/.taro-shared-runtime-owner.json 归属标记才清理：
- * - 目录存在且 manifest.ownerId 匹配当前项目时删除 dist/shared-async-v1/ 并清理 dist/app.json；
+ * - 目录存在且 manifest.ownerId 匹配时，仅删除可确认归属的文件和注册，保留宿主接管的页面；
  * - 目录已缺失但存在当前项目归属标记时，仍清理 dist/app.json 中残留声明并移除归属标记；
  * - 无归属标记（宿主手动放置、外部复制或旧版本无标记产物）时绝不删除目录也不改写 app.json，
  *   但检测到残留目录或声明时输出明确告警提示 clean build，避免静默保留。
@@ -260,6 +287,10 @@ function cleanupGeneratedAsyncProvider (
   const projectId = computeProjectOwnerId(appPath, outputDir)
   const asyncDir = path.join(outputDir, SHARED_ASYNC_ROOT)
   const asyncDirExists = fs.existsSync(asyncDir)
+  if (asyncDirExists && !fs.lstatSync(asyncDir).isDirectory()) {
+    console.warn(`[taro-shared] ${SHARED_ASYNC_ROOT}/ 不是当前项目的普通目录，跳过清理。`)
+    return
+  }
   const markerPath = path.join(outputDir, ASYNC_PROVIDER_OWNER_FILE)
   const ownsOutputDir = hasMatchingOwnerMarker(outputDir, projectId)
 
@@ -271,7 +302,7 @@ function cleanupGeneratedAsyncProvider (
   }
 
   let canCleanLegacyDeclaration = false
-  let manifestPathToRemove: string | null = null
+  let directories: string[] = []
   const ownedFilesToRemove: string[] = []
   const unknownEntries: string[] = []
 
@@ -297,20 +328,16 @@ function cleanupGeneratedAsyncProvider (
       [`${SHARED_ASYNC_PLACEHOLDER_PAGE}${templExt}`, SHARED_ASYNC_PLACEHOLDER_TEMPL],
       [`${SHARED_ASYNC_PLACEHOLDER_PAGE}${configExt}`, SHARED_ASYNC_PLACEHOLDER_CONFIG],
     ])
-    const generatedDynamicFiles = new Set([
-      `${SHARED_ASYNC_PROVIDER_NAME}.js`,
-      `${SHARED_ASYNC_PROVIDER_NAME}.js.LICENSE.txt`,
-      `${SHARED_ASYNC_PROVIDER_NAME}.js.map`,
-    ])
-    for (const entry of fs.readdirSync(asyncDir)) {
+    const inventory = collectProviderFiles(asyncDir, Object.keys(generatedFiles))
+    directories = inventory.directories
+    for (const entry of inventory.files) {
       const entryPath = path.join(asyncDir, entry)
       if (entry === 'runtime-manifest.json' && fs.lstatSync(entryPath).isFile()) {
-        manifestPathToRemove = entryPath
         continue
       }
       const isRegularFile = fs.lstatSync(entryPath).isFile()
       const hasMatchingDynamicHash = isRegularFile &&
-        generatedDynamicFiles.has(entry) &&
+        !expectedContents.has(entry) &&
         Object.prototype.hasOwnProperty.call(generatedFiles, entry) &&
         typeof generatedFiles[entry] === 'string' &&
         hashFileContent(entryPath) === generatedFiles[entry]
@@ -318,27 +345,40 @@ function cleanupGeneratedAsyncProvider (
         expectedContents.has(entry) &&
         fs.readFileSync(entryPath, 'utf8') === expectedContents.get(entry)
       if (hasMatchingDynamicHash || hasMatchingStaticContent) {
-        ownedFilesToRemove.push(entryPath)
+        ownedFilesToRemove.push(entry)
       } else {
         unknownEntries.push(entry)
       }
     }
   }
 
-  // 先清理配置再移除文件，并把 runtime-manifest.json 与 owner 标记留到最后，确保中途中断或保留未知文件后仍可保持归属信息。
-  cleanupGeneratedAsyncSubPackageConfig(outputDir, configExt, canCleanLegacyDeclaration)
-  for (const filePath of ownedFilesToRemove) {
-    fs.removeSync(filePath)
+  // 宿主可能只改了入口脚本，已保留注册的页面仍需要同名模板和配置。
+  const extensions = ['.js', templExt, configExt]
+  const keepPlaceholder = extensions.some(ext => unknownEntries.includes(SHARED_ASYNC_PLACEHOLDER_PAGE + ext))
+  const retainedPages = cleanupGeneratedAsyncSubPackageConfig(outputDir, configExt, canCleanLegacyDeclaration, keepPlaceholder)
+  const retainedFiles = new Set<string>()
+  for (const page of retainedPages) {
+    for (const ext of extensions) retainedFiles.add(page + ext)
+  }
+  // 保留仍被占位脚本静态引用的运行时入口。
+  const placeholder = `${SHARED_ASYNC_PLACEHOLDER_PAGE}.js`
+  if (retainedFiles.has(placeholder) && ownedFilesToRemove.includes(placeholder)) retainedFiles.add('index.js')
+  if (retainedFiles.has('index.js') && ownedFilesToRemove.includes('index.js')) retainedFiles.add(`${SHARED_ASYNC_PROVIDER_NAME}.js`)
+  for (const name of ownedFilesToRemove) {
+    if (retainedFiles.has(name)) unknownEntries.push(name)
+    else fs.unlinkSync(path.join(asyncDir, name))
+  }
+  for (const name of directories) {
+    const directory = path.join(asyncDir, name)
+    if (!fs.readdirSync(directory).length) fs.rmdirSync(directory)
   }
   if (asyncDirExists && unknownEntries.length > 0) {
     console.warn(`[taro-shared] 检测到 ${SHARED_ASYNC_ROOT}/ 存在非框架生成文件（${unknownEntries.join('、')}），已保留并跳过删除目录。`)
     return
   }
-  if (manifestPathToRemove) {
-    fs.removeSync(manifestPathToRemove)
-  }
   if (asyncDirExists) {
-    fs.removeSync(asyncDir)
+    fs.unlinkSync(path.join(asyncDir, 'runtime-manifest.json'))
+    fs.rmdirSync(asyncDir)
   }
   fs.removeSync(markerPath)
 }
@@ -425,6 +465,7 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
   const missingRuntimes = [...beforePlatform, ...afterPlatform, ...postRuntimes]
 
   const hasSyncExtras = beforePlatform.length > 0 || afterPlatform.length > 0 || syncExtraPackages.length > 0 || postRuntimes.length > 0
+  let providerAssets: string[] = []
   let tempEntryDir: string | null = null
   try {
     const ensureTempEntryDir = () => {
@@ -659,6 +700,10 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
     const asyncChain = base(SHARED_ASYNC_PROVIDER_NAME, asyncProviderEntry, SHARED_ASYNC_ROOT, asyncOutputPath)
 
     const stats = await runWebpack([syncCoreChain.toConfig(), asyncChain.toConfig()])
+    if (emitAsyncProvider) {
+      const provider = stats?.stats?.find(item => item.compilation.name === SHARED_ASYNC_PROVIDER_NAME)
+      providerAssets = provider?.compilation.getAssets().map(asset => asset.name) || []
+    }
     appendAsyncExternalEsModuleTypes(stats, extraPackages, globalObject, outputDir)
   } finally {
     if (tempEntryDir) fs.removeSync(tempEntryDir)
@@ -689,7 +734,7 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
     // 产物元数据 manifest：记录项目根安装的包版本及其来源，以及运行时协议版本。
     // 供宿主/接入方排查版本一致性（多业务包 + 宿主 provider 的 react 单例必须版本一致）。
     const projectId = computeProjectOwnerId(appPath, outputDir)
-    writeRuntimeManifest(asyncDir, userNodeModules, extraPackages, syncExtraPackages, projectId, configExt, templExt)
+    writeRuntimeManifest(asyncDir, userNodeModules, providerAssets, extraPackages, syncExtraPackages, projectId, configExt, templExt)
     writeAsyncProviderOwnerMarker(outputDir, projectId)
 
     // dist 自带运行时：把 shared-async 注册进本项目 dist/app.json + 配 preloadRule，使 dist 可直接被开发者工具打开。
@@ -880,6 +925,7 @@ function copySyncCoreIntoMainPackageRoots (outputDir: string, mainPackageRoots: 
 function writeRuntimeManifest (
   asyncDir: string,
   userNodeModules: string,
+  providerAssets: string[],
   extraPackages: string[] = [],
   syncExtraPackages: string[] = [],
   ownerId?: string,
@@ -906,20 +952,26 @@ function writeRuntimeManifest (
   const extraVersions = collectVersions(extraPackages)
   const syncExtraVersions = collectVersions(syncExtraPackages)
   const generatedFiles: Record<string, string> = {}
+  // 归属来自子构建实际产物和框架写出的入口，不能仅凭文件名认领磁盘上的宿主文件。
   const candidateFiles = [
-    `${SHARED_ASYNC_PROVIDER_NAME}.js`,
-    `${SHARED_ASYNC_PROVIDER_NAME}.js.LICENSE.txt`,
-    `${SHARED_ASYNC_PROVIDER_NAME}.js.map`,
+    ...providerAssets.map(name => path.posix.normalize(name.replace(/\\/g, '/'))),
     'index.js',
     `${SHARED_ASYNC_PLACEHOLDER_PAGE}.js`,
     `${SHARED_ASYNC_PLACEHOLDER_PAGE}${templExt}`,
     `${SHARED_ASYNC_PLACEHOLDER_PAGE}${configExt}`,
   ]
-  for (const filename of candidateFiles) {
+  const current = new Set(candidateFiles)
+  // watch 中可能先关闭 sourcemap，再关闭 provider。旧文件只有内容未变时才继续归本项目。
+  const previous = ownerId && hasMatchingOwnerMarker(path.dirname(asyncDir), ownerId)
+    ? readOwnedAsyncManifest(asyncDir, ownerId)?.generatedFiles
+    : undefined
+  const names = [...current, ...Object.keys(previous || {})]
+  for (const filename of collectProviderFiles(asyncDir, names).files) {
+    if (!current.has(filename) && typeof previous?.[filename] !== 'string') continue
     const filePath = path.join(asyncDir, filename)
-    if (fs.existsSync(filePath) && fs.lstatSync(filePath).isFile()) {
-      generatedFiles[filename] = hashFileContent(filePath)
-    }
+    if (!fs.lstatSync(filePath).isFile()) continue
+    const hash = hashFileContent(filePath)
+    if (current.has(filename) || hash === previous?.[filename]) generatedFiles[filename] = hash
   }
   const manifest = {
     generatedBy: ASYNC_PROVIDER_GENERATED_BY,
