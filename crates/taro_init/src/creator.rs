@@ -230,6 +230,13 @@ impl Creator {
     let mut files_to_process = Vec::new();
     for file in files {
       let file_relative_path = normalize_path_str(file.replace(template_path, "").as_str());
+      // Binding callers may omit the CLI's template handlers.
+      if options.template == "default"
+        && file_relative_path == "/_pnpm-workspace.yaml"
+        && options.pnpm_workspace != Some(true)
+      {
+        continue;
+      }
       let framework = options.framework;
       let is_vue_framework = framework.is_some_and(|framework| framework == FrameworkType::Vue3);
       if is_vue_framework && file_relative_path.ends_with(".jsx") {

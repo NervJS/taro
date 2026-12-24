@@ -88,8 +88,24 @@ pub fn normalize_path_path(p: &dyn AsRef<Path>) -> String {
   normalize_path_str(&path)
 }
 
+pub(crate) fn package_manager_command(cmd: &str) -> Command {
+  // On Windows Rust only appends .exe, but Corepack and npm ship pnpm.cmd.
+  // Respect PATH order for both the version probe and install.
+  #[cfg(windows)]
+  if cmd == "pnpm" {
+    let paths = env::var_os("PATH").unwrap_or_default();
+    let mut candidates = env::split_paths(&paths)
+      .filter(|dir| dir.is_absolute())
+      .flat_map(|dir| [dir.join("pnpm.exe"), dir.join("pnpm.cmd")]);
+    if let Some(path) = candidates.find(|path| path.is_file()) {
+      return Command::new(path);
+    }
+  }
+  Command::new(cmd)
+}
+
 pub async fn execute_command(cmd: &str, args: &[&str]) -> anyhow::Result<()> {
-  let mut command = Command::new(cmd);
+  let mut command = package_manager_command(cmd);
   command.args(args);
 
   let mut child = command

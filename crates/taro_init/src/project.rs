@@ -6,31 +6,37 @@ use std::{
 use console::style;
 use napi::threadsafe_function::ThreadsafeFunction;
 use napi_derive::napi;
-use tokio::process::Command;
 
 use crate::{
   constants::{CSSType, CompilerType, FrameworkType, NpmType, PeriodType, FILE_FILTER},
   creator::{CreateOptions, Creator},
   rn::edit::change_default_name_in_template,
-  utils::{get_all_files_in_folder, init_git, install_deps},
+  utils::{get_all_files_in_folder, init_git, install_deps, package_manager_command},
 };
 
 // pnpm 10.0 reads overrides from package.json. Newer pnpm versions require
 // workspace settings, but a nested workspace would shadow the parent's policy.
 async fn use_pnpm_workspace(project_path: &Path, auto_install: bool) -> anyhow::Result<bool> {
   let project_path = std::env::current_dir()?.join(project_path);
-  if project_path
+  // The project may not exist yet. Resolve links before checking workspace ownership.
+  let existing_dir = project_path
+    .ancestors()
+    .find(|dir| dir.is_dir())
+    .ok_or_else(|| anyhow::anyhow!("找不到项目的父目录: {}", project_path.display()))?;
+  let real_dir = existing_dir.canonicalize()?;
+  if real_dir
     .ancestors()
     .any(|dir| dir.join("pnpm-workspace.yaml").is_file())
   {
     return Ok(false);
   }
-  // Corepack resolves packageManager from the working directory. The destination
-  // may not exist yet, so start from its closest existing ancestor.
-  let probe_dir = project_path
-    .ancestors()
-    .find(|dir| dir.is_dir())
-    .ok_or_else(|| anyhow::anyhow!("找不到项目的父目录: {}", project_path.display()))?;
+  // In-place init replaces package.json with a manifest without packageManager.
+  // Corepack will then select the version from the parent during install.
+  let probe_dir = if existing_dir == project_path && existing_dir.join("package.json").is_file() {
+    real_dir.parent().unwrap_or(&real_dir)
+  } else {
+    existing_dir
+  };
   match probe_pnpm_version(probe_dir).await {
     Err(error) if !auto_install => {
       eprintln!("无法检测 pnpm 版本，保留 package.json 中的 pnpm 10 配置: {error}");
@@ -41,7 +47,7 @@ async fn use_pnpm_workspace(project_path: &Path, auto_install: bool) -> anyhow::
 }
 
 async fn probe_pnpm_version(dir: &Path) -> anyhow::Result<bool> {
-  let output = match Command::new("pnpm")
+  let output = match package_manager_command("pnpm")
     .current_dir(dir)
     .arg("--version")
     .output()
