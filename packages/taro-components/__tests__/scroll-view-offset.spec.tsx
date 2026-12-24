@@ -171,11 +171,13 @@ it.each([
 })
 
 it.each([
-  { axis: 'x', coordinate: 'top', value: 400, offset: 0, left: 250, top: 400 },
-  { axis: 'y', coordinate: 'left', value: 120, offset: 20, left: 120, top: 170 },
-  { axis: 'x', coordinate: 'left', value: 0, offset: 20, left: 0, top: 170 },
-])('keeps scroll-$coordinate=$value written after enabling scroll-$axis', async ({
-  axis, coordinate, value, offset, left, top
+  { axis: 'x', coordinate: 'top', value: 400, offset: 0, left: 250, top: 400, axisFirst: true },
+  { axis: 'x', coordinate: 'top', value: 400, offset: 0, left: 250, top: 400, axisFirst: false },
+  { axis: 'y', coordinate: 'left', value: 120, offset: 20, left: 120, top: 170, axisFirst: true },
+  { axis: 'y', coordinate: 'left', value: 120, offset: 20, left: 120, top: 170, axisFirst: false },
+  { axis: 'x', coordinate: 'left', value: 0, offset: 20, left: 0, top: 170, axisFirst: true },
+])('keeps scroll-$coordinate=$value when enabling scroll-$axis (axis first=$axisFirst)', async ({
+  axis, coordinate, value, offset, left, top, axisFirst
 }) => {
   const { page, root, scrollTo } = await createOffsetFixture({
     scrollX: axis !== 'x',
@@ -187,8 +189,9 @@ it.each([
   })
   const frames = mockScrollFrames()
   try {
-    root.setAttribute(`scroll-${axis}`, 'true')
+    if (axisFirst) root.setAttribute(`scroll-${axis}`, 'true')
     root.setAttribute(`scroll-${coordinate}`, String(value))
+    if (!axisFirst) root.setAttribute(`scroll-${axis}`, 'true')
     await page.waitForChanges()
     frames.advance(1100)
     expect(root.scrollTop).toBeGreaterThan(0)
@@ -197,6 +200,52 @@ it.each([
     expect([root.scrollLeft, root.scrollTop]).toEqual([left, top])
   } finally {
     frames.restore()
+    scrollTo.mockRestore()
+  }
+})
+
+it('does not reuse a controlled coordinate from a previous render when enabling an axis', async () => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  try {
+    root.setAttribute('scroll-top', '400')
+    await page.waitForChanges()
+    expect(root.scrollTop).toBe(400)
+    root.setAttribute('scroll-x', 'true')
+    await page.waitForChanges()
+    expect([root.scrollLeft, root.scrollTop]).toEqual([250, 150])
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it.each(['x', 'y'])('retains a coordinate when both axes start disabled (scroll-%s first)', async first => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    scrollY: false, mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  try {
+    root.setAttribute('scroll-top', '400')
+    root.setAttribute(`scroll-${first}`, 'true')
+    root.setAttribute(first === 'x' ? 'scroll-y' : 'scroll-x', 'true')
+    await page.waitForChanges()
+    expect([root.scrollLeft, root.scrollTop]).toEqual([250, 400])
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it('keeps the latest coordinate when scrollTo follows a prop before enabling another axis', async () => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  try {
+    root.setAttribute('scroll-top', '400')
+    await page.rootInstance.mpScrollToMethod({ top: 320 })
+    root.setAttribute('scroll-x', 'true')
+    await page.waitForChanges()
+    expect([root.scrollLeft, root.scrollTop]).toEqual([250, 320])
+  } finally {
     scrollTo.mockRestore()
   }
 })
@@ -219,6 +268,44 @@ it.each([
     await page.rootInstance.mpScrollToMethod({ [coordinate]: 400, animated: false })
     await page.waitForChanges()
     expect([root.scrollLeft, root.scrollTop]).toEqual([left, top])
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it.each([false, true])('orders imperative scrolling after an axis change (anchor first=%s)', async anchorFirst => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 20, mpScrollIntoViewAlignment: 'start',
+  })
+  const next = page.doc.createElement('div')
+  next.id = 'next'
+  next.getBoundingClientRect = jest.fn(() => ({
+    top: 300 - root.scrollTop, left: 500 - root.scrollLeft, width: 20, height: 20,
+  }) as DOMRect)
+  root.appendChild(next)
+  try {
+    root.setAttribute('scroll-x', 'true')
+    if (!anchorFirst) await page.rootInstance.mpScrollToMethod({ left: 120, top: 400 })
+    await page.rootInstance.mpScrollIntoViewMethod('next')
+    if (anchorFirst) await page.rootInstance.mpScrollToMethod({ top: 400 })
+    expect(next.getBoundingClientRect).not.toHaveBeenCalled()
+    await page.waitForChanges()
+    expect([root.scrollLeft, root.scrollTop]).toEqual([520, anchorFirst ? 400 : 320])
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it('ignores a missing imperative anchor without losing the queued scrollTo', async () => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  try {
+    root.setAttribute('scroll-x', 'true')
+    await page.rootInstance.mpScrollToMethod({ top: 400 })
+    await page.rootInstance.mpScrollIntoViewMethod('missing')
+    await page.waitForChanges()
+    expect([root.scrollLeft, root.scrollTop]).toEqual([250, 400])
   } finally {
     scrollTo.mockRestore()
   }
@@ -520,6 +607,23 @@ it.each([
     root.setAttribute(attribute, value)
     await page.waitForChanges()
     expect([root.scrollLeft, root.scrollTop]).toEqual([left, top])
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it('does not let a queued native anchor override a newer imperative anchor', async () => {
+  const { page, root, target, scrollTo } = await createOffsetFixture()
+  const next = page.doc.createElement('div')
+  next.id = 'next'
+  next.scrollIntoView = jest.fn(() => { root.scrollTop = 300 })
+  root.appendChild(next)
+  target.scrollIntoView = jest.fn(() => { root.scrollTop = 150 })
+  try {
+    root.setAttribute('scroll-into-view', 'anchor')
+    await page.rootInstance.mpScrollIntoViewMethod('next')
+    await page.waitForChanges()
+    expect(root.scrollTop).toBe(300)
   } finally {
     scrollTo.mockRestore()
   }

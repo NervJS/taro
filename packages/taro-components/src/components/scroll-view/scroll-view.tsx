@@ -53,8 +53,10 @@ function easeOutScroll (from: number, to: number, duration = 500, callback?, isC
   styleUrl: './style/index.scss'
 })
 export class ScrollView implements ComponentInterface {
-  // Coordinates written after the last queued anchor, before the batch is flushed.
-  private pendingAnchor?: ScrollCoordinates
+  // An imperative anchor can override the prop for this batch only.
+  private pendingAnchor?: ScrollCoordinates & { selector?: string }
+  // A later axis change in the same render must preserve these prop writes.
+  private renderCoordinates?: ScrollCoordinates
   private scrollAxesChanged = false
   private verticalScrollVersion = 0
   private horizontalScrollVersion = 0
@@ -95,17 +97,17 @@ export class ScrollView implements ComponentInterface {
 
   @Watch('mpScrollLeft')
   watchScrollLeft (newVal, oldVal) {
-    if (this.scrollX) this.setScrollCoordinate('left', Number(newVal), Number(oldVal ?? 0))
+    if (this.scrollX || this.mpScrollIntoViewOffset != null) this.setScrollCoordinate('left', Number(newVal), Number(oldVal ?? 0))
   }
 
   @Watch('mpScrollTop')
   watchScrollTop (newVal, oldVal) {
-    if (this.scrollY) this.setScrollCoordinate('top', Number(newVal), Number(oldVal ?? 0))
+    if (this.scrollY || this.mpScrollIntoViewOffset != null) this.setScrollCoordinate('top', Number(newVal), Number(oldVal ?? 0))
   }
 
   private setScrollCoordinate (axis: 'left' | 'top', value: number, previous: number) {
     if (!Number.isFinite(value)) return
-    if (this.pendingAnchor && (this.mpScrollIntoViewOffset == null || this.scrollAxesChanged)) {
+    if (this.pendingAnchor && (this.mpScrollIntoViewOffset == null || this.scrollAxesChanged || this.pendingAnchor.selector)) {
       // User scrolling can change the DOM position without changing the controlled prop.
       if (this.mpScrollIntoViewOffset == null && value === previous) return
       this.pendingAnchor[axis] = { value }
@@ -113,7 +115,12 @@ export class ScrollView implements ComponentInterface {
     }
     // Legacy React applies the native anchor synchronously, before repeating unchanged coordinates.
     if (this.el.__taroLegacyScrollAnchor && this.mpScrollIntoView && value === previous) return
-    this.applyScrollCoordinates({ [axis]: { value } })
+    const coordinate = { value }
+    if (this.mpScrollIntoViewOffset != null) {
+      this.renderCoordinates ??= {}
+      this.renderCoordinates[axis] = coordinate
+    }
+    this.applyScrollCoordinates({ [axis]: coordinate })
   }
 
   @Watch('mpScrollIntoView')
@@ -132,17 +139,20 @@ export class ScrollView implements ComponentInterface {
 
   @Watch('scrollX')
   @Watch('scrollY')
-  watchScrollAxes () {
-    if (!this.scrollX) {
+  watchScrollAxes (enabled: boolean, _previous: boolean, axis: 'scrollX' | 'scrollY') {
+    if (this.mpScrollIntoViewOffset != null) {
+      this.pendingAnchor = { ...this.pendingAnchor, ...this.renderCoordinates }
+      this.renderCoordinates = undefined
+    }
+    // Only discard a disabled axis, since the other one may be enabled next.
+    if (!enabled && axis === 'scrollX') {
       this.horizontalScrollVersion++
       delete this.pendingAnchor?.left
-    }
-    if (!this.scrollY) {
+    } else if (!enabled) {
       this.verticalScrollVersion++
       delete this.pendingAnchor?.top
     }
     this.scrollAxesChanged = true
-    if (this.mpScrollIntoViewOffset != null) this.pendingAnchor ??= {}
   }
 
   @Watch('mpScrollIntoViewAlignment')
@@ -151,6 +161,7 @@ export class ScrollView implements ComponentInterface {
   }
 
   private scheduleAnchorUpdate () {
+    this.renderCoordinates = undefined
     if (this.pendingAnchor) {
       // A newer anchor (or an explicit offset) takes precedence over earlier writes.
       this.applyScrollCoordinates(this.pendingAnchor)
@@ -165,18 +176,17 @@ export class ScrollView implements ComponentInterface {
   private flushAnchorUpdate () {
     // Wait for the new overflow classes before measuring the scrollport.
     if (!this.pendingAnchor || (this.scrollAxesChanged && this.mpScrollIntoViewOffset != null)) return
-    const coordinates = this.pendingAnchor
+    const { selector = this.mpScrollIntoView, ...coordinates } = this.pendingAnchor
     this.pendingAnchor = undefined
     if (!this.el.isConnected) return
-    if (this.mpScrollIntoViewOffset != null) {
-      this.scrollToOffsetAnchor(this.mpScrollIntoView, this.mpScrollIntoViewOffset, coordinates)
-      return
-    }
-
-    // Native scrollIntoView may move both axes. Apply only changed coordinates last.
     const { left, top } = coordinates
-    if ((!left && !top) || (this.scrollX && !left) || (this.scrollY && !top)) {
-      this.mpScrollIntoViewMethod(this.mpScrollIntoView)
+    const needsAnchor = (this.scrollX && !left) || (this.scrollY && !top)
+    if (this.mpScrollIntoViewOffset != null) {
+      const target = needsAnchor && this.findAnchorTarget(selector)
+      if (target) return this.scrollToOffsetAnchor(target, this.mpScrollIntoViewOffset, coordinates)
+    } else if (needsAnchor || (!left && !top)) {
+      // Native scrollIntoView may move both axes. Apply only changed coordinates last.
+      this.mpScrollIntoViewMethod(selector)
     }
     this.applyScrollCoordinates(coordinates)
   }
@@ -226,6 +236,7 @@ export class ScrollView implements ComponentInterface {
     if (this.scrollX && typeof left === 'number' && Number.isFinite(left)) {
       coordinates.left = { value: left, animated, duration }
     }
+    if (this.renderCoordinates) Object.assign(this.renderCoordinates, coordinates)
     if (!this.pendingAnchor) this.applyScrollCoordinates(coordinates)
   }
 
@@ -249,14 +260,14 @@ export class ScrollView implements ComponentInterface {
     }
   }
 
-  private scrollToOffsetAnchor (selector: string, offset: number, coordinates: ScrollCoordinates = {}) {
+  private findAnchorTarget (selector: string) {
+    if (!selector) return
+    if (this.mpScrollIntoViewOffset == null) return document.querySelector<HTMLElement>(`#${selector}`)
+    return Array.from(this.el.querySelectorAll<HTMLElement>('[id]')).find(node => node.id === selector)
+  }
+
+  private scrollToOffsetAnchor (target: HTMLElement, offset: number, coordinates: ScrollCoordinates = {}) {
     const { left, top } = coordinates
-    const needsAnchor = (this.scrollX && !left) || (this.scrollY && !top)
-    const target = needsAnchor && selector && Array.from(this.el.querySelectorAll<HTMLElement>('[id]')).find(node => node.id === selector)
-    if (!target) {
-      this.applyScrollCoordinates(coordinates)
-      return
-    }
     if (this.scrollY) this.verticalScrollVersion++
     if (this.scrollX) this.horizontalScrollVersion++
     scrollIntoViewWithOffset(this.el, target, {
@@ -276,12 +287,18 @@ export class ScrollView implements ComponentInterface {
 
   @Method()
   async mpScrollIntoViewMethod (selector: string) {
-    if (typeof selector !== 'string' || !selector) return
+    if (typeof selector !== 'string') return
+    const target = this.findAnchorTarget(selector)
+    if (!target) return
+    this.renderCoordinates = undefined
+    if (this.pendingAnchor) {
+      // Replace the older command, but still wait for the new scrollport to render.
+      this.pendingAnchor = { selector }
+      return
+    }
     if (this.mpScrollIntoViewOffset != null) {
-      this.scrollToOffsetAnchor(selector, this.mpScrollIntoViewOffset)
+      if (this.scrollX || this.scrollY) this.scrollToOffsetAnchor(target, this.mpScrollIntoViewOffset)
     } else {
-      const target = document.querySelector(`#${selector}`)
-      if (!target) return
       this.verticalScrollVersion++
       this.horizontalScrollVersion++
       // 未开启的滚动轴使用 nearest 避免原生 scrollIntoView 沿该轴滚动整页
@@ -336,6 +353,7 @@ export class ScrollView implements ComponentInterface {
   }, 200)
 
   componentDidRender () {
+    this.renderCoordinates = undefined
     handleStencilNodes(this.el)
     if (this.scrollAxesChanged) {
       this.scrollAxesChanged = false
