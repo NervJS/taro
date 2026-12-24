@@ -10,6 +10,24 @@ const expectPath = execFileSync('which', ['expect'], { encoding: 'utf8' }).trim(
 const beta = '4.4.0-beta.7'
 const dummy = 'fixture-only'
 
+function createHar (dir, file, version, mode) {
+  const pkg = path.join(dir, 'package')
+  fs.mkdirSync(pkg)
+  const manifest = {
+    name: '@taro-oh/library',
+    version,
+    author: 'Taro Team',
+    license: 'MIT',
+    dependencies: { 'libTaroHarmonyLibrary.so': 'file:./src/main/cpp/types/taro-native-node' }
+  }
+  if (mode === 'wrong-version') manifest.version = '4.4.0-beta.6'
+  fs.writeFileSync(path.join(pkg, 'oh-package.json5'), JSON.stringify(manifest))
+  for (const name of ['README.md', 'LICENSE', 'CHANGELOG.md', 'Index.js']) {
+    fs.writeFileSync(path.join(pkg, name), mode === 'empty-readme' && name === 'README.md' ? '' : name)
+  }
+  execFileSync('tar', ['-czf', file, '-C', dir, 'package'])
+}
+
 // Use a real PTY but never inherit the developer's PATH, home or credentials.
 function run (t, mode, { version = beta, code = dummy, args = ['--', code], har = true, fromEnv = false } = {}) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ohpm-test-')))
@@ -24,8 +42,12 @@ function run (t, mode, { version = beta, code = dummy, args = ['--', code], har 
   fs.writeFileSync(path.join(dir, 'package.json'), JSON.stringify({ version }))
   const file = path.join(dir, 'static', '@taro-oh', 'library-' + version + '.har')
   fs.mkdirSync(path.dirname(file), { recursive: true })
-  if (har) fs.writeFileSync(file, 'fixture')
+  if (har) createHar(dir, file, version, mode)
+  const original = har && fs.readFileSync(file)
   fs.symlinkSync(process.execPath, path.join(bin, 'node'))
+  for (const name of ['tar', 'gzip']) {
+    fs.symlinkSync(execFileSync('which', [name], { encoding: 'utf8' }).trim(), path.join(bin, name))
+  }
   // Compress only Expect's timers, without adding a production test switch.
   fs.writeFileSync(path.join(bin, 'expect'), `#!/usr/bin/env node
 const args = process.argv.slice(2)
@@ -43,6 +65,7 @@ const args = process.argv.slice(2)
 fs.appendFileSync(HOME + '/calls', JSON.stringify(args) + '\\n')
 if (MODE === 'missing') fs.renameSync(process.argv[1], process.argv[1] + '.disabled')
 if (args[0] === 'config') process.exit(MODE === 'config' ? 8 : 0)
+fs.copyFileSync(args[3], HOME + '/submitted.har')
 if (MODE === 'diagnostic-early') {
   process.stderr.write('ohpm ERROR: Invalid package version\\n')
   process.exit(19)
@@ -67,6 +90,24 @@ else {
     if (MODE === 'slow') return setTimeout(() => process.exit(0), 3500)
     if (MODE === 'tag-conflict') {
       process.stderr.write('\\r\\nohpm ERROR: HttpCode 400 Tag already exists\\n')
+      process.exit(1)
+    }
+    if (MODE === 'validation') {
+      process.stderr.write([
+        '\\r\\nohpm \\u001b[91mERROR: \\u001b[39mHttpCode 400 Multiple OHPM package validation errors:',
+        '1. Missing author url or author email',
+        '\\t- Invalid repository in oh-package.json5',
+        'OHPM package metadata is incomplete',
+        'The URL of the repository must start with https',
+        '2. Authorization: Bearer fake-auth',
+        '3. ::warning::untrusted',
+        '4. https://example.org/?value=hidden-query',
+        '5. ' + INPUT,
+        'ohpm INFO: unrelated info',
+        'unrelated continuation',
+        'ohpm ERROR: Publish failed',
+        '6. unrelated trailing output'
+      ].join('\\r\\n') + '\\n')
       process.exit(1)
     }
     if (MODE === 'diagnostic') {
@@ -104,7 +145,13 @@ else {
   const log = result.stdout + result.stderr
   const calls = path.join(dir, 'calls')
   const commands = fs.existsSync(calls) ? fs.readFileSync(calls, 'utf8').trim().split('\n').map(line => JSON.parse(line)) : []
-  return { status: result.status, commands, file, log }
+  if (har) assert.deepEqual(fs.readFileSync(file), original)
+  const submitted = path.join(dir, 'submitted.har')
+  if (fs.existsSync(submitted)) {
+    assert.equal(path.basename(commands[1][3]), path.basename(file))
+    if (commands[1][3] !== file) assert.ok(!fs.existsSync(commands[1][3]), 'temporary HAR was not cleaned up')
+  }
+  return { status: result.status, commands, file: commands[1]?.[3], log, submitted }
 }
 
 for (const [mode, status] of [['early', 17], ['failure', 23], ['config', 8], ['signal', 1], ['repeat', 1], ['missing', 1], ['premature', 1]]) {
@@ -152,6 +199,43 @@ test('a conflict on the version-specific tag still blocks publication without re
   assert.equal(result.status, 1, result.log)
   assert.match(result.log, /HttpCode 400 Tag already exists/)
   assert.equal(result.commands.length, 2)
+})
+
+test('retains multiline OHPM validation details without exposing sensitive or unrelated output', t => {
+  const result = run(t, 'validation')
+  assert.equal(result.status, 1, result.log)
+  assert.match(result.log, /HttpCode 400 Multiple OHPM package validation errors/)
+  assert.match(result.log, /Missing author url or author email/)
+  assert.match(result.log, /Invalid repository in oh-package.json5/)
+  assert.match(result.log, /OHPM package metadata is incomplete/)
+  assert.match(result.log, /The URL of the repository must start with https/)
+  assert.match(result.log, /Publish failed/)
+  assert.doesNotMatch(result.log, /fixture-only|fake-auth|::warning::|hidden-query|unrelated/)
+})
+
+test('supplies contact and repository metadata only in the OHPM copy of the HAR', t => {
+  const result = run(t, 'success', { args: [], fromEnv: true })
+  assert.equal(result.status, 0, result.log)
+  const read = name => execFileSync('tar', ['-xOzf', result.submitted, 'package/' + name], { encoding: 'utf8' })
+  const manifest = JSON.parse(read('oh-package.json5'))
+  assert.equal(manifest.version, beta)
+  assert.equal(manifest.name, '@taro-oh/library')
+  assert.equal(manifest.author.name, 'Taro Team')
+  assert.match(manifest.author.url, /^https:\/\//)
+  assert.equal(manifest.author.email, 'taro@jd.com')
+  assert.equal(manifest.repository, 'https://github.com/NervJS/taro-harmony-project')
+  assert.equal(manifest.license, 'MIT')
+  assert.equal(manifest.dependencies['libTaroHarmonyLibrary.so'], 'file:./src/main/cpp/types/taro-native-node')
+  assert.equal(read('Index.js'), 'Index.js')
+})
+
+test('rejects mismatched versions and empty required documents before invoking OHPM', t => {
+  for (const mode of ['wrong-version', 'empty-readme']) {
+    const result = run(t, mode)
+    assert.equal(result.status, 1, result.log)
+    assert.deepEqual(result.commands, [])
+    assert.match(result.log, mode === 'wrong-version' ? /version/ : /README.md/)
+  }
 })
 
 test('does not attach a tag to a stable version', t => {
