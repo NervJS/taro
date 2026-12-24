@@ -1,0 +1,18 @@
+examples/shared-runtime/native-comp-project/plugin-mv/index.js
+  h_9aa72df2b085c9 23-30,32,37-41,46-58,66-69
+examples/shared-runtime/taro-project/plugin-mv/index.js
+  h_9aa72df2b085c9 18-25,27-32,37-49,55-58
+packages/taro-webpack5-runner/docs/async-subpackages.md
+  h_9aa72df2b085c9 218
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "9fda2ae054c1239304de1b05f6529561e43527f0",
+  "prompts": {},
+  "humans": {
+    "h_9aa72df2b085c9": {
+      "author": "sammyfeng <sammyfeng0530@outlook.com>"
+    }
+  }
+}
