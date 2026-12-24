@@ -594,8 +594,18 @@ describe('async-subpackage-sibling plugin-mv watch 回归用例', () => {
 
       // 第 3 轮：移除动态 import，本轮无异步产物（磁盘仍残留旧 index.js 及 chunk）
       writeRound(cartEntry, [])
-      expect(fs.existsSync(hostCartAsyncPath)).toBe(false)
+      expect(fs.readdirSync(hostCartAsyncPath).sort()).toEqual(['index.js', 'index.json', 'index.wxml'])
       expect(fs.existsSync(path.join(hostCartPath, 'pages/cart/index.js'))).toBe(true)
+
+      // 校验宿主 app.json 注册的异步分包页面均存在对应 .js/.json/.wxml
+      const hostAppJson = fs.readJSONSync(path.resolve(__dirname, '../../../examples/async-subpackage-sibling/miniapp/app.json'))
+      const asyncSubPkg = hostAppJson.subPackages.find((item: any) => item.root === 'pages/cart-async')
+      expect(asyncSubPkg).toBeDefined()
+      for (const page of asyncSubPkg.pages) {
+        for (const ext of ['.js', '.json', '.wxml']) {
+          expect(fs.existsSync(path.join(hostCartAsyncPath, `${page}${ext}`))).toBe(true)
+        }
+      }
     } finally {
       fs.removeSync(tempRoot)
     }

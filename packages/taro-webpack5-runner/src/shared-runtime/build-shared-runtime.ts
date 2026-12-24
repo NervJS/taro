@@ -165,14 +165,21 @@ function hasMatchingOwnerMarker (outputDir: string, projectId: string): boolean 
   }
 }
 
-function isOwnedAsyncDir (asyncDir: string, projectId: string): boolean {
+function hashFileContent (filePath: string): string {
+  return crypto.createHash('sha256').update(fs.readFileSync(filePath)).digest('hex')
+}
+
+function readOwnedAsyncManifest (asyncDir: string, projectId: string): Record<string, any> | null {
   const manifestPath = path.join(asyncDir, 'runtime-manifest.json')
-  if (!fs.existsSync(manifestPath)) return false
+  if (!fs.existsSync(manifestPath)) return null
   try {
     const manifest = fs.readJSONSync(manifestPath)
-    return manifest?.generatedBy === ASYNC_PROVIDER_GENERATED_BY && manifest?.ownerId === projectId
+    if (manifest?.generatedBy === ASYNC_PROVIDER_GENERATED_BY && manifest?.ownerId === projectId) {
+      return manifest
+    }
+    return null
   } catch {
-    return false
+    return null
   }
 }
 
@@ -199,21 +206,30 @@ function hasGeneratedAsyncSubPackageDeclaration (outputDir: string, configExt: s
   return false
 }
 
-function cleanupGeneratedAsyncSubPackageConfig (outputDir: string, configExt: string) {
+function cleanupGeneratedAsyncSubPackageConfig (
+  outputDir: string,
+  configExt: string,
+  includeLegacyDeclaration = false
+) {
   const appConfigPath = path.join(outputDir, `app${configExt}`)
   if (!fs.existsSync(appConfigPath)) return
   const appConfig = fs.readJSONSync(appConfigPath)
   let changed = false
+  let hasRemainingAsyncRoot = false
   for (const key of ['subPackages', 'subpackages'] as const) {
     if (!Array.isArray(appConfig[key])) continue
-    const filtered = appConfig[key].filter((sub: any) => !isGeneratedAsyncSubPackageDeclaration(sub, true))
+    const filtered = appConfig[key].filter((sub: any) => !isGeneratedAsyncSubPackageDeclaration(sub, includeLegacyDeclaration))
     if (filtered.length !== appConfig[key].length) {
       changed = true
       if (filtered.length > 0) appConfig[key] = filtered
       else delete appConfig[key]
     }
+    if (filtered.some((sub: any) => sub?.root === SHARED_ASYNC_ROOT)) {
+      hasRemainingAsyncRoot = true
+    }
   }
-  if (appConfig.preloadRule && typeof appConfig.preloadRule === 'object') {
+  // 仍有未确认归属或宿主接管的 shared-async-v1 声明时，保留对应 preloadRule。
+  if (!hasRemainingAsyncRoot && appConfig.preloadRule && typeof appConfig.preloadRule === 'object') {
     for (const [page, rule] of Object.entries<any>(appConfig.preloadRule)) {
       if (!Array.isArray(rule?.packages) || !rule.packages.includes(SHARED_ASYNC_ROOT)) continue
       const remaining = rule.packages.filter((pkg: string) => pkg !== SHARED_ASYNC_ROOT)
@@ -254,15 +270,25 @@ function cleanupGeneratedAsyncProvider (
     return
   }
 
+  let canCleanLegacyDeclaration = false
+  let manifestPathToRemove: string | null = null
+  const ownedFilesToRemove: string[] = []
+  const unknownEntries: string[] = []
+
   if (asyncDirExists) {
     const asyncConflict = findBusinessAssetInAsyncRoot(businessAssets)
     if (asyncConflict) {
       throw new Error(`[taro-shared] 业务产物 "${asyncConflict}" 占用了共享运行时保留目录 "${SHARED_ASYNC_ROOT}"，已中止清理以避免误删。`)
     }
-    if (!isOwnedAsyncDir(asyncDir, projectId)) {
+    const manifest = readOwnedAsyncManifest(asyncDir, projectId)
+    if (!manifest) {
       console.warn(`[taro-shared] 检测到 ${SHARED_ASYNC_ROOT}/ 非当前项目生成的异步核，已跳过清理以避免误删外部/宿主产物。`)
       return
     }
+    canCleanLegacyDeclaration = hasConfirmedLegacyIndexFiles(asyncDir, providerEntry, templExt, configExt)
+    const generatedFiles = manifest.generatedFiles && typeof manifest.generatedFiles === 'object'
+      ? manifest.generatedFiles as Record<string, unknown>
+      : {}
     const expectedContents = new Map<string, string>([
       ['index.js', providerEntry],
       [`index${templExt}`, LEGACY_SHARED_ASYNC_INDEX_TEMPL],
@@ -275,29 +301,45 @@ function cleanupGeneratedAsyncProvider (
       `${SHARED_ASYNC_PROVIDER_NAME}.js`,
       `${SHARED_ASYNC_PROVIDER_NAME}.js.LICENSE.txt`,
       `${SHARED_ASYNC_PROVIDER_NAME}.js.map`,
-      'runtime-manifest.json',
     ])
-    const unknownEntries: string[] = []
     for (const entry of fs.readdirSync(asyncDir)) {
       const entryPath = path.join(asyncDir, entry)
+      if (entry === 'runtime-manifest.json' && fs.lstatSync(entryPath).isFile()) {
+        manifestPathToRemove = entryPath
+        continue
+      }
       const isRegularFile = fs.lstatSync(entryPath).isFile()
-      const isOwnedEntry = isRegularFile && (
-        generatedDynamicFiles.has(entry) ||
-        (expectedContents.has(entry) && fs.readFileSync(entryPath, 'utf8') === expectedContents.get(entry))
-      )
-      if (isOwnedEntry) {
-        fs.removeSync(entryPath)
+      const hasMatchingDynamicHash = isRegularFile &&
+        generatedDynamicFiles.has(entry) &&
+        Object.prototype.hasOwnProperty.call(generatedFiles, entry) &&
+        typeof generatedFiles[entry] === 'string' &&
+        hashFileContent(entryPath) === generatedFiles[entry]
+      const hasMatchingStaticContent = isRegularFile &&
+        expectedContents.has(entry) &&
+        fs.readFileSync(entryPath, 'utf8') === expectedContents.get(entry)
+      if (hasMatchingDynamicHash || hasMatchingStaticContent) {
+        ownedFilesToRemove.push(entryPath)
       } else {
         unknownEntries.push(entry)
       }
     }
-    if (unknownEntries.length > 0) {
-      console.warn(`[taro-shared] 检测到 ${SHARED_ASYNC_ROOT}/ 存在非框架生成文件（${unknownEntries.join('、')}），已保留并跳过删除目录。`)
-    } else {
-      fs.removeSync(asyncDir)
-    }
   }
-  cleanupGeneratedAsyncSubPackageConfig(outputDir, configExt)
+
+  // 先清理配置再移除文件，并把 runtime-manifest.json 与 owner 标记留到最后，确保中途中断或保留未知文件后仍可保持归属信息。
+  cleanupGeneratedAsyncSubPackageConfig(outputDir, configExt, canCleanLegacyDeclaration)
+  for (const filePath of ownedFilesToRemove) {
+    fs.removeSync(filePath)
+  }
+  if (asyncDirExists && unknownEntries.length > 0) {
+    console.warn(`[taro-shared] 检测到 ${SHARED_ASYNC_ROOT}/ 存在非框架生成文件（${unknownEntries.join('、')}），已保留并跳过删除目录。`)
+    return
+  }
+  if (manifestPathToRemove) {
+    fs.removeSync(manifestPathToRemove)
+  }
+  if (asyncDirExists) {
+    fs.removeSync(asyncDir)
+  }
   fs.removeSync(markerPath)
 }
 
@@ -647,7 +689,7 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
     // 产物元数据 manifest：记录项目根安装的包版本及其来源，以及运行时协议版本。
     // 供宿主/接入方排查版本一致性（多业务包 + 宿主 provider 的 react 单例必须版本一致）。
     const projectId = computeProjectOwnerId(appPath, outputDir)
-    writeRuntimeManifest(asyncDir, userNodeModules, extraPackages, syncExtraPackages, projectId)
+    writeRuntimeManifest(asyncDir, userNodeModules, extraPackages, syncExtraPackages, projectId, configExt, templExt)
     writeAsyncProviderOwnerMarker(outputDir, projectId)
 
     // dist 自带运行时：把 shared-async 注册进本项目 dist/app.json + 配 preloadRule，使 dist 可直接被开发者工具打开。
@@ -835,7 +877,15 @@ function copySyncCoreIntoMainPackageRoots (outputDir: string, mainPackageRoots: 
  * extraPackages 与 syncExtraPackages 的包根安装版本也一并记录，供人工比对。
  * 读取不到的包不写入版本表；这里不校验包版本兼容性，运行时只校验协议版本号。
  */
-function writeRuntimeManifest (asyncDir: string, userNodeModules: string, extraPackages: string[] = [], syncExtraPackages: string[] = [], ownerId?: string) {
+function writeRuntimeManifest (
+  asyncDir: string,
+  userNodeModules: string,
+  extraPackages: string[] = [],
+  syncExtraPackages: string[] = [],
+  ownerId?: string,
+  configExt = '.json',
+  templExt = '.wxml'
+) {
   const REACT_FAMILY = ['react', 'react-dom', 'react-reconciler', 'scheduler', '@tarojs/react']
   const versions: Record<string, string> = {}
   REACT_FAMILY.forEach((pkg) => {
@@ -855,6 +905,22 @@ function writeRuntimeManifest (asyncDir: string, userNodeModules: string, extraP
   }
   const extraVersions = collectVersions(extraPackages)
   const syncExtraVersions = collectVersions(syncExtraPackages)
+  const generatedFiles: Record<string, string> = {}
+  const candidateFiles = [
+    `${SHARED_ASYNC_PROVIDER_NAME}.js`,
+    `${SHARED_ASYNC_PROVIDER_NAME}.js.LICENSE.txt`,
+    `${SHARED_ASYNC_PROVIDER_NAME}.js.map`,
+    'index.js',
+    `${SHARED_ASYNC_PLACEHOLDER_PAGE}.js`,
+    `${SHARED_ASYNC_PLACEHOLDER_PAGE}${templExt}`,
+    `${SHARED_ASYNC_PLACEHOLDER_PAGE}${configExt}`,
+  ]
+  for (const filename of candidateFiles) {
+    const filePath = path.join(asyncDir, filename)
+    if (fs.existsSync(filePath) && fs.lstatSync(filePath).isFile()) {
+      generatedFiles[filename] = hashFileContent(filePath)
+    }
+  }
   const manifest = {
     generatedBy: ASYNC_PROVIDER_GENERATED_BY,
     ...(ownerId ? { ownerId } : {}),
@@ -865,6 +931,7 @@ function writeRuntimeManifest (asyncDir: string, userNodeModules: string, extraP
     reactFamilyVersions: versions,
     extraPackageVersions: extraVersions,
     syncExtraPackageVersions: syncExtraVersions,
+    generatedFiles,
   }
   fs.writeFileSync(path.join(asyncDir, 'runtime-manifest.json'), JSON.stringify(manifest, null, 2) + '\n')
 }

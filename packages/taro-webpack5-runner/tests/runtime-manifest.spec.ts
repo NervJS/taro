@@ -421,7 +421,15 @@ describe('async provider business output protection', () => {
     expect(fs.readFileSync(hostDataFile, 'utf8')).toBe('{"host":true}\n')
     expect(fs.existsSync(path.join(asyncDir, 'index.js'))).toBe(false)
     expect(fs.existsSync(path.join(asyncDir, 'placeholder.js'))).toBe(false)
-    expect(fs.existsSync(path.join(asyncDir, 'runtime-manifest.json'))).toBe(false)
+    expect(fs.existsSync(path.join(asyncDir, 'runtime-manifest.json'))).toBe(true)
+
+    const retryWarnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await buildSharedRuntime(combination)
+      expect(retryWarnSpy).toHaveBeenCalledWith(expect.stringContaining('host-data.json'))
+    } finally {
+      retryWarnSpy.mockRestore()
+    }
   })
 
   it('preserves modified framework-named files inside owned asyncDir when provider emission is disabled', async () => {
@@ -449,5 +457,123 @@ describe('async provider business output protection', () => {
     expect(fs.readFileSync(customPlaceholder, 'utf8')).toBe('Page({ custom: true })\n')
     expect(fs.existsSync(path.join(asyncDir, 'index.js'))).toBe(false)
     expect(fs.existsSync(path.join(asyncDir, 'placeholder.wxml'))).toBe(false)
+  })
+
+  it('preserves host-placed async-provider.js.map not recorded in manifest generatedFiles when disabling provider', async () => {
+    const combination = setup()
+    compile.mockImplementation((configs, callback) => {
+      configs.forEach(config => fs.ensureDirSync(config.output.path))
+      const asyncCfg = configs.find((c: any) => c.name === 'async-provider')
+      if (asyncCfg) {
+        fs.writeFileSync(path.join(asyncCfg.output.path, 'async-provider.js'), '/* generated provider */\n')
+      }
+      callback(null, { hasErrors: () => false })
+    })
+    await buildSharedRuntime(combination)
+    const asyncDir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    const hostMapPath = path.join(asyncDir, 'async-provider.js.map')
+    fs.writeFileSync(hostMapPath, '{"version":3,"sources":["host"]}\n')
+    combination.config = { sharedRuntimeAsyncRequest: `../${SHARED_ASYNC_ROOT}/index` }
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await buildSharedRuntime(combination)
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('async-provider.js.map'))
+    } finally {
+      warnSpy.mockRestore()
+    }
+    expect(fs.existsSync(hostMapPath)).toBe(true)
+    expect(fs.readFileSync(hostMapPath, 'utf8')).toBe('{"version":3,"sources":["host"]}\n')
+    expect(fs.existsSync(path.join(asyncDir, 'async-provider.js'))).toBe(false)
+    expect(fs.existsSync(path.join(asyncDir, 'index.js'))).toBe(false)
+  })
+
+  it('preserves host-owned legacy index declaration and preloadRule when index files are replaced', async () => {
+    const combination = setup()
+    compile.mockImplementation((configs, callback) => {
+      configs.forEach(config => fs.ensureDirSync(config.output.path))
+      callback(null, { hasErrors: () => false })
+    })
+    await buildSharedRuntime(combination)
+    const asyncDir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    fs.writeFileSync(path.join(asyncDir, 'index.js'), 'Page({ host: true })\n')
+    fs.writeFileSync(path.join(asyncDir, 'index.wxml'), '<view>host</view>\n')
+    fs.writeFileSync(path.join(asyncDir, 'index.json'), '{"navigationBarTitleText":"host"}\n')
+    const appJsonPath = path.join(combination.outputDir, 'app.json')
+    fs.writeJSONSync(appJsonPath, {
+      pages: ['pages/home/index'],
+      subPackages: [{ root: SHARED_ASYNC_ROOT, pages: ['index'], independent: false }],
+      preloadRule: { 'pages/home/index': { network: 'all', packages: [SHARED_ASYNC_ROOT] } },
+    })
+    combination.config = { sharedRuntimeAsyncRequest: `../${SHARED_ASYNC_ROOT}/index` }
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await buildSharedRuntime(combination)
+    } finally {
+      warnSpy.mockRestore()
+    }
+    expect(fs.readFileSync(path.join(asyncDir, 'index.js'), 'utf8')).toBe('Page({ host: true })\n')
+    expect(fs.readFileSync(path.join(asyncDir, 'index.wxml'), 'utf8')).toBe('<view>host</view>\n')
+    expect(fs.readFileSync(path.join(asyncDir, 'index.json'), 'utf8')).toBe('{"navigationBarTitleText":"host"}\n')
+    const appJson = fs.readJSONSync(appJsonPath)
+    expect(appJson.subPackages).toEqual([{ root: SHARED_ASYNC_ROOT, pages: ['index'], independent: false }])
+    expect(appJson.preloadRule).toEqual({ 'pages/home/index': { network: 'all', packages: [SHARED_ASYNC_ROOT] } })
+  })
+
+  it('preserves tampered async-provider.js.map even when recorded in manifest generatedFiles', async () => {
+    const combination = setup()
+    compile.mockImplementation((configs, callback) => {
+      configs.forEach(config => fs.ensureDirSync(config.output.path))
+      const asyncCfg = configs.find((c: any) => c.name === 'async-provider')
+      if (asyncCfg) {
+        fs.writeFileSync(path.join(asyncCfg.output.path, 'async-provider.js'), '/* generated provider */\n')
+        fs.writeFileSync(path.join(asyncCfg.output.path, 'async-provider.js.map'), '{"version":3,"sources":["generated"]}\n')
+      }
+      callback(null, { hasErrors: () => false })
+    })
+    await buildSharedRuntime(combination)
+    const asyncDir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    const mapPath = path.join(asyncDir, 'async-provider.js.map')
+    const manifest = fs.readJSONSync(path.join(asyncDir, 'runtime-manifest.json'))
+    expect(manifest.generatedFiles?.['async-provider.js.map']).toBeDefined()
+    fs.writeFileSync(mapPath, '{"version":3,"sources":["tampered"]}\n')
+    combination.config = { sharedRuntimeAsyncRequest: `../${SHARED_ASYNC_ROOT}/index` }
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await buildSharedRuntime(combination)
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('async-provider.js.map'))
+    } finally {
+      warnSpy.mockRestore()
+    }
+    expect(fs.readFileSync(mapPath, 'utf8')).toBe('{"version":3,"sources":["tampered"]}\n')
+    expect(fs.existsSync(path.join(asyncDir, 'async-provider.js'))).toBe(false)
+    expect(fs.existsSync(path.join(asyncDir, 'index.js'))).toBe(false)
+  })
+
+  it('preserves async-provider.js when legacy runtime-manifest.json lacks generatedFiles', async () => {
+    const combination = setup()
+    compile.mockImplementation((configs, callback) => {
+      configs.forEach(config => fs.ensureDirSync(config.output.path))
+      const asyncCfg = configs.find((c: any) => c.name === 'async-provider')
+      if (asyncCfg) {
+        fs.writeFileSync(path.join(asyncCfg.output.path, 'async-provider.js'), '/* legacy provider */\n')
+      }
+      callback(null, { hasErrors: () => false })
+    })
+    await buildSharedRuntime(combination)
+    const asyncDir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    const manifestPath = path.join(asyncDir, 'runtime-manifest.json')
+    const manifest = fs.readJSONSync(manifestPath)
+    delete manifest.generatedFiles
+    fs.writeJSONSync(manifestPath, manifest)
+    combination.config = { sharedRuntimeAsyncRequest: `../${SHARED_ASYNC_ROOT}/index` }
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await buildSharedRuntime(combination)
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('async-provider.js'))
+    } finally {
+      warnSpy.mockRestore()
+    }
+    expect(fs.readFileSync(path.join(asyncDir, 'async-provider.js'), 'utf8')).toBe('/* legacy provider */\n')
+    expect(fs.existsSync(path.join(asyncDir, 'index.js'))).toBe(false)
   })
 })

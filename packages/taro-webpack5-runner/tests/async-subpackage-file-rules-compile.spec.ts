@@ -3020,6 +3020,76 @@ describe('async subpackage shared rules (minChunks / minSize)', () => {
     expect(markerAssets.some(name => name.startsWith('common.'))).toBe(true)
     expect(markerAssets.some(name => name.startsWith('async1/') || name.startsWith('async2/'))).toBe(false)
   }, 60000)
+
+  test.each([
+    [
+      'cjs',
+      {
+        'node_modules/pkg/package.json': '{"name":"pkg","main":"index.cjs"}\n',
+        'node_modules/pkg/index.cjs': `module.exports = { marker: 'DIRECT_CJS_PKG_MARK' }\n`,
+        'src/pages/index/index.js': `export const load = () => import('pkg')\n`,
+      },
+      { test: /^node_modules\/pkg\//, root: 'async-pkg' },
+      'async-pkg',
+      'DIRECT_CJS_PKG_MARK',
+    ],
+    [
+      'json',
+      {
+        'src/data/config.json': '{"marker":"DIRECT_JSON_ENTRY_MARK"}\n',
+        'src/pages/index/index.js': `export const load = () => import('../../data/config.json')\n`,
+      },
+      { test: /^src\/data\//, root: 'async-data' },
+      'async-data',
+      'DIRECT_JSON_ENTRY_MARK',
+    ],
+  ] as const)('routes directly dynamically imported .%s module when only regular rule matches it', async (_ext, files, rule, expectedRoot, marker) => {
+    const res = await compileInlineScenario({
+      mode: 'development',
+      files: {
+        'src/app.js': `export default {}\n`,
+        ...files,
+      },
+      entries: {
+        app: 'app.js',
+        'pages/index/index': 'pages/index/index.js',
+      },
+      appConfig: { pages: ['pages/index/index'], subPackages: [] },
+      ruleInputs: [rule],
+    })
+
+    expect(res.errors).toEqual([])
+    expect(res.appJson.subPackages.some((item: any) => item.root === expectedRoot)).toBe(true)
+    const matchedAssets = jsAssets(res.assets, marker)
+    expect(matchedAssets.length).toBeGreaterThan(0)
+    expect(matchedAssets.every(name => name.startsWith(`${expectedRoot}/`))).toBe(true)
+  }, 60000)
+
+  test('keeps statically shared json in common split even when broad regular rule matches src/ without minChunks', async () => {
+    const res = await compileInlineScenario({
+      mode: 'development',
+      files: {
+        'src/app.js': `export default {}\n`,
+        'src/data.json': '{"marker":"BROAD_RULE_SHARED_JSON_MARK"}\n',
+        'src/p1/index.js': `export const load = () => import('./lazy')\n`,
+        'src/p1/lazy.js': `import data from '../data.json'; export const marker = data.marker + '_P1'\n`,
+        'src/p2/index.js': `export const load = () => import('./lazy')\n`,
+        'src/p2/lazy.js': `import data from '../data.json'; export const marker = data.marker + '_P2'\n`,
+      },
+      entries: {
+        app: 'app.js',
+        'p1/index': 'p1/index.js',
+        'p2/index': 'p2/index.js',
+      },
+      appConfig: { pages: ['p1/index', 'p2/index'], subPackages: [] },
+      ruleInputs: [
+        { test: /^src\//, root: 'async-a' },
+      ],
+    })
+
+    expect(res.errors).toEqual([])
+    const markerAssets = Object.keys(res.assets).filter(name => res.assets[name].includes('BROAD_RULE_SHARED_JSON_MARK'))
+    expect(markerAssets.some(name => name.startsWith('common.'))).toBe(true)
+    expect(markerAssets.some(name => name.startsWith('async-a/'))).toBe(false)
+  }, 60000)
 })
-
-

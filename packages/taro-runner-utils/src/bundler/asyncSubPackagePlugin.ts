@@ -773,13 +773,45 @@ export default class AsyncSubPackagePlugin {
     return this.asyncRules.some(rule => rule.minChunks != null)
   }
 
+  private matchesDirectRegularRule (module: any): boolean {
+    const regularRules = this.getRegularAsyncRules()
+    if (!regularRules.length) return false
+    const matchPaths = getModuleMatchPaths(module, this.miniPlugin.options.sourceDir)
+    if (!matchPaths.length) return false
+    return regularRules.some(rule => matchesRuleConditionsForCandidates(rule, matchPaths))
+  }
+
+  private isDirectlyDynamicallyImported (module: any, moduleGraph: any, chunkGraph?: any): boolean {
+    if (!module || !moduleGraph?.getIncomingConnections) return false
+    for (const connection of moduleGraph.getIncomingConnections(module)) {
+      if (connection?.isActive?.(undefined) === false) continue
+      const dep = connection?.dependency
+      if (!dep) continue
+      const block = moduleGraph.getParentBlock?.(dep)
+      if (!block || block === connection.originModule) continue
+      if (block.constructor?.name === 'AsyncDependenciesBlock' || chunkGraph?.getBlockChunkGroup?.(block)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  private isLegacyRuleAllowedModule (module: any, moduleGraph?: any, chunkGraph?: any): boolean {
+    if (this.isStyleModule(module)) return false
+    const resource = getModuleResource(module)
+    if (REG_SCRIPTS.test(resource)) return true
+    if (!isJavaScriptModule(module) && !isJsonModule(module)) return false
+    return this.isDirectlyDynamicallyImported(module, moduleGraph, chunkGraph) && this.matchesDirectRegularRule(module)
+  }
+
   private isAsyncSubPackageModule (module: any, context: any): boolean {
     if (!this.isEnabled()) return false
     if (this.asyncRules.length > 0) {
-      const resource = getModuleResource(module)
+      const moduleGraph = context?.moduleGraph || this.currentCompilation?.moduleGraph
+      const chunkGraph = context?.chunkGraph || this.currentCompilation?.chunkGraph
       const isAllowed = this.hasMinChunksRules()
         ? (isJavaScriptModule(module) || isJsonModule(module) || this.isStyleModule(module))
-        : (!this.isStyleModule(module) && REG_SCRIPTS.test(resource))
+        : this.isLegacyRuleAllowedModule(module, moduleGraph, chunkGraph)
       if (!isAllowed) return false
       return this.isPureAsyncModule(module, context)
     }
@@ -812,18 +844,18 @@ export default class AsyncSubPackagePlugin {
   }
 
   /** 递归展开 production scope hoisting 产生的 ConcatenatedModule，避免内部模块漏检。 */
-  private collectRuleRelevantModules (module: any, out: any[]): void {
+  private collectRuleRelevantModules (module: any, out: any[], moduleGraph?: any, chunkGraph?: any): void {
     if (!module) return
     if (this.isConcatenatedModule(module)) {
       const innerList = Array.from((module as any).modules || []) as any[]
       for (const item of innerList) {
-        this.collectRuleRelevantModules(item?.module ?? item, out)
+        this.collectRuleRelevantModules(item?.module ?? item, out, moduleGraph, chunkGraph)
       }
       return
     }
     if (this.hasMinChunksRules()) {
       if (isJavaScriptModule(module) || isJsonModule(module) || this.isStyleModule(module)) out.push(module)
-    } else if (this.isStyleModule(module) || REG_SCRIPTS.test(getModuleResource(module))) {
+    } else if (this.isStyleModule(module) || this.isLegacyRuleAllowedModule(module, moduleGraph, chunkGraph)) {
       out.push(module)
     }
   }
@@ -1255,7 +1287,7 @@ export default class AsyncSubPackagePlugin {
     const allChunkModules = this.collectAllChunkModules(chunk, chunkGraph)
     const relevantModules: any[] = []
     for (const mod of chunkGraph.getChunkModulesIterable(chunk)) {
-      this.collectRuleRelevantModules(mod, relevantModules)
+      this.collectRuleRelevantModules(mod, relevantModules, moduleGraph, chunkGraph)
     }
     if (relevantModules.length === 0) {
       this.regularSplitChunkCache.set(chunk, NO_REGULAR_SPLIT)
@@ -2016,7 +2048,7 @@ export default class AsyncSubPackagePlugin {
       if (chunk.hasRuntime?.() || chunk.canBeInitial?.()) continue
       const modules = Array.from(compilation.chunkGraph.getChunkModulesIterable(chunk))
       const relevantModules: any[] = []
-      for (const module of modules) this.collectRuleRelevantModules(module, relevantModules)
+      for (const module of modules) this.collectRuleRelevantModules(module, relevantModules, compilation.moduleGraph, compilation.chunkGraph)
       if (relevantModules.length === 0) continue
 
       const consumers = this.getConsumerPagesForChunk(chunk, compilation, pageEntryModules, pageCache)
