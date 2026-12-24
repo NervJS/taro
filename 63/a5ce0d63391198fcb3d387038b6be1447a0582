@@ -1,0 +1,24 @@
+examples/async-subpackage-sibling/taro-project/plugin-mv/index.js
+  h_9aa72df2b085c9 4-9,23-54,99-103,106-110,113-122
+packages/taro-runner-utils/src/bundler/asyncSubPackagePlugin.ts
+  h_9aa72df2b085c9 776-806,810-811,814,847,852,858,1290,2051
+packages/taro-webpack5-runner/src/shared-runtime/build-shared-runtime.ts
+  h_9aa72df2b085c9 168-172,174,177-180,182,209-213,218,221,227-229,231-232,273-277,283-284,288-291,307-310,312-321,327-342,692,880-888,908-923,934
+packages/taro-webpack5-runner/tests/async-subpackage-file-rules-compile.spec.ts
+  h_9aa72df2b085c9 3024-3059,3061-3095
+packages/taro-webpack5-runner/tests/review-regressions.spec.ts
+  h_9aa72df2b085c9 597,599-608
+packages/taro-webpack5-runner/tests/runtime-manifest.spec.ts
+  h_9aa72df2b085c9 424-432,461-578
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "63a5ce0d63391198fcb3d387038b6be1447a0582",
+  "prompts": {},
+  "humans": {
+    "h_9aa72df2b085c9": {
+      "author": "sammyfeng <sammyfeng0530@outlook.com>"
+    }
+  }
+}
