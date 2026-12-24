@@ -11,7 +11,7 @@ const beta = '4.4.0-beta.7'
 const dummy = 'fixture-only'
 
 // Use a real PTY but never inherit the developer's PATH, home or credentials.
-function run (t, mode, { version = beta, code = dummy, args = ['--', code], har = true } = {}) {
+function run (t, mode, { version = beta, code = dummy, args = ['--', code], har = true, fromEnv = false } = {}) {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'ohpm-test-')))
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
   const bin = path.join(dir, 'bin')
@@ -43,6 +43,10 @@ const args = process.argv.slice(2)
 fs.appendFileSync(HOME + '/calls', JSON.stringify(args) + '\\n')
 if (MODE === 'missing') fs.renameSync(process.argv[1], process.argv[1] + '.disabled')
 if (args[0] === 'config') process.exit(MODE === 'config' ? 8 : 0)
+if (MODE === 'diagnostic-early') {
+  process.stderr.write('ohpm ERROR: Invalid package version\\n')
+  process.exit(19)
+}
 if (MODE === 'premature') process.exit(0)
 if (MODE === 'early') process.exit(17)
 if (MODE === 'signal') process.kill(process.pid, 'SIGTERM')
@@ -61,6 +65,17 @@ else {
     if (MODE === 'repeat') return process.stdout.write(prompt)
     if (MODE === 'stall') return
     if (MODE === 'slow') return setTimeout(() => process.exit(0), 3500)
+    if (MODE === 'diagnostic') {
+      process.stderr.write('\\r\\nohpm \\u001b[91mERROR: \\u001b[39m403 Forbidden: package permission denied\\n')
+      process.stderr.write('ohpm ERROR: Authorization: Bearer secret-auth\\n')
+      process.stderr.write('ohpm ERROR: --publish_id=' + INPUT + ' token=hidden-value\\n')
+      process.stderr.write('ohpm ERROR: https://example.org/api?secret=signed-url\\n')
+      process.stderr.write('ohpm ERROR: ::warning::untrusted\\n')
+      process.stderr.write('ohpm ERROR: ' + INPUT + '\\n')
+      process.stderr.write('ohpm ERROR: request failed with E403\\n')
+      process.stderr.write('internal debug secret-debug\\n')
+      process.exit(1)
+    }
     process.stderr.write(INPUT)
     process.exit(MODE === 'failure' ? 23 : 0)
   })
@@ -75,6 +90,7 @@ else {
       PATH: bin,
       MODE: mode,
       INPUT: code,
+      OHPM_PUBLISH_CODE: fromEnv ? code : undefined,
       TS_NODE_PROJECT: path.join(root, 'tsconfig.json')
     },
     encoding: 'utf8',
@@ -132,4 +148,20 @@ test('rejects missing arguments, control characters and missing HAR before invok
     assert.equal(result.status, 1, result.log)
     assert.deepEqual(result.commands, [])
   }
+})
+
+test('keeps actionable OHPM errors and hides credentials, URLs and runner commands', t => {
+  const result = run(t, 'diagnostic', { args: [], fromEnv: true })
+  assert.equal(result.status, 1)
+  assert.match(result.log, /exit 1 during completion/)
+  assert.match(result.log, /403 Forbidden: package permission denied/)
+  assert.match(result.log, /request failed with E403/)
+  assert.doesNotMatch(result.log, /fixture-only|secret-auth|hidden-value|signed-url|::warning::|secret-debug/)
+})
+
+test('also reports a rejection before the password prompt', t => {
+  const result = run(t, 'diagnostic-early')
+  assert.equal(result.status, 19)
+  assert.match(result.log, /exit 19 during prompt/)
+  assert.match(result.log, /Invalid package version/)
 })

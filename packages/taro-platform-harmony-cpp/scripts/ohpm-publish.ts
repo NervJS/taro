@@ -2,6 +2,7 @@ import { spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { stripVTControlCharacters } from 'node:util'
 
 import { PKG_NAME, PKG_VERSION, STATIC_FOLDER_NAME } from '../src/utils/constant'
 
@@ -10,7 +11,8 @@ const workspaceRoot = path.dirname(__dirname)
 // OHPM 5.0.16 reads raw TTY chunks and discards chunks containing control
 // characters. Wait for its mask before sending Enter, never a fixed sleep.
 const publishScript = String.raw`
-log_user 0
+# stdout is captured privately by spawnSync. Only emit wrapper status on stderr.
+log_user 1
 set code $env(OHPM_INPUT)
 unset env(OHPM_INPUT)
 set args [list ohpm publish --publish_id $code $env(HAR_PATH)]
@@ -18,7 +20,7 @@ if {$env(HAR_TAG) ne ""} { lappend args --tag $env(HAR_TAG) }
 spawn -noecho {*}$args
 
 proc stop {reason status} {
-  puts $reason
+  puts stderr $reason
   catch {exec /bin/kill -KILL [exp_pid]}
   catch {close}
   wait
@@ -46,15 +48,15 @@ expect {
   eof {
     set result [wait]
     if {[lindex $result 2] != 0 || [lindex $result 4] eq "CHILDKILLED"} {
-      puts "abnormal termination during $stage"
+      puts stderr "abnormal termination during $stage"
       exit 1
     }
     set status [lindex $result 3]
     if {$status == 0 && $stage ne "completion"} {
-      puts "unexpected EOF during $stage"
+      puts stderr "unexpected EOF during $stage"
       exit 1
     }
-    if {$status != 0} { puts "exit $status during $stage" }
+    if {$status != 0} { puts stderr "exit $status during $stage" }
     exit $status
   }
 }
@@ -65,10 +67,32 @@ function failureCode (error: Error | undefined, status: number | null): number {
   return status || 1
 }
 
+// Expect may capture terminal echo and Tcl exceptions containing the command.
+function reportFailure (output: string, diagnostic: string, code: string, status: number) {
+  const reason = diagnostic.split(/\r?\n/).find(line =>
+    /^(?:(?:exit \d+|abnormal termination|unexpected EOF|timeout) during (?:prompt|input|completion)|repeated passphrase prompt)$/.test(line)
+  )
+  console.error('OHPM failed:', reason || 'exit ' + status)
+  const clean = stripVTControlCharacters(output)
+    .replaceAll(code, '[redacted]')
+    .replace(/https?:\/\/[^\s]+/gi, '[url]')
+  const errors = new Set<string>()
+  for (const line of clean.split(/[\r\n]/)) {
+    const message = line.match(/ohpm\s+ERROR:\s*(.+)/i)?.[1]
+    if (!message || /::|##\[|\p{Cc}|authorization|bearer|password|passphrase|token|secret|publish[_-]?id|signature\s*[:=]|private.key\s*[:=]|cookie|-----|[a-z0-9+/=_-]{40,}/iu.test(message)) continue
+    errors.add(message.slice(0, 400))
+  }
+  for (const message of [...errors].slice(-6)) console.error('OHPM error:', message)
+}
+
 function main (): number {
-  const [, , separator, code, ...extra] = process.argv
-  if (separator !== '--' || !code?.trim() || /\p{Cc}/u.test(code) || extra.length) {
-    console.error('OHPM requires exactly one publish code after --')
+  const args = process.argv.slice(2)
+  const code = args.length === 0
+    ? process.env.OHPM_PUBLISH_CODE
+    : args.length === 2 && args[0] === '--' ? args[1] : undefined
+  delete process.env.OHPM_PUBLISH_CODE
+  if (!code?.trim() || /\p{Cc}/u.test(code)) {
+    console.error('OHPM requires a publish code via OHPM_PUBLISH_CODE or after --')
     return 1
   }
   const harPath = path.resolve(workspaceRoot, STATIC_FOLDER_NAME, `${PKG_NAME}-${PKG_VERSION}.har`)
@@ -79,11 +103,13 @@ function main (): number {
 
   const home = os.homedir() === '/github/home' ? '/root' : os.homedir()
   const config = spawnSync('ohpm', ['config', 'set', 'key_path', path.join(home, '.ssh/taro_harmony')], {
-    cwd: workspaceRoot, stdio: 'ignore', timeout: 30000, killSignal: 'SIGKILL'
+    cwd: workspaceRoot, encoding: 'utf8', timeout: 30000, killSignal: 'SIGKILL'
   })
   if (config.error || config.status !== 0) {
     console.error('OHPM key path configuration failed')
-    return failureCode(config.error, config.status)
+    const status = failureCode(config.error, config.status)
+    reportFailure([config.stdout, config.stderr].join('\n'), '', code, status)
+    return status
   }
 
   const tag = PKG_VERSION.match(/-([^.\s]+)\.\d+$/)?.[1] || ''
@@ -97,9 +123,8 @@ function main (): number {
     killSignal: 'SIGKILL'
   })
   if (result.error || result.status !== 0) {
-    // Only the wrapper's diagnostics are safe. Tcl errors may include the command.
     const status = failureCode(result.error, result.status)
-    console.error('OHPM failed:', result.stdout?.trim() || result.signal || status)
+    reportFailure(result.stdout || '', result.stderr || '', code, status)
     return status
   }
   return 0
