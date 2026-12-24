@@ -70,5 +70,10 @@
   "peerDependencies": {
     "react": "*",
     "solid-js": "*"
+  },
+  "peerDependenciesMeta": {
+    "solid-js": {
+      "optional": true
+    }
   }
 }
