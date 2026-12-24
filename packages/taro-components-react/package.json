@@ -35,6 +35,9 @@
   "keywords": [],
   "author": "",
   "license": "MIT",
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "dependencies": {
     "@babel/runtime": "^7.24.4",
     "@tarojs/components": "workspace:*",
@@ -67,5 +70,10 @@
   "peerDependencies": {
     "react": "*",
     "solid-js": "*"
+  },
+  "peerDependenciesMeta": {
+    "solid-js": {
+      "optional": true
+    }
   }
 }
