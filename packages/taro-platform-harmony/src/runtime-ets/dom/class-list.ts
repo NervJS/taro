@@ -5,7 +5,7 @@ export class ClassList {
 
   constructor (className: string, el: any) {
     this.el = el
-    this.tokenList = className.match(/\S+/g) || []
+    this.tokenList = className.match(/[^\t\n\f\r ]+/g) || []
   }
 
   public get value () {
