@@ -1,0 +1,20 @@
+packages/taro-runner-utils/src/bundler/asyncSubPackagePlugin.ts
+  h_9aa72df2b085c9 796-806,812,815
+packages/taro-webpack5-runner/src/shared-runtime/build-shared-runtime.ts
+  h_9aa72df2b085c9 212-215,217,223-226,232-233,235,250-269,274,290-293,305,331-333,340,348,355-373,380-381,468,703-706,737,928,955,957,963-970,972-974
+packages/taro-webpack5-runner/tests/async-subpackage-file-rules-compile.spec.ts
+  h_9aa72df2b085c9 3095-3132
+packages/taro-webpack5-runner/tests/runtime-manifest.spec.ts
+  h_9aa72df2b085c9 305-317,448,456,473,478,531,578-648
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "ca528d66da3f592c8034d9938fc067b7a8da3c33",
+  "prompts": {},
+  "humans": {
+    "h_9aa72df2b085c9": {
+      "author": "sammyfeng <sammyfeng0530@outlook.com>"
+    }
+  }
+}
