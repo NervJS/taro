@@ -63,9 +63,14 @@
 
 **Taro** is an open style cross-platform and -framework solution that supports users to develop WeChat/JD/Baidu/Alipay/ByteDance/QQ mini-programs/H5 and React Native applications with React/Vue/Nerv and other frameworks. Nowadays, there are various types of mini-programs on the market. Multiple platforms such as Web, React Native, and WeChat mini-programs are widely used by the developers. Different codes are written while we require to show features on different platforms. The ability to be compatible with multiple platforms within one code is extremely needed.
 
+### Requirements
+
+Taro 4.4.0 and later require Node.js `^20.19.0 || >=22.12.0` (**Node.js 24 LTS** recommended). Projects staying on Node.js 18 should pin Taro `4.3.x`. See the [Taro 4.4.0 Node.js Migration Guide](./docs/taro-4.4.0-node/migration-guide.md) for details.
+
 ### Version
 
-To migrate from Taro 1/2 to Taro 3, please refer to [The definitive guide to Taro version upgrades](https://docs.taro.zone/blog/2020-09-01-taro-versions).
+- To upgrade from Taro 4.3.x to Taro 4.4.0 (Node.js 20+ minimum requirement), please refer to the [Taro 4.4.0 Node.js Migration Guide](./docs/taro-4.4.0-node/migration-guide.md) and [Beta Announcement](./docs/taro-4.4.0-node/beta-announcement.md).
+- To migrate from Taro 1/2 to Taro 3, please refer to [The definitive guide to Taro version upgrades](https://docs.taro.zone/blog/2020-09-01-taro-versions).
 
 ## Resources
 

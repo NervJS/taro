@@ -98,10 +98,10 @@ jobs:
         uses: pnpm/action-setup@v4
         with:
           version: 10.0.0
-      - name: Setup Node 18
+      - name: Setup Node 24
         uses: actions/setup-node@v6
         with:
-          node-version: 18
+          node-version: 24
           cache: 'pnpm'
           registry-url: 'https://registry.npmjs.org' # Don't touch!
       - name: Git Identity
@@ -169,6 +169,10 @@ jobs:
       # Bootstrap project
       - name: Install dependencies
         run: pnpm -r install --frozen-lockfile
+      # Verify engines.node consistency before any release side effects
+      - name: Verify Node.js engines consistency (D01/D02)
+        run: node scripts/check-node-engines.js --mode=check --expected "^20.19.0 || >=22.12.0"
+        shell: bash
       - name: Download all artifacts
         uses: actions/download-artifact@v6
         with:
