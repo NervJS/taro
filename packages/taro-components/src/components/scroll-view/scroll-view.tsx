@@ -17,6 +17,13 @@ interface ScrollCoordinates {
   top?: ScrollCoordinate
 }
 
+type ScrollCoordinateProp = number | string | null | undefined
+
+function parseScrollCoordinate (value: ScrollCoordinateProp) {
+  // A missing or removed attribute is distinct from an explicit zero.
+  return value == null ? NaN : Number(value)
+}
+
 function easeOutScroll (from: number, to: number, duration = 500, callback?, isCurrent = () => true) {
   if (from === to || typeof from !== 'number') {
     return
@@ -97,16 +104,18 @@ export class ScrollView implements ComponentInterface {
 
   @Watch('mpScrollLeft')
   watchScrollLeft (newVal, oldVal) {
-    if (this.scrollX || this.mpScrollIntoViewOffset != null) this.setScrollCoordinate('left', Number(newVal), Number(oldVal ?? 0))
+    if (this.scrollX || this.mpScrollIntoViewOffset != null) this.setScrollCoordinate('left', newVal, oldVal)
   }
 
   @Watch('mpScrollTop')
   watchScrollTop (newVal, oldVal) {
-    if (this.scrollY || this.mpScrollIntoViewOffset != null) this.setScrollCoordinate('top', Number(newVal), Number(oldVal ?? 0))
+    if (this.scrollY || this.mpScrollIntoViewOffset != null) this.setScrollCoordinate('top', newVal, oldVal)
   }
 
-  private setScrollCoordinate (axis: 'left' | 'top', value: number, previous: number) {
+  private setScrollCoordinate (axis: 'left' | 'top', newVal: ScrollCoordinateProp, oldVal: ScrollCoordinateProp) {
+    const value = parseScrollCoordinate(newVal)
     if (!Number.isFinite(value)) return
+    const previous = parseScrollCoordinate(oldVal)
     if (this.pendingAnchor && (this.mpScrollIntoViewOffset == null || this.scrollAxesChanged || this.pendingAnchor.selector)) {
       // User scrolling can change the DOM position without changing the controlled prop.
       if (this.mpScrollIntoViewOffset == null && value === previous) return
@@ -312,8 +321,8 @@ export class ScrollView implements ComponentInterface {
 
   componentDidLoad () {
     this.applyScrollCoordinates({
-      top: { value: Number(this.mpScrollTop) },
-      left: { value: Number(this.mpScrollLeft) },
+      top: { value: parseScrollCoordinate(this.mpScrollTop) },
+      left: { value: parseScrollCoordinate(this.mpScrollLeft) },
     })
     if (this.mpScrollIntoViewOffset != null) this.mpScrollIntoViewMethod(this.mpScrollIntoView)
   }

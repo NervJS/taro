@@ -226,6 +226,106 @@ describe('controlled anchor scrolling', () => {
     expect(scrollTo).toHaveBeenLastCalledWith({ left, behavior: 'auto' })
   })
 
+  it.each([
+    { offset: 0, both: false, top: 400, left: 0 },
+    { offset: 20, both: false, top: 400, left: 0 },
+    { offset: 20, both: true, top: 400, left: 20 },
+  ])('honors a newer coordinate before the visible anchor initializes (offset=$offset, both=$both)', ({ offset, both, top, left }) => {
+    const view = (scrollTop?: number) => (
+      <ScrollView scrollY scrollX={both} scrollWithAnimation={false} scrollIntoView='anchor'
+        scrollIntoViewOffset={offset} scrollIntoViewAlignment='start' scrollTop={scrollTop}
+      ><div id='anchor' /></ScrollView>
+    )
+    scrollTo.mockImplementation(function (options) {
+      if (options.top !== undefined) this.scrollTop = options.top
+      if (options.left !== undefined) this.scrollLeft = options.left
+    })
+    const { container, rerender } = render(view())
+    const root = container.firstElementChild!
+    jest.advanceTimersByTime(80)
+    rerender(view(400))
+    jest.advanceTimersByTime(10)
+    expect([root.scrollTop, root.scrollLeft]).toEqual([top, left])
+    jest.advanceTimersByTime(500)
+    expect([root.scrollTop, root.scrollLeft]).toEqual([top, left])
+  })
+
+  it('cancels a hidden retry when both coordinates replace the initial visible anchor', () => {
+    const view = (hidden: boolean, top?: number, left?: number) => (
+      <ScrollView scrollX scrollY scrollIntoView='anchor' scrollIntoViewOffset={20}
+        scrollWithAnimation={false} scrollTop={top} scrollLeft={left}
+      ><div id='anchor' data-hidden={hidden} /></ScrollView>
+    )
+    const { container, rerender } = render(view(false))
+    const root = container.firstElementChild!
+    jest.advanceTimersByTime(80)
+    rerender(view(true, 400))
+    jest.advanceTimersByTime(50)
+    rerender(view(false, 400, 500))
+    jest.advanceTimersByTime(600)
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect([root.scrollTop, root.scrollLeft]).toEqual([400, 500])
+  })
+
+  it.each([
+    { offset: undefined, both: false },
+    { offset: undefined, both: true },
+    { offset: 0, both: false },
+    { offset: 20, both: false },
+  ])('stops a native smooth anchor before the first frame (offset=$offset, both=$both)', ({ offset, both }) => {
+    const view = (active: boolean, scrollTop?: number) => (
+      <ScrollView scrollY scrollX={both} scrollIntoView={active ? 'anchor' : undefined} scrollIntoViewOffset={offset}
+        scrollWithAnimation={scrollTop === undefined} scrollIntoViewAlignment='start' scrollTop={scrollTop} scrollLeft={both ? scrollTop : undefined}
+      ><div id='anchor' /></ScrollView>
+    )
+    const { container, rerender } = render(view(false))
+    const root = container.firstElementChild!
+    // A native smooth scroll has been requested, but the DOM still reports zero.
+    let position = 0
+    const write = jest.fn(value => { position = value })
+    Object.defineProperty(root, 'scrollTop', { get: () => position, set: write })
+    rerender(view(true))
+    expect(offset === undefined ? nativeScrollIntoView : scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }))
+    expect(write).not.toHaveBeenCalled()
+    rerender(view(true, 0))
+    expect(write).toHaveBeenCalledWith(0)
+    // The compositor can still deliver the frame queued before cancellation.
+    position = 2
+    if (both) root.scrollLeft = 2
+    jest.advanceTimersByTime(32)
+    expect([root.scrollTop, root.scrollLeft]).toEqual([0, 0])
+  })
+
+  it('does not correct an equal coordinate after native scrolling has ended', () => {
+    const view = (top?: number) => (
+      <ScrollView scrollY scrollIntoView='anchor' scrollWithAnimation scrollTop={top}><div id='anchor' /></ScrollView>
+    )
+    const { container, rerender } = render(view())
+    const root = container.firstElementChild!
+    root.scrollTop = 150
+    root.dispatchEvent(new Event('scrollend'))
+    rerender(view(150))
+    root.scrollTop = 160
+    jest.advanceTimersByTime(32)
+    expect(root.scrollTop).toBe(160)
+  })
+
+  it('does not restore a canceled smooth position over a newer anchor', () => {
+    const view = (id?: string, top?: number) => (
+      <ScrollView scrollY scrollIntoView={id} scrollWithAnimation={top === undefined} scrollTop={top}>
+        <div id='anchor' /><div id='next' />
+      </ScrollView>
+    )
+    const { container, rerender } = render(view())
+    const root = container.firstElementChild!
+    rerender(view('anchor'))
+    rerender(view('anchor', 0))
+    nativeScrollIntoView.mockImplementation(() => { root.scrollTop = 250 })
+    rerender(view('next', 0))
+    jest.advanceTimersByTime(32)
+    expect(root.scrollTop).toBe(250)
+  })
+
   it('allows controlled coordinates after an unchanged anchor', () => {
     const content = <div id='anchor' />
     const { container, rerender } = render(
