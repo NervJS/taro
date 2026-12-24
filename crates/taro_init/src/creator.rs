@@ -48,6 +48,7 @@ pub struct CreateOptions {
   pub is_custom_template: Option<bool>,
   pub plugin_type: Option<String>,
   pub platforms: Option<Vec<String>>,
+  pub pnpm_workspace: Option<bool>,
 }
 
 #[derive(Debug)]
@@ -656,6 +657,7 @@ mod tests {
       is_custom_template: None,
       plugin_type: None,
       platforms: None,
+      pnpm_workspace: None,
     };
     let js_handlers = HashMap::new();
     let template_root = template_root.to_string_lossy().to_string();
@@ -740,6 +742,7 @@ mod tests {
       is_custom_template: None,
       plugin_type: None,
       platforms: None,
+      pnpm_workspace: None,
     };
     let js_handlers = HashMap::new();
     let template_file = template_file.to_string_lossy().to_string();
@@ -887,6 +890,7 @@ mod tests {
       is_custom_template: None,
       plugin_type: None,
       platforms: None,
+      pnpm_workspace: None,
     };
     let js_handlers = HashMap::new();
     let template_path = template_path.to_string_lossy().to_string();
@@ -958,6 +962,7 @@ mod tests {
         is_custom_template: None,
         plugin_type: None,
         platforms: None,
+        pnpm_workspace: None,
       };
       let js_handlers = HashMap::new();
       let template_path = template_root.to_string_lossy().to_string();

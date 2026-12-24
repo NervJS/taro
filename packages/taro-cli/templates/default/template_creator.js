@@ -12,6 +12,9 @@ const SOURCE_ENTRY = '/src'
 const PAGES_ENTRY = '/src/pages'
 
 const handler = {
+  '/_pnpm-workspace.yaml' (err, { pnpmWorkspace }) {
+    return !!pnpmWorkspace
+  },
   '/tsconfig.json': createWhenTs,
   '/types/global.d.ts': createWhenTs,
   '/types/vue.d.ts' (err, { framework, typescript }) {

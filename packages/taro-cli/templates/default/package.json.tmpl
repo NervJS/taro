@@ -157,10 +157,10 @@
   }{{/if}},
   "overrides": {
     "flat-cache@^6.1.13": "6.1.13"
-  },
+  }{{#unless pnpmWorkspace}},
   "pnpm": {
     "overrides": {
       "flat-cache@^6.1.13": "6.1.13"
     }
-  }
+  }{{/unless}}
 }
