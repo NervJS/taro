@@ -4,6 +4,9 @@
   "description": "Taro app Rspack runner",
   "author": "O2Team",
   "license": "MIT",
+  "publishConfig": {
+    "access": "public"
+  },
   "main": "index.js",
   "scripts": {
     "prod": "pnpm run build",

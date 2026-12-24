@@ -18,18 +18,21 @@ on:
 jobs:
   need-publish:
     permissions:
-      actions: write # to cancel running workflow (andymckay/cancel-action)
+      contents: read
     name: Need Publish
     runs-on: ubuntu-latest
     outputs:
-      ABORT: ${{ env.ABORT }}
-    env:
-      ABORT: false
-      COMMIT_MESSAGE: ''
+      ABORT: ${{ steps.guard.outputs.ABORT }}
+      PUBLISH_TAG: ${{ steps.guard.outputs.PUBLISH_TAG }}
     steps:
       # Setup
       - name: Checkout
         uses: actions/checkout@v5
+      - name: Setup Node 24
+        uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          package-manager-cache: false
 
       # Log meta
       - name: GITHUB CONTEXT
@@ -45,55 +48,47 @@ jobs:
       - name: Show commit message
         run: echo "$COMMIT_MESSAGE"
 
-      - name: Determine if should abort publish
-        run: |
-          ABORT=false
-
-          if [[ "${{ env.COMMIT_MESSAGE }}" == *"--skip"* ]]; then
-            echo "Found --skip flag, aborting publish"
-            ABORT=true
-          elif [[ "${{ env.COMMIT_MESSAGE }}" != "chore(release):"* ]]; then
-            echo "Not a release commit"
-            ABORT=${{ !env.MOCK_PUBLISH }}
-          elif [[ "${{ github.event_name }}" == "push" && "${{ env.COMMIT_MESSAGE }}" != *"--tag="* ]]; then
-            echo "Push event without tag"
-            ABORT=${{ !env.MOCK_PUBLISH }}
-          fi
-
-          echo "ABORT=$ABORT" >> $GITHUB_ENV
-          echo "Final ABORT value: $ABORT"
+      - name: Test release tag policy
+        run: node --test scripts/__tests__/check-publish-tag.test.js scripts/__tests__/check-release-refs.test.js
+      - name: Validate release tag
+        id: guard
+        env:
+          PR_MERGED: ${{ github.event.pull_request.merged }}
+        run: node scripts/check-publish-tag.js
 
   build-rust-binding:
     name: Build Rust Binding
     needs: [need-publish]
-    if: needs.need-publish.outputs.ABORT != 'true'
+    if: needs.need-publish.outputs.ABORT == 'false' && needs.need-publish.outputs.PUBLISH_TAG != ''
     uses: ./.github/workflows/build-rust-binding.yml
 
   build-rust-wasm:
     name: Build Rust WASM
     needs: [need-publish]
-    if: needs.need-publish.outputs.ABORT != 'true'
+    if: needs.need-publish.outputs.ABORT == 'false' && needs.need-publish.outputs.PUBLISH_TAG != ''
     uses: ./.github/workflows/build-rust-wasm.yml
 
   publish:
     permissions:
       contents: write # to create tags and refs
-      actions: write # to cancel running workflow (andymckay/cancel-action)
+      actions: read
       issues: write # to create comment
       pull-requests: write # to create comment and so on
     name: Publish
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     needs: [need-publish, build-rust-binding, build-rust-wasm]
-    if: needs.need-publish.outputs.ABORT != 'true'
+    if: needs.need-publish.outputs.ABORT == 'false' && needs.need-publish.outputs.PUBLISH_TAG != ''
     env:
       CURRENT_VERSION: ''
-      PUBLISH_PARAMS: ''
     steps:
       # Setup
       - name: Checkout
         uses: actions/checkout@v5
         with:
           ref: ${{ github.ref_name }}
+          fetch-depth: 4
+      - name: Verify checked-out release commit
+        run: test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
@@ -124,19 +119,6 @@ jobs:
           COMMIT_MESSAGE=$(git log --format=%s -n 1)
           echo "COMMIT_MESSAGE=${COMMIT_MESSAGE}" >> $GITHUB_ENV
 
-      # ------------------ If event is push -------------
-
-      # Get & check npm publish
-      - name: Get publish params
-        if: github.event_name == 'push'
-        run: |
-          PUBLISH_PARAMS=`echo $COMMIT_MESSAGE | grep -oE "^chore\(release\): publish \S*\s(.*)" | cut -d " " -f 4-`
-          echo "PUBLISH_PARAMS=${PUBLISH_PARAMS}" >> $GITHUB_ENV
-
-      - name: Show publish params
-        if: github.event_name == 'push'
-        run: echo "Publish pushing provide parameter [$PUBLISH_PARAMS]."
-
       # Define ${CURRENT_VERSION}
       - name: Set Current Version
         shell: bash -ex {0}
@@ -144,27 +126,9 @@ jobs:
           CURRENT_VERSION=$(node -p 'require("./package.json").version')
           echo "CURRENT_VERSION=${CURRENT_VERSION}" >> $GITHUB_ENV
 
-      # Check git tag
-      - name: Tag Check
+      - name: Check Taro release tag
         id: tag_check
-        shell: bash -ex {0}
-        run: |
-          GET_API_URL="https://api.github.com/repos/${GITHUB_REPOSITORY}/git/ref/tags/v${CURRENT_VERSION}"
-          http_status_code=$(curl -LI $GET_API_URL -o /dev/null -w '%{http_code}\n' -s \
-            -H "Authorization: token ${GITHUB_TOKEN}")
-          if [ "$http_status_code" -ne "404" ] ; then
-            echo "::set-output name=exists_tag::true"
-          else
-            echo "::set-output name=exists_tag::false"
-          fi
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # ------------------ If git tag already exists, skip -------------
-
-      - name: Git tag verification
-        if: steps.tag_check.outputs.exists_tag == false
-        uses: andymckay/cancel-action@0.3
+        run: node scripts/check-release-refs.js taro
 
       # Bootstrap project
       - name: Install dependencies
@@ -283,11 +247,19 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: NervJS/taro-harmony-project
+          ref: ${{ steps.tag_check.outputs.reuse_taro == 'true' && format('refs/tags/v{0}', env.CURRENT_VERSION) || 'main' }}
           path: packages/taro-platform-harmony-cpp/harmony_project
           submodules: true
           token: ${{ secrets.CLASSIC_PAT_TOKEN }}
+      - name: Check Harmony release tags
+        id: harmony_tags
+        env:
+          REUSE_TARO: ${{ steps.tag_check.outputs.reuse_taro }}
+        run: node scripts/check-release-refs.js harmony
       - name: Build Harmony Package
-        id: commitHar
+        env:
+          REUSE_HARMONY: ${{ steps.harmony_tags.outputs.reuse_harmony }}
+          REUSE_CPP: ${{ steps.harmony_tags.outputs.reuse_cpp }}
         run: |-
           which node
           node -v
@@ -313,31 +285,31 @@ jobs:
           cat $HOME/.hvigor/pnpm-workspace.yaml
 
           cd packages/taro-platform-harmony-cpp
-          cd harmony_project/library/src/main/cpp
-          git fetch origin --unshallow main
-          git reset --hard origin/main
-          git tag v${{ env.CURRENT_VERSION }} -m '${{ env.COMMIT_MESSAGE }}'
-          git push origin v${{ env.CURRENT_VERSION }}
-          cd ../../../..
-          git fetch origin --unshallow main
-          git reset --hard origin/main
-          git add library/src/main/cpp
-          cd ..
+          har="static/@taro-oh/library-${CURRENT_VERSION}.har"
+          if [[ "${REUSE_HARMONY:?}" == true ]]; then
+            # The tagged project already includes generated sources and changelog.
+            (cd harmony_project && hvigorw assembleHar --mode module -p module=library@default -p product=default -p buildMode=release --no-daemon --no-incremental)
+            mkdir -p static/@taro-oh
+            cp harmony_project/library/build/default/outputs/default/library.har "$har"
+          else
+            git -C harmony_project add library/src/main/cpp
+            pnpm --filter=@tarojs/plugin-platform-harmony-cpp changelog
+            pnpm --filter=@tarojs/plugin-platform-harmony-cpp build:library --har
+          fi
+          test -s "$har"
+          cmp harmony_project/library/build/default/outputs/default/library.har "$har"
 
-          pnpm --filter=@tarojs/plugin-platform-harmony-cpp changelog
-          pnpm --filter=@tarojs/plugin-platform-harmony-cpp build:library --har
-
-          cd harmony_project
-          git add library
-          git commit -m '${{ env.COMMIT_MESSAGE }}'
-          git tag v${{ env.CURRENT_VERSION }} -m '${{ env.COMMIT_MESSAGE }}'
-          git push origin main v${{ env.CURRENT_VERSION }}
-          cd ..
-          cd ../..
-
-          NEW_COMMIT_SHA=$(git rev-parse HEAD)
-          echo "sha=$NEW_COMMIT_SHA" >> $GITHUB_OUTPUT
-          echo "New commit SHA: $NEW_COMMIT_SHA"
+          if [[ "$REUSE_HARMONY" == false ]]; then
+            cd harmony_project
+            if [[ "${REUSE_CPP:?}" == false ]]; then
+              git -C library/src/main/cpp tag "v$CURRENT_VERSION" -m "$COMMIT_MESSAGE"
+              git -C library/src/main/cpp push origin "refs/tags/v$CURRENT_VERSION"
+            fi
+            git add library
+            git commit -m "$COMMIT_MESSAGE"
+            git tag "v$CURRENT_VERSION" -m "$COMMIT_MESSAGE"
+            git push --atomic origin HEAD:refs/heads/main "refs/tags/v$CURRENT_VERSION"
+          fi
         shell: bash
       - name: List Packages
         run: |-
@@ -365,13 +337,13 @@ jobs:
 
       # Create git tag
       - name: Create Git Tag
-        if: env.MOCK_PUBLISH != 'true'
+        if: env.MOCK_PUBLISH != 'true' && steps.tag_check.outputs.reuse_taro == 'false'
         uses: azu/action-package-version-to-git-tag@v2
         with:
           version: ${{ env.CURRENT_VERSION }}
           github_token: ${{ secrets.GITHUB_TOKEN }}
           github_repo: ${{ github.repository }}
-          git_commit_sha: ${{ steps.commitHar.outputs.sha || github.sha }}
+          git_commit_sha: ${{ github.sha }}
           git_tag_prefix: 'v'
 
       # ------------------ publish -------------
@@ -385,22 +357,21 @@ jobs:
           known_hosts: unnecessary
       - name: Publish ohpm registry
         if: env.MOCK_PUBLISH != 'true'
+        env:
+          OHPM_PUBLISH_CODE: ${{ secrets.OHPM_PUBLISH_CODE }}
         run: |
           if ! command -v expect &> /dev/null; then
             echo "Installing expect..."
             sudo apt-get update && sudo apt-get install -y expect
           fi
-          pnpm --filter=@tarojs/plugin-platform-harmony-cpp ohpm-publish -- ${{ secrets.OHPM_PUBLISH_CODE }}
+          pnpm --filter=@tarojs/plugin-platform-harmony-cpp ohpm-publish
 
       - name: Publish
         if: env.MOCK_PUBLISH != 'true'
         run: |
-          if [ '${{ github.event_name }}' == 'pull_request' ] ; then
-            pnpm publish --registry=https://registry.npmjs.org/ --publish-branch=${{ github.ref_name }} -r
-          elif [ '${{ github.event_name }}' == 'push' ] ; then
-            pnpm publish --registry=https://registry.npmjs.org/ --publish-branch=${{ github.ref_name }} -r ${{ env.PUBLISH_PARAMS }}
-          fi
+          pnpm publish --registry=https://registry.npmjs.org/ --publish-branch="$GITHUB_REF_NAME" -r --tag="${PUBLISH_TAG:?Missing validated release tag}"
         env:
+          PUBLISH_TAG: ${{ needs.need-publish.outputs.PUBLISH_TAG }}
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
 
