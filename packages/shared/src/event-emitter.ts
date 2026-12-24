@@ -37,7 +37,7 @@ export class Events {
 
   once (events: EventName, callback: (...r: any[]) => void, context?: any): this {
     let fired = false
-    const wrapper = (...args: any[]) => {
+    const wrapper: ((...args: any[]) => void) & { _callback?: (...r: any[]) => void } = (...args: any[]) => {
       // Note: 监听器内再次 trigger 同一事件时，wrapper 会在 off 之前被重入，
       // 因此用 fired 标记保证回调只执行一次；回调报错时也需要解绑。
       if (fired) {
@@ -51,6 +51,8 @@ export class Events {
       }
     }
 
+    // 记录原回调，使 off(events, callback) 也能解绑通过 once 注册的监听器
+    wrapper._callback = callback
     this.on(events, wrapper, context)
 
     return this
@@ -80,7 +82,7 @@ export class Events {
       while ((node = node.next) !== tail) {
         const cb = node.callback
         const ctx = node.context
-        if ((callback && cb !== callback) || (context && ctx !== context)) {
+        if ((callback && cb !== callback && cb._callback !== callback) || (context && ctx !== context)) {
           this.on(event, cb, ctx)
         }
       }
