@@ -6,17 +6,22 @@ use std::{
 use console::style;
 use napi::threadsafe_function::ThreadsafeFunction;
 use napi_derive::napi;
+use tokio::process::Command;
 
 use crate::{
   constants::{CSSType, CompilerType, FrameworkType, NpmType, PeriodType, FILE_FILTER},
   creator::{CreateOptions, Creator},
   rn::edit::change_default_name_in_template,
-  utils::{get_all_files_in_folder, init_git, install_deps, package_manager_command},
+  utils::{get_all_files_in_folder, init_git, install_with_program, package_manager_program},
 };
 
 // pnpm 10.0 reads overrides from package.json. Newer pnpm versions require
 // workspace settings, but a nested workspace would shadow the parent's policy.
-async fn use_pnpm_workspace(project_path: &Path, auto_install: bool) -> anyhow::Result<bool> {
+async fn use_pnpm_workspace(
+  project_path: &Path,
+  auto_install: bool,
+  pnpm: &Path,
+) -> anyhow::Result<bool> {
   let project_path = std::env::current_dir()?.join(project_path);
   // The project may not exist yet. Resolve links before checking workspace ownership.
   let existing_dir = project_path
@@ -37,7 +42,7 @@ async fn use_pnpm_workspace(project_path: &Path, auto_install: bool) -> anyhow::
   } else {
     existing_dir
   };
-  match probe_pnpm_version(probe_dir).await {
+  match probe_pnpm_version(probe_dir, pnpm).await {
     Err(error) if !auto_install => {
       eprintln!("无法检测 pnpm 版本，保留 package.json 中的 pnpm 10 配置: {error}");
       Ok(false)
@@ -46,8 +51,10 @@ async fn use_pnpm_workspace(project_path: &Path, auto_install: bool) -> anyhow::
   }
 }
 
-async fn probe_pnpm_version(dir: &Path) -> anyhow::Result<bool> {
-  let output = match package_manager_command("pnpm")
+async fn probe_pnpm_version(dir: &Path, pnpm: &Path) -> anyhow::Result<bool> {
+  let output = match Command::new(pnpm)
+    // The probe may run outside the project. Never pin a version in the parent manifest.
+    .env("COREPACK_ENABLE_AUTO_PIN", "0")
     .current_dir(dir)
     .arg("--version")
     .output()
@@ -166,9 +173,11 @@ impl Project {
     let filter = &FILE_FILTER;
     let all_files = get_all_files_in_folder(template_path.clone(), filter, None)?;
     let auto_install = self.auto_install.unwrap_or(true);
+    // Resolve relative PATH entries before init_git changes the working directory.
+    let program = package_manager_program(&self.npm)?;
     let pnpm_workspace = self.template == "default"
       && self.npm == NpmType::Pnpm
-      && use_pnpm_workspace(&project_path, auto_install).await?;
+      && use_pnpm_workspace(&project_path, auto_install, &program).await?;
     let mut create_options = CreateOptions {
       css: Some(self.css.clone()),
       css_ext: None,
@@ -226,7 +235,7 @@ impl Project {
     println!();
     init_git(&self.project_name, project_path_str.as_str())?;
     if auto_install {
-      install_deps(&self.npm, project_path_str.as_str(), || self.call_success()).await?;
+      install_with_program(&program, project_path_str.as_str(), || self.call_success()).await?;
     } else {
       self.call_success();
     }

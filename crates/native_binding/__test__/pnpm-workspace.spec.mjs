@@ -42,8 +42,9 @@ function stubPnpm (cwd) {
     const manager = manifest.packageManager || JSON.parse(fs.readFileSync('../package.json', 'utf8')).packageManager
     const version = manager.split('@')[1]
     fs.appendFileSync(process.env.CALL_LOG, arg + ' ' + version + '\\n')
-    if (arg === 'install') process.exit(0)
+    if (arg === 'install') process.exit(process.env.COREPACK_ENABLE_AUTO_PIN === '1' ? 0 : 2)
     if (arg !== '--version') process.exit(2)
+    if (process.env.COREPACK_ENABLE_AUTO_PIN !== '0') fs.writeFileSync('auto-pinned', version)
     if (version === 'fail') { console.error('Corepack refused pnpm'); process.exit(1) }
     console.log(version)
   `)
@@ -57,7 +58,9 @@ function createProject (fixture, { caller = '10.0.0', target = '12.0.0', autoIns
   const { cwd, projectRoot, project } = fixture
   pinPnpm(cwd, caller)
   pinPnpm(projectRoot, target)
-  stubPnpm(cwd)
+  const bin = join(cwd, 'tools')
+  mkdirSync(bin)
+  stubPnpm(bin)
   const options = {
     projectRoot,
     projectName: 'demo',
@@ -88,10 +91,11 @@ function createProject (fixture, { caller = '10.0.0', target = '12.0.0', autoIns
     timeout: 15000,
     env: {
       ...process.env,
-      PATH: cwd + delimiter + process.env.PATH,
+      PATH: (windows ? 'tools' : bin) + delimiter + process.env.PATH,
+      COREPACK_ENABLE_AUTO_PIN: '1',
       CALL_LOG: log,
       NODE_BIN: process.execPath,
-      STUB: join(cwd, 'probe.cjs')
+      STUB: join(bin, 'probe.cjs')
     }
   })
   if (result.error) throw result.error
@@ -123,6 +127,14 @@ test('pnpm 12 target gets workspace settings when launched from pnpm 10', t => {
   const result = createProject(createFixture(t), { autoInstall: true })
   checkProject(t, result, true)
   t.deepEqual(result.calls, ['--version 12.0.0', 'install 12.0.0'])
+  t.regex(result.stdout, /安装项目依赖成功/)
+})
+
+test('a version probe cannot auto-pin Corepack in the parent directory', t => {
+  const fixture = createFixture(t)
+  const result = createProject(fixture)
+  checkProject(t, result, true)
+  t.false(existsSync(join(fixture.projectRoot, 'auto-pinned')))
 })
 
 test('without auto-install a failed version probe warns and still generates the project', t => {

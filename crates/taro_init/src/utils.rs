@@ -88,24 +88,34 @@ pub fn normalize_path_path(p: &dyn AsRef<Path>) -> String {
   normalize_path_str(&path)
 }
 
-pub(crate) fn package_manager_command(cmd: &str) -> Command {
+pub(crate) fn package_manager_program(npm: &NpmType) -> anyhow::Result<PathBuf> {
+  let cmd = PACKAGES_MANAGEMENT
+    .get(npm)
+    .context("未配置包管理器")?
+    .command;
   // On Windows Rust only appends .exe, but Corepack and npm ship pnpm.cmd.
   // Respect PATH order for both the version probe and install.
   #[cfg(windows)]
   if cmd == "pnpm" {
+    let cwd = env::current_dir()?;
     let paths = env::var_os("PATH").unwrap_or_default();
     let mut candidates = env::split_paths(&paths)
-      .filter(|dir| dir.is_absolute())
+      .filter(|dir| !dir.as_os_str().is_empty())
+      .map(|dir| cwd.join(dir))
       .flat_map(|dir| [dir.join("pnpm.exe"), dir.join("pnpm.cmd")]);
     if let Some(path) = candidates.find(|path| path.is_file()) {
-      return Command::new(path);
+      return Ok(path);
     }
   }
-  Command::new(cmd)
+  Ok(PathBuf::from(cmd))
 }
 
 pub async fn execute_command(cmd: &str, args: &[&str]) -> anyhow::Result<()> {
-  let mut command = package_manager_command(cmd);
+  execute_program(Path::new(cmd), args).await
+}
+
+async fn execute_program(program: &Path, args: &[&str]) -> anyhow::Result<()> {
+  let mut command = Command::new(program);
   command.args(args);
 
   let mut child = command
@@ -148,36 +158,44 @@ pub async fn install_deps<F>(npm: &NpmType, project_path: &str, cb: F) -> anyhow
 where
   F: FnOnce(),
 {
-  let command = PACKAGES_MANAGEMENT.get(npm);
-  if let Some(command) = command {
-    let command = command.command;
-    println!(
-      "执行安装项目依赖 {}, 需要一会儿...",
-      style(command.to_owned() + " install").cyan().bold()
-    );
-    
-    // 确保在项目目录中执行
-    env::set_current_dir(project_path)?;
-    
-    let output = execute_command(command, &["install"]).await;
-    match output {
-      result::Result::Ok(_) => {
-        println!(
-          "{} {}",
-          style("✔").green(),
-          format!("{}", style("安装项目依赖成功").green())
-        );
-        cb();
-      }
-      Err(e) => {
-        println!(
-          "{} {}",
-          style("✘").red(),
-          format!("{}", style("安装项目依赖失败，请自行重新安装！").red())
-        );
-        if e.to_string().contains("No such file or directory") {
-          println!("没有找到命令 {}, 请检查！", command);
-        }
+  install_with_program(&package_manager_program(npm)?, project_path, cb).await
+}
+
+pub(crate) async fn install_with_program<F>(
+  program: &Path,
+  project_path: &str,
+  cb: F,
+) -> anyhow::Result<()>
+where
+  F: FnOnce(),
+{
+  let command = program.to_string_lossy();
+  println!(
+    "执行安装项目依赖 {}, 需要一会儿...",
+    style(format!("{command} install")).cyan().bold()
+  );
+
+  // 确保在项目目录中执行
+  env::set_current_dir(project_path)?;
+
+  let output = execute_program(program, &["install"]).await;
+  match output {
+    result::Result::Ok(_) => {
+      println!(
+        "{} {}",
+        style("✔").green(),
+        format!("{}", style("安装项目依赖成功").green())
+      );
+      cb();
+    }
+    Err(e) => {
+      println!(
+        "{} {}",
+        style("✘").red(),
+        format!("{}", style("安装项目依赖失败，请自行重新安装！").red())
+      );
+      if e.to_string().contains("No such file or directory") {
+        println!("没有找到命令 {}, 请检查！", command);
       }
     }
   }
