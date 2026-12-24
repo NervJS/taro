@@ -65,6 +65,10 @@ else {
     if (MODE === 'repeat') return process.stdout.write(prompt)
     if (MODE === 'stall') return
     if (MODE === 'slow') return setTimeout(() => process.exit(0), 3500)
+    if (MODE === 'tag-conflict') {
+      process.stderr.write('\\r\\nohpm ERROR: HttpCode 400 Tag already exists\\n')
+      process.exit(1)
+    }
     if (MODE === 'diagnostic') {
       process.stderr.write('\\r\\nohpm \\u001b[91mERROR: \\u001b[39m403 Forbidden: package permission denied\\n')
       process.stderr.write('ohpm ERROR: Authorization: Bearer secret-auth\\n')
@@ -127,12 +131,27 @@ test('allows a slow completion beyond the initial prompt deadline', t => {
   assert.equal(result.commands.length, 2)
 })
 
-test('preserves beta tag and passes special characters literally without logging them', t => {
+test('avoids the occupied OHPM beta tag and passes special characters literally without logging them', t => {
   const code = 'dummy$[x];"\\value'
   const result = run(t, 'success', { code })
   assert.equal(result.status, 0, result.log)
-  assert.deepEqual(result.commands[1], ['publish', '--publish_id', code, result.file, '--tag', 'beta'])
+  assert.deepEqual(result.commands[1], ['publish', '--publish_id', code, result.file, '--tag', 'taro-4.4.0-beta.7'])
   assert.ok(!result.log.includes('dummy'))
+})
+
+test('uses distinct OHPM tags for subsequent prereleases and patches', t => {
+  for (const version of ['4.4.0-beta.8', '4.4.0-beta.7-patch.1', '4.4.0-alpha.1']) {
+    const result = run(t, 'success', { version, args: [], fromEnv: true })
+    assert.equal(result.status, 0, result.log)
+    assert.deepEqual(result.commands[1], ['publish', '--publish_id', dummy, result.file, '--tag', 'taro-' + version])
+  }
+})
+
+test('a conflict on the version-specific tag still blocks publication without retrying', t => {
+  const result = run(t, 'tag-conflict')
+  assert.equal(result.status, 1, result.log)
+  assert.match(result.log, /HttpCode 400 Tag already exists/)
+  assert.equal(result.commands.length, 2)
 })
 
 test('does not attach a tag to a stable version', t => {

@@ -112,7 +112,8 @@ function main (): number {
     return status
   }
 
-  const tag = PKG_VERSION.match(/-([^.\s]+)\.\d+$/)?.[1] || ''
+  // OHPM publish rejects existing tags, so each prerelease needs its own tag.
+  const tag = PKG_VERSION.includes('-') ? `taro-${PKG_VERSION}` : ''
   // Unlike -c, file mode propagates Tcl errors such as a failed spawn.
   const result = spawnSync('expect', ['-N', '-n', '-f', '-'], {
     input: publishScript,
