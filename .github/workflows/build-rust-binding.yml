@@ -14,7 +14,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        node-version: [18.x]
+        node-version: [24.x]
         settings:
           - host: macos-latest
             target: x86_64-apple-darwin
@@ -29,9 +29,11 @@ jobs:
             docker: ghcr.io/napi-rs/napi-rs/nodejs-rust:lts-debian
             build: |-
               set -e &&
+              node -v &&
               npm install -g corepack@0.31.0 &&
               corepack enable &&
               corepack prepare pnpm@10.0.0 --activate &&
+              pnpm -v &&
               pnpm build:binding:release --target x86_64-unknown-linux-gnu &&
               strip crates/native_binding/*.node
           - host: ubuntu-22.04
@@ -39,9 +41,11 @@ jobs:
             docker: ghcr.io/napi-rs/napi-rs/nodejs-rust:lts-alpine
             build: |-
               set -e &&
+              node -v &&
               npm install -g corepack@0.31.0 &&
               corepack enable &&
               corepack prepare pnpm@10.0.0 --activate &&
+              pnpm -v &&
               pnpm build:binding:release --target x86_64-unknown-linux-musl &&
               strip crates/native_binding/*.node
           - host: ubuntu-22.04
@@ -49,9 +53,11 @@ jobs:
             docker: ghcr.io/napi-rs/napi-rs/nodejs-rust:lts-debian-aarch64
             build: |-
               set -e &&
+              node -v &&
               npm install -g corepack@0.31.0 &&
               corepack enable &&
               corepack prepare pnpm@10.0.0 --activate &&
+              pnpm -v &&
               pnpm build:binding:release --target aarch64-unknown-linux-gnu &&
               aarch64-unknown-linux-gnu-strip crates/native_binding/*.node
           - host: macos-latest
@@ -70,10 +76,14 @@ jobs:
           version: 10.0.0
       - name: Setup Node.js ${{ matrix.node-version }}
         uses: actions/setup-node@v6
-        if: ${{ !matrix.settings.docker }}
         with:
           node-version: ${{ matrix.node-version }}
           cache: 'pnpm'
+      - name: Record host runtime versions
+        shell: bash
+        run: |
+          node -v
+          pnpm -v
       - name: Setup Rust
         uses: dtolnay/rust-toolchain@stable
         if: ${{ !matrix.settings.docker }}

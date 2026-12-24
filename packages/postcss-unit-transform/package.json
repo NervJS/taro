@@ -30,6 +30,9 @@
       "/node_modules/"
     ]
   },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "peerDependencies": {
     "postcss": "^8"
   }

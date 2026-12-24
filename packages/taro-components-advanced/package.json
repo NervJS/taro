@@ -27,6 +27,9 @@
     "test:ci": "jest --ci --runInBand"
   },
   "keywords": [],
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "dependencies": {
     "@tarojs/components": "workspace:*",
     "@tarojs/components-react": "workspace:*",

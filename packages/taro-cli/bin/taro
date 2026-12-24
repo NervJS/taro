@@ -1,5 +1,7 @@
 #! /usr/bin/env node
 
+require('./check-node-version').enforceNodeVersionForCli()
+
 require('../dist/util').printPkgVersion()
 
 const CLI = require('../dist/cli').default

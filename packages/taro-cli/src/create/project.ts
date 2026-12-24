@@ -15,7 +15,6 @@ import { isArray } from '@tarojs/shared'
 import axios from 'axios'
 import * as inquirer from 'inquirer'
 import * as ora from 'ora'
-import * as semver from 'semver'
 
 import { clearConsole, getPkgVersion, getRootPath } from '../util'
 import { TEMPLATE_CREATOR } from './constants'
@@ -62,6 +61,7 @@ interface AskMethods {
 }
 
 const NONE_AVAILABLE_TEMPLATE = '无可用模板'
+const { assertNodeVersionForProgrammatic } = require('../../bin/check-node-version')
 
 function resolveProjectConf (conf: IProjectConfOptions): IProjectConfOptions {
   if (!conf.projectName || !/^\.(?:[\\/])?$/.test(conf.projectName)) return conf
@@ -86,11 +86,8 @@ export default class Project extends Creator {
   public conf: IProjectConfOptions
 
   constructor (options: IProjectConfOptions) {
+    assertNodeVersionForProgrammatic()
     super(options.sourceRoot)
-    const unSupportedVer = semver.lt(process.version, 'v18.0.0')
-    if (unSupportedVer) {
-      throw new Error('Node.js 版本过低，推荐升级 Node.js 至 v18.0.0+')
-    }
     this.rootPath = this._rootPath
 
     this.conf = resolveProjectConf(Object.assign(
