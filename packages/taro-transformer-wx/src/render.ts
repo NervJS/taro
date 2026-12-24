@@ -107,7 +107,7 @@ function buildAssignState(pendingState: t.ObjectExpression) {
   )
 }
 
-// `catchMove={true}` 或 `catchMove` 时，onTouchMove 需要编译为 catchtouchmove，即使组件不是内置组件
+// `catchMove={true}` 或 `catchMove` 时，内置 View 的 onTouchMove 需要编译为 catchtouchmove
 function hasCatchMoveTrue (openingElement: t.JSXOpeningElement) {
   return openingElement.attributes.some((attr) => t.isJSXAttribute(attr) &&
     t.isJSXIdentifier(attr.name, { name: 'catchMove' }) &&
@@ -1364,7 +1364,7 @@ export class RenderParser {
             } else if (THIRD_PARTY_COMPONENTS.has(componentName)) {
               path.node.name = t.jSXIdentifier('bind' + name.name[2].toLowerCase() + name.name.slice(3))
             } else {
-              path.node.name = t.jSXIdentifier(`${catchTouchMove ? 'catch' : 'bind'}` + name.name.toLowerCase())
+              path.node.name = t.jSXIdentifier('bind' + name.name.toLowerCase())
             }
           }
           // let transformName = `${eventShouldBeCatched ? 'catch' : 'bind'}` + name.name.slice(2, name.name.length)

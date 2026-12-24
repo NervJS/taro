@@ -9,7 +9,7 @@ jest.mock('node:fs', () => ({
 }))
 
 describe('catchMove', () => {
-  test('onTouchMove 与 catchMove={true} 同时使用时编译为 catchtouchmove（包括非内置组件）', () => {
+  test('内置 View 上 onTouchMove 与 catchMove={true} 同时使用时编译为 catchtouchmove', () => {
     const originCode = `
       import Taro, { Component } from '@tarojs/taro'
       import { View, ScrollView } from '@tarojs/components'
@@ -18,7 +18,6 @@ describe('catchMove', () => {
         render () {
           return (
             <View>
-              <Container catchMove={true} onTouchMove={() => {}}>a</Container>
               <View catchMove={true} onTouchMove={() => {}}>b</View>
               <View onTouchMove={() => {}}>c</View>
               <ScrollView catchMove={true} onTouchMove={() => {}}>d</ScrollView>
@@ -32,7 +31,7 @@ describe('catchMove', () => {
       isNormal: false,
       code: originCode,
     })
-    expect(compressedTemplate).toContain('catchtouchmove')
+    expect(compressedTemplate).toContain('<view catch-move="true" catchtouchmove=')
     // catchMove 仅作用于 View：ScrollView 不应因 catchMove 改变事件绑定名
     expect(compressedTemplate).toContain('<scroll-view catch-move="true" bindtouchmove=')
     // 未设置 catchMove 的 View 仍保持 bindtouchmove
