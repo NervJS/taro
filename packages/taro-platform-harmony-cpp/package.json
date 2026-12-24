@@ -33,6 +33,9 @@
     "rollup": "rollup --config rollup.config.ts --configPlugin @rollup/plugin-typescript",
     "tsx": "ts-node --skipIgnore"
   },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "dependencies": {
     "@babel/core": "^7.24.7",
     "@babel/preset-env": "^7.24.4",
