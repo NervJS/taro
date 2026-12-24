@@ -241,6 +241,54 @@ describe('controlled anchor scrolling', () => {
   })
 
   it.each([
+    [undefined, 'scrollTop'],
+    [undefined, 'scrollLeft'],
+    ['anchor', 'scrollTop'],
+    ['anchor', 'scrollLeft'],
+  ] as const)('cancels a reverted coordinate without delaying the other axis (anchor=%s, axis=%s)', (id, axis) => {
+    const view = (top: number, left: number) => (
+      <ScrollView scrollX scrollY scrollTop={top} scrollLeft={left} scrollWithAnimation={false}
+        scrollIntoView={id} scrollIntoViewOffset={0} scrollIntoViewAlignment='start'
+      ><div id='anchor' /></ScrollView>
+    )
+    scrollTo.mockImplementation(function ({ top, left }) {
+      this.scrollTop = top
+      this.scrollLeft = left
+    })
+    const { container, rerender } = render(view(150, 0))
+    const root = container.firstElementChild!
+    jest.advanceTimersByTime(500)
+    expect([root.scrollTop, root.scrollLeft]).toEqual([150, 0])
+    rerender(view(400, 400))
+    jest.advanceTimersByTime(5)
+    const top = axis === 'scrollTop' ? 150 : 400
+    const left = axis === 'scrollLeft' ? 0 : 400
+    rerender(view(top, left))
+    jest.advanceTimersByTime(5)
+    expect([root.scrollTop, root.scrollLeft]).toEqual([top, left])
+  })
+
+  it.each(['scrollTop', 'scrollLeft'] as const)('interrupts only the superseded %s animation', axis => {
+    const view = (top: number, left: number, animated = false) => (
+      <ScrollView scrollX scrollY scrollTop={top} scrollLeft={left} scrollWithAnimation={animated} />
+    )
+    const { container, rerender } = render(view(0, 0))
+    const root = container.firstElementChild!
+    jest.advanceTimersByTime(10)
+    rerender(view(400, 400, true))
+    jest.advanceTimersByTime(50)
+    fireEvent.scroll(root)
+    const other = axis === 'scrollTop' ? 'scrollLeft' : 'scrollTop'
+    rerender(view(axis === 'scrollTop' ? 100 : 400, axis === 'scrollLeft' ? 100 : 400))
+    jest.advanceTimersByTime(10)
+    expect(root[axis]).toBe(100)
+    expect(root[other]).toBeGreaterThan(0)
+    expect(root[other]).toBeLessThan(400)
+    jest.advanceTimersByTime(600)
+    expect([root[axis], root[other]]).toEqual([100, 400])
+  })
+
+  it.each([
     [undefined, 'scrollLeft'],
     [undefined, 'scrollTop'],
     [0, 'scrollLeft'],
@@ -291,6 +339,28 @@ describe('controlled anchor scrolling', () => {
     rerender(view(true))
     jest.advanceTimersByTime(600)
     expect([root.scrollTop, root.scrollLeft]).toEqual([150, 200])
+  })
+
+  it.each(['scrollLeft', 'scrollTop'] as const)('finishes the other axis after %s interrupts a smooth anchor', axis => {
+    const view = (active: boolean, value?: number) => (
+      <ScrollView scrollX scrollY scrollWithAnimation scrollIntoViewOffset={0}
+        scrollIntoView={active ? 'anchor' : undefined} scrollIntoViewAlignment='start' {...{ [axis]: value }}
+      ><div id='anchor' /></ScrollView>
+    )
+    const { container, rerender } = render(view(false))
+    const root = container.firstElementChild!
+    root.firstElementChild!.getBoundingClientRect = () => ({
+      top: 150 - root.scrollTop, left: 250 - root.scrollLeft, width: 20, height: 20,
+    }) as DOMRect
+    rerender(view(true))
+    jest.advanceTimersByTime(50)
+    expect(root.scrollLeft).toBeGreaterThan(0)
+    expect(root.scrollLeft).toBeLessThan(250)
+    expect(root.scrollTop).toBeGreaterThan(0)
+    expect(root.scrollTop).toBeLessThan(150)
+    rerender(view(true, 120))
+    jest.advanceTimersByTime(600)
+    expect([root.scrollLeft, root.scrollTop]).toEqual(axis === 'scrollLeft' ? [120, 150] : [250, 120])
   })
 
   it('falls back to controlled coordinates for an absent scoped anchor', () => {

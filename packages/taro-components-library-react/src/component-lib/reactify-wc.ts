@@ -143,9 +143,19 @@ const reactifyWebComponent = WC => {
       this.clearEventHandlers()
       if (!this.ref.current) return
 
-      const el = this.ref.current as HTMLElement & { __taroLegacyScrollAnchor?: boolean }
+      const el = this.ref.current as HTMLElement & {
+        __taroLegacyScrollAnchor?: boolean
+        animated?: boolean
+        mpScrollIntoViewAlignment?: ScrollLogicalPosition
+      }
       if (WC === SCROLL_VIEW) {
-        el.__taroLegacyScrollAnchor = prevProps?.scrollIntoViewOffset == null && this.props.scrollIntoViewOffset == null
+        const hasOffset = this.props.scrollIntoViewOffset != null
+        el.__taroLegacyScrollAnchor = prevProps?.scrollIntoViewOffset == null && !hasOffset
+        // Stencil uses different property names. Set them before a coordinate can start scrolling.
+        if (!el.__taroLegacyScrollAnchor) {
+          el.animated = hasOffset && !!this.props.scrollWithAnimation
+          el.mpScrollIntoViewAlignment = hasOffset ? this.props.scrollIntoViewAlignment : undefined
+        }
       }
       try {
         Object.keys(prevProps || {}).forEach((key) => {

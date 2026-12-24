@@ -80,6 +80,76 @@ async function createOffsetFixture (props = {}) {
   return { page, root, target, scrollTo }
 }
 
+function mockScrollFrames () {
+  const frames: FrameRequestCallback[] = []
+  const requestFrame = jest.spyOn(globalThis, 'requestAnimationFrame')
+    .mockImplementation(callback => frames.push(callback))
+  const now = jest.spyOn(Date, 'now').mockReturnValue(1000)
+  return {
+    frames,
+    advance (time: number) {
+      now.mockReturnValue(time)
+      frames.splice(0).forEach(frame => frame(time))
+    },
+    restore () {
+      now.mockRestore()
+      requestFrame.mockRestore()
+    },
+  }
+}
+
+it.each(['left', 'top'])('finishes the other axis when scroll-%s interrupts an animated offset anchor', async axis => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    scrollX: true, animated: true, mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  const frames = mockScrollFrames()
+  try {
+    await page.rootInstance.mpScrollIntoViewMethod('anchor')
+    frames.advance(1100)
+    expect(root.scrollLeft).toBeGreaterThan(0)
+    expect(root.scrollLeft).toBeLessThan(250)
+    expect(root.scrollTop).toBeGreaterThan(0)
+    expect(root.scrollTop).toBeLessThan(150)
+    root.setAttribute(`scroll-${axis}`, '120')
+    frames.advance(1700)
+    expect([root.scrollLeft, root.scrollTop]).toEqual(axis === 'left' ? [120, 150] : [250, 120])
+  } finally {
+    frames.restore()
+    scrollTo.mockRestore()
+  }
+})
+
+it.each(['scroll-x', 'scroll-into-view-offset'])('stops old anchor frames after removing %s', async attribute => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({
+    scrollX: true,
+    animated: true,
+    mpScrollIntoView: 'anchor',
+    mpScrollIntoViewOffset: 20,
+    mpScrollIntoViewAlignment: 'start',
+  })
+  const animation = mockScrollFrames()
+  target.scrollIntoView = jest.fn(() => {
+    root.scrollLeft = 250
+    root.scrollTop = 150
+  })
+  try {
+    root.setAttribute('scroll-into-view-offset', '20')
+    await page.rootInstance.mpScrollIntoViewMethod('anchor')
+    animation.advance(1100)
+    const left = root.scrollLeft
+    root.setAttribute('scroll-with-animation', 'false')
+    if (attribute === 'scroll-x') root.setAttribute(attribute, 'false')
+    else root.removeAttribute(attribute)
+    await page.waitForChanges()
+    if (attribute === 'scroll-into-view-offset') expect(target.scrollIntoView).toHaveBeenCalledTimes(1)
+    animation.advance(1700)
+    expect([root.scrollLeft, root.scrollTop]).toEqual(attribute === 'scroll-x' ? [left, 170] : [250, 150])
+  } finally {
+    animation.restore()
+    scrollTo.mockRestore()
+  }
+})
+
 it.each([
   { axis: 'x', offset: 0, position: { left: 250 } },
   { axis: 'y', offset: 20, position: { top: 170 } },
@@ -115,13 +185,18 @@ it.each([
     mpScrollIntoViewOffset: offset,
     mpScrollIntoViewAlignment: 'start',
   })
+  const frames = mockScrollFrames()
   try {
     root.setAttribute(`scroll-${axis}`, 'true')
     root.setAttribute(`scroll-${coordinate}`, String(value))
     await page.waitForChanges()
-    expect(scrollTo).toHaveBeenCalledTimes(1)
-    expect(scrollTo).toHaveBeenCalledWith({ left, top, behavior: 'smooth' })
+    frames.advance(1100)
+    expect(root.scrollTop).toBeGreaterThan(0)
+    expect(root.scrollTop).toBeLessThan(top)
+    frames.advance(1600)
+    expect([root.scrollLeft, root.scrollTop]).toEqual([left, top])
   } finally {
+    frames.restore()
     scrollTo.mockRestore()
   }
 })
@@ -249,21 +324,16 @@ it.each([
   { next: { top: 100, left: 120, animated: true }, left: 120, top: 100 },
 ])('interrupts only the animations superseded by $next', async ({ next, left, top }) => {
   const { page, root, scrollTo } = await createOffsetFixture({ scrollX: true })
-  const frames: FrameRequestCallback[] = []
-  const requestFrame = jest.spyOn(globalThis, 'requestAnimationFrame')
-    .mockImplementation(callback => frames.push(callback))
-  const now = jest.spyOn(Date, 'now').mockReturnValue(1000)
+  const animation = mockScrollFrames()
   try {
     await page.rootInstance.mpScrollToMethod({ top: 400, left: 400, animated: true })
     await page.rootInstance.mpScrollToMethod(next)
     expect([root.scrollLeft, root.scrollTop]).toEqual(next.animated ? [0, 0] : [next.left ?? 0, next.top ?? 0])
-    now.mockReturnValue(1600)
-    frames.splice(0).forEach(frame => frame(1600))
+    animation.advance(1600)
     expect([root.scrollLeft, root.scrollTop]).toEqual([left, top])
-    expect(frames).toHaveLength(0)
+    expect(animation.frames).toHaveLength(0)
   } finally {
-    requestFrame.mockRestore()
-    now.mockRestore()
+    animation.restore()
     scrollTo.mockRestore()
   }
 })
@@ -272,24 +342,19 @@ it('does not let an earlier animated coordinate overwrite the latest offset', as
   const { page, root, scrollTo } = await createOffsetFixture({
     mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
   })
-  const frames: FrameRequestCallback[] = []
-  const requestFrame = jest.spyOn(globalThis, 'requestAnimationFrame')
-    .mockImplementation(callback => frames.push(callback))
-  const now = jest.spyOn(Date, 'now').mockReturnValue(1000)
+  const animation = mockScrollFrames()
   try {
     await page.rootInstance.mpScrollToMethod({ top: 100 })
     await page.rootInstance.mpScrollToMethod({ top: 400, animated: true })
-    expect(frames).toHaveLength(1)
+    expect(animation.frames).toHaveLength(1)
     root.setAttribute('scroll-into-view-offset', '20')
     await page.waitForChanges()
     expect(root.scrollTop).toBe(170)
-    now.mockReturnValue(1600)
-    frames.shift()!(1600)
+    animation.advance(1600)
     expect(root.scrollTop).toBe(170)
-    expect(frames).toHaveLength(0)
+    expect(animation.frames).toHaveLength(0)
   } finally {
-    requestFrame.mockRestore()
-    now.mockRestore()
+    animation.restore()
     scrollTo.mockRestore()
   }
 })
@@ -360,6 +425,42 @@ it.each([
     root.setAttribute(attribute, value)
     await page.waitForChanges()
     expect([root.scrollLeft, root.scrollTop]).toEqual([left, top])
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it.each([
+  { axis: 'top', left: 250, top: 400 },
+  { axis: 'left', left: 400, top: 150 },
+])('preserves an imperative $axis write after a queued native anchor', async ({ axis, left, top }) => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({ scrollX: true })
+  target.scrollIntoView = jest.fn(() => {
+    root.scrollLeft = 250
+    root.scrollTop = 150
+  })
+  try {
+    root.setAttribute('scroll-into-view', 'anchor')
+    await page.rootInstance.mpScrollToMethod({ [axis]: 400, animated: false })
+    await page.waitForChanges()
+    expect([root.scrollLeft, root.scrollTop]).toEqual([left, top])
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it.each(['left', 'top'])('keeps a return to zero after an intervening scroll-%s write', async axis => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({ scrollX: true })
+  target.scrollIntoView = jest.fn(() => {
+    root.scrollLeft = 250
+    root.scrollTop = 150
+  })
+  try {
+    root.setAttribute('scroll-into-view', 'anchor')
+    root.setAttribute(`scroll-${axis}`, '400')
+    root.setAttribute(`scroll-${axis}`, '0')
+    await page.waitForChanges()
+    expect([root.scrollLeft, root.scrollTop]).toEqual(axis === 'left' ? [0, 150] : [250, 0])
   } finally {
     scrollTo.mockRestore()
   }

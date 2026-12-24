@@ -6,9 +6,10 @@ export function scrollIntoViewWithOffset (
     offset: number
     scrollX: boolean
     scrollY: boolean
-    // A later controlled coordinate can replace either axis of the same smooth scroll.
+    // A later controlled coordinate can replace either axis of the anchor.
     top?: number
     left?: number
+    animateAxes?: (left: number, top: number) => void
     alignment?: ScrollLogicalPosition
     behavior: ScrollBehavior
   }
@@ -81,6 +82,14 @@ export function scrollIntoViewWithOffset (
       (inner.left - outer.left) / (scaleX || 1) - container.clientLeft - left - marginStart + offset,
       inner.width / (scaleX || 1) + marginStart + marginEnd, Math.max(0, container.clientWidth - left - right), inline
     )
+  }
+  // Writing either coordinate cancels a native smooth scroll on both axes.
+  // Use the component's independently cancellable animations for two-axis moves.
+  const { left, top } = position
+  if (behavior === 'smooth' && options.animateAxes && left !== undefined && top !== undefined &&
+      (left !== container.scrollLeft || top !== container.scrollTop)) {
+    options.animateAxes(left, top)
+    return
   }
   // SelectorQuery can replace the instance method with the mini-program adapter.
   const nativeScrollTo = container.ownerDocument.defaultView?.HTMLElement.prototype.scrollTo

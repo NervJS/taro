@@ -34,56 +34,11 @@ function easeOutScroll (from = 0, to = 0, callback, isCurrent: () => boolean) {
   step()
 }
 
-/** 未开启的滚动轴使用 nearest 避免原生 scrollIntoView 沿该轴滚动整页 */
-function scrollIntoView (
-  id = '',
-  animated = true,
-  scrollX = false,
-  scrollY = false,
-  scrollIntoViewAlignment?: ScrollLogicalPosition,
-  container?: HTMLElement | null,
-  offset?: number
-) {
-  if (container && offset !== undefined) {
-    const target = Array.from(container.querySelectorAll<HTMLElement>('[id]')).find(node => node.id === id)
-    if (target) {
-      scrollIntoViewWithOffset(container, target, {
-        offset: Number.isFinite(offset) ? offset : 0,
-        scrollX,
-        scrollY,
-        alignment: scrollIntoViewAlignment,
-        behavior: animated ? 'smooth' : 'auto',
-      })
-    }
-    return
-  }
-  document.querySelector(`#${id}`)?.scrollIntoView({
-    behavior: animated ? 'smooth' : 'auto',
-    block: scrollY ? (scrollIntoViewAlignment || 'center') : 'nearest',
-    inline: scrollX ? (scrollIntoViewAlignment || 'start') : 'nearest'
-  })
-}
+type ScrollAxis = 'scrollTop' | 'scrollLeft'
 
-function scrollVertical (container, scrollTop, top, isAnimation, isCurrent: () => boolean) {
-  if (isAnimation) {
-    easeOutScroll(scrollTop.current, top, pos => {
-      if (container.current) container.current.scrollTop = pos
-    }, isCurrent)
-  } else {
-    if (container.current) container.current.scrollTop = top
-  }
-  scrollTop.current = top
-}
-
-function scrollHorizontal (container, scrollLeft, left, isAnimation, isCurrent: () => boolean) {
-  if (isAnimation) {
-    easeOutScroll(scrollLeft.current, left, pos => {
-      if (container.current) container.current.scrollLeft = pos
-    }, isCurrent)
-  } else {
-    if (container.current) container.current.scrollLeft = left
-  }
-  scrollLeft.current = left
+interface PendingScroll {
+  target: number
+  timer?: ReturnType<typeof setTimeout>
 }
 
 interface IProps extends React.HTMLAttributes<HTMLDivElement> {
@@ -124,8 +79,6 @@ interface AppliedAnchor {
 const CONTROLLED_SCROLL_EPSILON = 0.5
 
 function ScrollView (props: IProps) {
-  const _scrollTop = useRef<any>(null)
-  const _scrollLeft = useRef<any>(null)
   const container = useRef<any>(null)
   const scrollEndTimerRef = useRef<NodeJS.Timeout | null>(null)
   const isScrollingRef = useRef<boolean>(false)
@@ -136,7 +89,7 @@ function ScrollView (props: IProps) {
     timer: ReturnType<typeof setTimeout>
     retry: VoidFunction
   } | null>(null)
-  const controlledScrollVersionRef = useRef(0)
+  const pendingScrollRef = useRef<Partial<Record<ScrollAxis, PendingScroll>>>({})
   const [containerHeight, setContainerHeight] = useState(0)
   const onTouchMove = (e) => {
     if (props.stopTouchMovePropagation !== false) {
@@ -144,23 +97,39 @@ function ScrollView (props: IProps) {
     }
   }
 
+  const cancelScroll = (axis: ScrollAxis) => {
+    const pending = pendingScrollRef.current[axis]
+    if (pending?.timer !== undefined) clearTimeout(pending.timer)
+    delete pendingScrollRef.current[axis]
+  }
+
+  const scheduleScroll = (axis: ScrollAxis, target: number | undefined, animated: boolean, delay = 10) => {
+    if (pendingScrollRef.current[axis]?.target === target) return
+    // A return to the current position must still cancel the previous timer or animation.
+    cancelScroll(axis)
+    const root = container.current as HTMLElement
+    if (typeof target !== 'number' || !Number.isFinite(target) || Math.abs(target - root[axis]) < CONTROLLED_SCROLL_EPSILON) return
+
+    const pending: PendingScroll = { target }
+    pendingScrollRef.current[axis] = pending
+    const isCurrent = () => pendingScrollRef.current[axis] === pending
+    const write = (position: number) => {
+      root[axis] = position
+      if (position === target) delete pendingScrollRef.current[axis]
+    }
+    const run = () => {
+      if (animated && root[axis] !== target) easeOutScroll(root[axis], target, write, isCurrent)
+      else write(target)
+    }
+    if (delay) pending.timer = setTimeout(run, delay)
+    else run()
+  }
+
   const applyControlledScrollTopLeft = (p: IProps, previous?: AppliedAnchor) => {
-    const isAnimation = !!p.scrollWithAnimation
-    const eps = CONTROLLED_SCROLL_EPSILON
-    const version = controlledScrollVersionRef.current
-    const isCurrent = () => controlledScrollVersionRef.current === version
-    if (p.scrollY && typeof p.scrollTop === 'number' && p.scrollTop !== previous?.top &&
-        (_scrollTop.current === null || Math.abs(p.scrollTop - _scrollTop.current) >= eps)) {
-      setTimeout(() => {
-        if (isCurrent()) scrollVertical(container, _scrollTop, p.scrollTop, isAnimation, isCurrent)
-      }, 10)
-    }
-    if (p.scrollX && typeof p.scrollLeft === 'number' && p.scrollLeft !== previous?.left &&
-        (_scrollLeft.current === null || Math.abs(p.scrollLeft - _scrollLeft.current) >= eps)) {
-      setTimeout(() => {
-        if (isCurrent()) scrollHorizontal(container, _scrollLeft, p.scrollLeft, isAnimation, isCurrent)
-      }, 10)
-    }
+    const top = p.scrollY ? p.scrollTop : undefined
+    const left = p.scrollX ? p.scrollLeft : undefined
+    if (!previous || top !== previous.top) scheduleScroll('scrollTop', top, p.scrollWithAnimation)
+    if (!previous || left !== previous.left) scheduleScroll('scrollLeft', left, p.scrollWithAnimation)
   }
 
   const cancelHiddenAnchor = () => {
@@ -184,7 +153,7 @@ function ScrollView (props: IProps) {
     const findTarget = () => typeof id === 'string' && id
       ? (props.scrollIntoViewOffset !== undefined
         ? Array.from(root.querySelectorAll<HTMLElement>('[id]')).find(node => node.id === id)
-        : document.querySelector(`#${id}`))
+        : document.querySelector<HTMLElement>(`#${id}`))
       : null
     const target = findTarget()
     if (!target) {
@@ -213,29 +182,45 @@ function ScrollView (props: IProps) {
       return
     }
 
-    const applyAnchor = (remember = true) => {
+    const applyAnchor = (element: HTMLElement, remember = true) => {
       // Invalidate earlier controlled timers and any animation frames they started.
-      controlledScrollVersionRef.current++
-      scrollIntoView(
-        id, props.scrollWithAnimation, !!props.scrollX, !!props.scrollY,
-        props.scrollIntoViewAlignment, root, offset
-      )
-      // A stationary anchor emits no scroll event to replace a cancelled animation's target.
-      _scrollTop.current = root.scrollTop
-      _scrollLeft.current = root.scrollLeft
+      cancelScroll('scrollTop')
+      cancelScroll('scrollLeft')
+      const { scrollX, scrollY, scrollIntoViewAlignment: alignment, scrollWithAnimation = true } = props
+      const behavior = scrollWithAnimation ? 'smooth' : 'auto'
+      if (offset !== undefined) {
+        scrollIntoViewWithOffset(root, element, {
+          offset: Number.isFinite(offset) ? offset : 0,
+          scrollX: !!scrollX,
+          scrollY: !!scrollY,
+          alignment,
+          behavior,
+          animateAxes (left, top) {
+            scheduleScroll('scrollLeft', left, true, 0)
+            scheduleScroll('scrollTop', top, true, 0)
+          },
+        })
+      } else {
+        // 未开启的滚动轴使用 nearest 避免原生 scrollIntoView 沿该轴滚动整页
+        element.scrollIntoView({
+          behavior,
+          block: scrollY ? (alignment || 'center') : 'nearest',
+          inline: scrollX ? (alignment || 'start') : 'nearest'
+        })
+      }
       if (remember) lastAppliedAnchorRef.current = anchor
     }
     if (target.getClientRects().length === 0) {
       // Keep the retry across coordinate-only updates and StrictMode effect replay.
       const retry = () => {
         const currentTarget = findTarget()
-        if (currentTarget?.isConnected && currentTarget.getClientRects().length > 0) applyAnchor()
+        if (currentTarget?.isConnected && currentTarget.getClientRects().length > 0) applyAnchor(currentTarget)
       }
       if (pendingHiddenAnchorRef.current) {
         pendingHiddenAnchorRef.current.retry = retry
         applyControlledScrollTopLeft(props)
       } else {
-        if (initial && offset === undefined) applyAnchor(false)
+        if (initial && offset === undefined) applyAnchor(target, false)
         const timer = setTimeout(() => {
           const pending = pendingHiddenAnchorRef.current
           pendingHiddenAnchorRef.current = null
@@ -246,10 +231,13 @@ function ScrollView (props: IProps) {
       return
     }
     cancelHiddenAnchor()
-    if (!initial || offset === undefined) applyAnchor()
+    if (!initial || offset === undefined) applyAnchor(target)
     if (initial) {
       // The native anchor may be inside an ancestor that becomes visible after mount.
-      const timer = setTimeout(() => applyAnchor(), 500)
+      const timer = setTimeout(() => {
+        const currentTarget = findTarget()
+        if (currentTarget) applyAnchor(currentTarget)
+      }, 500)
       return () => clearTimeout(timer)
     }
   }, [
@@ -307,8 +295,6 @@ function ScrollView (props: IProps) {
   const upperAndLowerThrottle = throttle(upperAndLower, 200)
   const _onScroll = e => {
     const { scrollLeft, scrollTop, scrollHeight, scrollWidth } = container.current
-    _scrollLeft.current = scrollLeft
-    _scrollTop.current = scrollTop
     Object.defineProperty(e, 'detail', {
       enumerable: true,
       writable: true,
@@ -364,7 +350,8 @@ function ScrollView (props: IProps) {
   // 清理定时器
   useEffect(() => {
     return () => {
-      controlledScrollVersionRef.current++
+      cancelScroll('scrollTop')
+      cancelScroll('scrollLeft')
       if (scrollEndTimerRef.current) {
         clearTimeout(scrollEndTimerRef.current)
         scrollEndTimerRef.current = null
