@@ -108,26 +108,22 @@ export default class BuildNativePlugin extends MiniPlugin {
     const rawRuntimePaths = Array.isArray(this.options.runtimePath)
       ? this.options.runtimePath
       : [this.options.runtimePath]
-    // pnpm 严格依赖下 @tarojs/runtime 所在目录无法直接 resolve 宿主项目安装的端平台插件，
-    // 需先从项目根目录（this.context）解析出绝对路径再交给 taro-runtime loader 注入。
-    const resolvedRuntimePath = rawRuntimePaths
-      .filter(Boolean)
-      .map(item => {
-        if (typeof item !== 'string') return item
-        try {
-          return require.resolve(item, { paths: [this.context] }).replace(/\\/g, '/')
-        } catch {
-          return item
+    const runtimePaths = rawRuntimePaths.filter(Boolean)
+
+    compiler.hooks.compilation.tap(PLUGIN_NAME, (compilation, { normalModuleFactory }) => {
+      const issuers = new Set<string>()
+      normalModuleFactory.hooks.beforeResolve.tap(PLUGIN_NAME, data => {
+        if (issuers.has(data.contextInfo?.issuer) && runtimePaths.includes(data.request)) {
+          data.context = compiler.context
         }
       })
-
-    compiler.hooks.compilation.tap(PLUGIN_NAME, compilation => {
       compiler.webpack.NormalModule.getCompilationHooks(compilation).loader.tap(PLUGIN_NAME, (_loaderContext, module: any) => {
         if (module.rawRequest === '@tarojs/runtime') {
+          if (module.resource) issuers.add(module.resource)
           module.loaders.unshift({
             loader: '@tarojs/taro-loader/lib/taro-runtime',
             options: {
-              runtimePath: resolvedRuntimePath
+              runtimePath: runtimePaths
             }
           })
         }

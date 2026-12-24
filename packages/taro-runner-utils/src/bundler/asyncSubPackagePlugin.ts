@@ -4,7 +4,7 @@ import { REG_SCRIPTS, REG_STYLE } from '@tarojs/helper'
 import postcss from 'postcss'
 
 import { createAsyncCommonChunkName, getAsyncRootAssetNames, getAsyncRootForModule, getSingleAsyncRootForModules, getSourceRootForResource, normalizePathForAsyncSubPackage } from './asyncSubPackage'
-import { allocateAsyncChunksShared, getModuleMatchPaths, getSourceRelativePath, matchesCondition, matchesRuleConditionsForCandidates, resolveAsyncSubPackageRule } from './asyncSubPackageConfig'
+import { allocateAsyncChunksShared, getModuleMatchPaths, getSourceRelativePath, matchesCandidates, matchesRuleConditionsForCandidates, resolveAsyncSubPackageRule } from './asyncSubPackageConfig'
 import { createSharedRuntimeWaitSource } from './asyncSubPackageRuntime'
 import { getSharedRuntimeGlobalObject, SHARED_GLOBAL_ASYNC } from './sharedRuntimeConstants'
 
@@ -505,6 +505,7 @@ export default class AsyncSubPackagePlugin {
   private usedAsyncRoots = new Set<string>()
   private generatedAsyncSubPackages = new WeakSet<SubPackage>()
   private blockedAsyncRootCompilations = new WeakSet<object>()
+  private styleConsumers = new WeakMap<object, string[]>()
   private asyncChunkConsumers = new Map<string, string[]>()
   private asyncDependencyRuleCache = new WeakMap<any, NormalizedAsyncSubPackageRule | null | undefined>()
   private asyncCrossTargetsCache = new WeakMap<any, Set<string>>()
@@ -570,6 +571,7 @@ export default class AsyncSubPackagePlugin {
         this.asyncChunkRootCache = new WeakMap()
         this.asyncChunkSourceRoots = new Map()
         this.usedAsyncRoots = new Set()
+        this.styleConsumers = new WeakMap()
         this.asyncChunkConsumers = new Map()
         this.asyncDependencyRuleCache = new WeakMap()
         this.asyncCrossTargetsCache = new WeakMap()
@@ -1129,9 +1131,7 @@ export default class AsyncSubPackagePlugin {
       if (residualHasJs && residualJsSize < (rule.minSize ?? 0)) return false
       if (!rule.exclude) return true
       return !residualAllModules.some(mod =>
-        getModuleMatchPaths(mod, this.miniPlugin.options.sourceDir).some(candidate =>
-          matchesCondition(rule.exclude!, candidate)
-        )
+        matchesCandidates(rule.exclude!, getModuleMatchPaths(mod, this.miniPlugin.options.sourceDir))
       )
     })
     if (eligibleFallbackRules.length === 0) return false
@@ -1542,19 +1542,21 @@ export default class AsyncSubPackagePlugin {
       if (hasJs && chunkJsSize < (rule.minSize ?? 0)) return false
       if (!rule.exclude) return true
       return !allChunkModuleList.some(module =>
-        getModuleMatchPaths(module, this.miniPlugin.options.sourceDir).some(candidate =>
-          matchesCondition(rule.exclude!, candidate)
-        )
+        matchesCandidates(rule.exclude!, getModuleMatchPaths(module, this.miniPlugin.options.sourceDir))
       )
     })
     if (eligibleFallbackRules.length === 0) return null
 
     // test/include 针对 chunk 根模块（存在外部 issuer 或无 active issuer 的入口模块）匹配，
     // 使组件私有 CSS/SCSS 与 helper 自动跟随，不因样式扩展名被 test 过滤误拒。
-    const chunkRootModules = relevantModules.filter(module => {
-      const origins = this.getActiveIncomingOrigins(module, compilation.moduleGraph)
-      return origins.length === 0 || origins.some(origin => !allChunkModules.has(origin))
-    })
+    const directRoots = this.getAsyncChunkRootModules(chunk, compilation.chunkGraph, compilation.moduleGraph, allChunkModules)
+      .filter(module => relevantModules.includes(module))
+    const chunkRootModules = directRoots.length > 0
+      ? directRoots
+      : relevantModules.filter(module => {
+        const origins = this.getActiveIncomingOrigins(module, compilation.moduleGraph)
+        return origins.length === 0 || origins.some(origin => !allChunkModules.has(origin))
+      })
     const candidates = chunkRootModules.length > 0 ? chunkRootModules : relevantModules
 
     let matched: NormalizedAsyncSubPackageRule | null = null
@@ -2103,6 +2105,9 @@ export default class AsyncSubPackagePlugin {
         const fallbackSharedRule = this.resolveSharedRuleForChunkFallback(chunk, relevantModules, compilation, hasJs) ||
           this.resolveFallbackRuleForChunk(chunk, relevantModules, compilation, hasJs)
         if (fallbackSharedRule) pending.push({ chunk, rule: fallbackSharedRule, consumers, hasJs })
+        else if (this.hasMinChunksRules() && !this.miniPlugin.options.commonChunks?.includes(chunk.name)) {
+          this.styleConsumers.set(chunk, consumers)
+        }
         continue
       }
 
@@ -2352,10 +2357,22 @@ export default class AsyncSubPackagePlugin {
     const styleAssetReg = new RegExp(`\\${styleExt}$`)
     const isRulesMode = this.asyncRules.length > 0
     const warnedGroups = new Set<string>()
+    const styleTargets = new Map(this.asyncChunkConsumers)
+    if (isRulesMode) {
+      for (const chunk of compilation.chunks) {
+        const consumers = this.styleConsumers.get(chunk)
+        if (!consumers?.length) continue
+        for (const file of chunk.files || []) {
+          if (!styleAssetReg.test(file)) continue
+          const chunkName = file.slice(0, -styleExt.length)
+          if (!styleTargets.has(chunkName)) styleTargets.set(chunkName, consumers)
+        }
+      }
+    }
 
-    for (const asyncRoot of this.getConfiguredAsyncRoots()) {
+    for (const asyncRoot of isRulesMode ? [''] : this.getConfiguredAsyncRoots()) {
       const asyncStyleAssets = Object.keys(compilation.assets)
-        .filter(assetName => assetName.startsWith(`${asyncRoot}/`) && styleAssetReg.test(assetName))
+        .filter(assetName => (isRulesMode || assetName.startsWith(`${asyncRoot}/`)) && styleAssetReg.test(assetName))
       if (asyncStyleAssets.length === 0) continue
 
       for (const assetName of asyncStyleAssets) {
@@ -2364,7 +2381,7 @@ export default class AsyncSubPackagePlugin {
         const targets = new Map<string, string | null>()
 
         if (isRulesMode) {
-          const consumers = this.asyncChunkConsumers.get(chunkName)
+          const consumers = styleTargets.get(chunkName)
           if (!consumers?.length) continue
           for (const consumer of consumers) {
             targets.set(`${consumer}${styleExt}`, null)

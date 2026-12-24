@@ -342,13 +342,27 @@ export function getModuleMatchPaths (module: any, sourceDir: string): string[] {
   return []
 }
 
+export function matchesCandidates (condition: AsyncResourceCondition, candidates: string[]): boolean {
+  if (!candidates.length) return false
+  const items = Array.isArray(condition) ? condition : [condition]
+  return items.some(item => {
+    if (typeof item === 'string') return candidates.some(candidate => matchesConditionItem(item, normalizeSourcePath(candidate)))
+    if (item instanceof RegExp && candidates.length > 1) {
+      const prefix = candidates[0].split('/')[0]
+      const target = item.source.startsWith(`^${prefix}\\/`) ? candidates[0] : candidates[candidates.length - 1]
+      return matchesConditionItem(item, normalizeSourcePath(target))
+    }
+    return matchesConditionItem(item, normalizeSourcePath(candidates[candidates.length - 1]))
+  })
+}
+
 export function matchesRuleConditionsForCandidates (
   rule: NormalizedAsyncSubPackageRule,
   candidates: string[]
 ): boolean {
-  if (rule.test !== undefined && !candidates.some(candidate => matchesCondition(rule.test!, candidate))) return false
-  if (rule.include && !candidates.some(candidate => matchesCondition(rule.include!, candidate))) return false
-  if (rule.exclude && candidates.some(candidate => matchesCondition(rule.exclude!, candidate))) return false
+  if (rule.test !== undefined && !matchesCandidates(rule.test, candidates)) return false
+  if (rule.include && !matchesCandidates(rule.include, candidates)) return false
+  if (rule.exclude && matchesCandidates(rule.exclude, candidates)) return false
   return true
 }
 

@@ -256,6 +256,17 @@ export abstract class BaseMiniPlugin<
       )
     }
 
+    const { config, outputDir } = this.options.combination
+    const request = config.sharedRuntimeAsyncRequest
+    if (config.sharedRuntime && typeof request === 'string' && request) {
+      const entry = path.resolve(outputDir, request.replace(/\\/g, '/').replace(/\.js$/, ''))
+      for (const root of asyncRules.flatMap(rule => rule.roots)) {
+        if (path.relative(entry, path.resolve(outputDir, root, 'index')) === '') {
+          throw new Error(`[taro asyncSubPackage] 分包 "${root}" 会覆盖共享运行时入口 "${request}"`)
+        }
+      }
+    }
+
     if (asyncRootMap.size === 0 && asyncRules.length === 0 && !this.asyncSubPackagePlugin) { return }
     if (!this.asyncSubPackagePlugin) {
       this.asyncSubPackagePlugin = new AsyncSubPackagePlugin(this)

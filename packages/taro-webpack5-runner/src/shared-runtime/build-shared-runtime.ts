@@ -3,6 +3,8 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 
 import { fs, REG_SCRIPTS } from '@tarojs/helper'
+import { parse } from 'acorn'
+import { simple } from 'acorn-walk'
 import webpack from 'webpack'
 import Chain from 'webpack-chain'
 
@@ -360,10 +362,46 @@ function cleanupGeneratedAsyncProvider (
   for (const page of retainedPages) {
     for (const ext of extensions) retainedFiles.add(page + ext)
   }
-  // 保留仍被占位脚本静态引用的运行时入口。
-  const placeholder = `${SHARED_ASYNC_PLACEHOLDER_PAGE}.js`
-  if (retainedFiles.has(placeholder) && ownedFilesToRemove.includes(placeholder)) retainedFiles.add('index.js')
-  if (retainedFiles.has('index.js') && ownedFilesToRemove.includes('index.js')) retainedFiles.add(`${SHARED_ASYNC_PROVIDER_NAME}.js`)
+  // 通过 AST 扫描仍被保留脚本静态 require 的运行时入口，避免注释或子目录同名引用误触发保留。
+  const staticDeps = new Map<string, string>([
+    ['index', 'index.js'],
+    ['index.js', 'index.js'],
+    [SHARED_ASYNC_PROVIDER_NAME, `${SHARED_ASYNC_PROVIDER_NAME}.js`],
+    [`${SHARED_ASYNC_PROVIDER_NAME}.js`, `${SHARED_ASYNC_PROVIDER_NAME}.js`],
+  ])
+  const scannedScripts = new Set<string>()
+  let addedDep = true
+  while (addedDep) {
+    addedDep = false
+    for (const file of Array.from(retainedFiles)) {
+      if (!file.endsWith('.js') || scannedScripts.has(file)) continue
+      scannedScripts.add(file)
+      const filePath = path.join(asyncDir, file)
+      if (!fs.existsSync(filePath) || !fs.lstatSync(filePath).isFile()) continue
+      let ast: any
+      try {
+        ast = parse(fs.readFileSync(filePath, 'utf8'), { ecmaVersion: 'latest', sourceType: 'module' })
+      } catch {
+        continue
+      }
+      const scriptDir = path.posix.dirname(file.replace(/\\/g, '/'))
+      simple(ast, {
+        CallExpression (node: any) {
+          if (node.callee?.type !== 'Identifier' || node.callee.name !== 'require') return
+          if (node.arguments?.length !== 1) return
+          const arg = node.arguments[0]
+          if (arg?.type !== 'Literal' || typeof arg.value !== 'string') return
+          if (!arg.value.startsWith('./') && !arg.value.startsWith('../')) return
+          const resolved = path.posix.normalize(path.posix.join(scriptDir, arg.value))
+          const target = staticDeps.get(resolved)
+          if (target && ownedFilesToRemove.includes(target) && !retainedFiles.has(target)) {
+            retainedFiles.add(target)
+            addedDep = true
+          }
+        }
+      })
+    }
+  }
   for (const name of ownedFilesToRemove) {
     if (retainedFiles.has(name)) unknownEntries.push(name)
     else fs.unlinkSync(path.join(asyncDir, name))
@@ -393,7 +431,8 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
   const templExt = fileType.templ || '.wxml'
   const appConfigPath = path.join(outputDir, `app${configExt}`)
   const sourceAppConfig = combination.miniPlugin?.appConfig
-  const diskAppConfig = !sourceAppConfig && fs.existsSync(appConfigPath) ? fs.readJSONSync(appConfigPath) : undefined
+  const checkHost = emitAsyncProvider && combination.isBuildNativeComp
+  const diskAppConfig = (!sourceAppConfig || checkHost) && fs.existsSync(appConfigPath) ? fs.readJSONSync(appConfigPath) : undefined
   const migrateLegacyDeclaration = emitAsyncProvider
     ? hasConfirmedLegacyIndexFiles(path.join(outputDir, SHARED_ASYNC_ROOT), providerEntry, templExt, configExt)
     : false
@@ -698,13 +737,14 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
       ? path.join(outputDir, SHARED_ASYNC_ROOT)
       : path.join(ensureTempEntryDir(), SHARED_ASYNC_ROOT)
     const asyncChain = base(SHARED_ASYNC_PROVIDER_NAME, asyncProviderEntry, SHARED_ASYNC_ROOT, asyncOutputPath)
+    const asyncConfig = asyncChain.toConfig()
 
-    const stats = await runWebpack([syncCoreChain.toConfig(), asyncChain.toConfig()])
+    const stats = await runWebpack([syncCoreChain.toConfig(), asyncConfig])
+    const provider = stats?.stats?.find(item => item.compilation.name === asyncConfig.name)
     if (emitAsyncProvider) {
-      const provider = stats?.stats?.find(item => item.compilation.name === SHARED_ASYNC_PROVIDER_NAME)
       providerAssets = provider?.compilation.getAssets().map(asset => asset.name) || []
     }
-    appendAsyncExternalEsModuleTypes(stats, extraPackages, globalObject, outputDir)
+    appendAsyncExternalEsModuleTypes(provider?.compilation, extraPackages, globalObject, outputDir)
   } finally {
     if (tempEntryDir) fs.removeSync(tempEntryDir)
   }
@@ -751,12 +791,11 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
  * 冷启动的 CJS interop 会立即读取 __esModule；从实际异步编译取类型，不提前执行扩展。
  */
 function appendAsyncExternalEsModuleTypes (
-  stats: webpack.MultiStats | undefined,
+  compilation: webpack.Compilation | undefined,
   extraPackages: string[],
   globalObject: string,
   outputDir: string
 ) {
-  const compilation = stats?.stats?.find(item => item.compilation.name === SHARED_ASYNC_PROVIDER_NAME)?.compilation
   const entryDependency = compilation?.entries.get(SHARED_ASYNC_PROVIDER_NAME)?.dependencies[0]
   const entryModule = entryDependency && compilation?.moduleGraph.getModule(entryDependency)
   if (!entryModule || !compilation) return
