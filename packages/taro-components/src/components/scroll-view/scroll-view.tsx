@@ -24,15 +24,7 @@ function parseScrollCoordinate (value: ScrollCoordinateProp) {
   return value == null ? NaN : Number(value)
 }
 
-function easeOutScroll (from: number, to: number, duration = 500, callback?, isCurrent = () => true) {
-  if (from === to || typeof from !== 'number') {
-    return
-  }
-  if (!Number.isFinite(duration) || duration <= 0) {
-    callback(to)
-    return
-  }
-
+function easeOutScroll (from: number, to: number, duration: number, callback: (value: number) => void, isCurrent: () => boolean) {
   const change = to - from
   const sTime = Date.now()
   const isLarger = to >= from
@@ -43,12 +35,12 @@ function easeOutScroll (from: number, to: number, duration = 500, callback?, isC
 
   function step () {
     if (!isCurrent()) return
-    from = linear(Date.now() - sTime, from, change, duration)
-    if ((isLarger && from >= to) || (!isLarger && to >= from)) {
+    const position = linear(Date.now() - sTime, from, change, duration)
+    if ((isLarger && position >= to) || (!isLarger && to >= position)) {
       callback(to)
       return
     }
-    callback(from)
+    callback(position)
     requestAnimationFrame(step)
   }
 
@@ -61,12 +53,13 @@ function easeOutScroll (from: number, to: number, duration = 500, callback?, isC
 })
 export class ScrollView implements ComponentInterface {
   // An imperative anchor can override the prop for this batch only.
-  private pendingAnchor?: ScrollCoordinates & { selector?: string }
+  private pendingAnchor?: ScrollCoordinates & { selector?: string, beforeAnchor?: ScrollCoordinates }
   // A later axis change in the same render must preserve these prop writes.
   private renderCoordinates?: ScrollCoordinates
   private scrollAxesChanged = false
   private verticalScrollVersion = 0
   private horizontalScrollVersion = 0
+  private nativeSmoothScroll = false
 
   @Element() el: HTMLElement & { __taroLegacyScrollAnchor?: boolean }
 
@@ -157,16 +150,19 @@ export class ScrollView implements ComponentInterface {
     if (!enabled && axis === 'scrollX') {
       this.horizontalScrollVersion++
       delete this.pendingAnchor?.left
+      delete this.pendingAnchor?.beforeAnchor?.left
     } else if (!enabled) {
       this.verticalScrollVersion++
       delete this.pendingAnchor?.top
+      delete this.pendingAnchor?.beforeAnchor?.top
     }
     this.scrollAxesChanged = true
   }
 
   @Watch('mpScrollIntoViewAlignment')
   watchScrollIntoViewAlignment () {
-    if (this.mpScrollIntoViewOffset != null) this.scheduleAnchorUpdate()
+    // A pending command reads the final alignment when it runs.
+    if (this.mpScrollIntoViewOffset != null && !this.pendingAnchor) this.scheduleAnchorUpdate()
   }
 
   private scheduleAnchorUpdate () {
@@ -185,7 +181,7 @@ export class ScrollView implements ComponentInterface {
   private flushAnchorUpdate () {
     // Wait for the new overflow classes before measuring the scrollport.
     if (!this.pendingAnchor || (this.scrollAxesChanged && this.mpScrollIntoViewOffset != null)) return
-    const { selector = this.mpScrollIntoView, ...coordinates } = this.pendingAnchor
+    const { selector = this.mpScrollIntoView, beforeAnchor, ...coordinates } = this.pendingAnchor
     this.pendingAnchor = undefined
     if (!this.el.isConnected) return
     const { left, top } = coordinates
@@ -193,6 +189,7 @@ export class ScrollView implements ComponentInterface {
     if (this.mpScrollIntoViewOffset != null) {
       const target = needsAnchor && this.findAnchorTarget(selector)
       if (target) return this.scrollToOffsetAnchor(target, this.mpScrollIntoViewOffset, coordinates)
+      if (beforeAnchor) return this.applyScrollCoordinates({ ...beforeAnchor, ...coordinates })
     } else if (needsAnchor || (!left && !top)) {
       // Native scrollIntoView may move both axes. Apply only changed coordinates last.
       this.mpScrollIntoViewMethod(selector)
@@ -221,6 +218,11 @@ export class ScrollView implements ComponentInterface {
       scrollHeight,
       scrollWidth
     })
+  }
+
+  @Listen('scrollend')
+  handleScrollEnd () {
+    this.nativeSmoothScroll = false
   }
 
   @Listen('touchmove')
@@ -252,33 +254,48 @@ export class ScrollView implements ComponentInterface {
   private applyScrollCoordinates ({ top, left }: ScrollCoordinates) {
     if (this.scrollY && top && Number.isFinite(top.value)) {
       const version = ++this.verticalScrollVersion
-      if (top.animated ?? this.animated) {
-        easeOutScroll(this.el.scrollTop, top.value, top.duration, pos => (this.el.scrollTop = pos), () => this.verticalScrollVersion === version)
-      } else {
-        this.el.scrollTop = top.value
-      }
+      this.applyScrollCoordinate('scrollTop', top, () => this.verticalScrollVersion === version)
     }
 
     if (this.scrollX && left && Number.isFinite(left.value)) {
       const version = ++this.horizontalScrollVersion
-      if (left.animated ?? this.animated) {
-        easeOutScroll(this.el.scrollLeft, left.value, left.duration, pos => (this.el.scrollLeft = pos), () => this.horizontalScrollVersion === version)
-      } else {
-        this.el.scrollLeft = left.value
-      }
+      this.applyScrollCoordinate('scrollLeft', left, () => this.horizontalScrollVersion === version)
+    }
+  }
+
+  private applyScrollCoordinate (axis: 'scrollTop' | 'scrollLeft', coordinate: ScrollCoordinate, isCurrent: () => boolean) {
+    const { value, animated = this.animated, duration = 500 } = coordinate
+    const from = this.el[axis]
+    if (animated && from !== value && Number.isFinite(from) && Number.isFinite(duration) && duration > 0) {
+      easeOutScroll(from, value, duration, pos => (this.el[axis] = pos), isCurrent)
+      return
+    }
+    // Even an equal write must stop a pending native animation. One compositor
+    // frame can still arrive before the next paint.
+    this.el[axis] = value
+    if (this.nativeSmoothScroll) {
+      requestAnimationFrame(() => {
+        if (!isCurrent() || !this.el.isConnected) return
+        this.nativeSmoothScroll = false
+        if (this.el[axis] !== value) this.el[axis] = value
+      })
     }
   }
 
   private findAnchorTarget (selector: string) {
     if (!selector) return
     if (this.mpScrollIntoViewOffset == null) return document.querySelector<HTMLElement>(`#${selector}`)
-    return Array.from(this.el.querySelectorAll<HTMLElement>('[id]')).find(node => node.id === selector)
+    const target = Array.from(this.el.querySelectorAll<HTMLElement>('[id]')).find(node => node.id === selector)
+    // A queued target may not have a layout box until the new axis renders.
+    if (!this.pendingAnchor && target?.getClientRects?.().length === 0) return
+    return target
   }
 
   private scrollToOffsetAnchor (target: HTMLElement, offset: number, coordinates: ScrollCoordinates = {}) {
     const { left, top } = coordinates
     if (this.scrollY) this.verticalScrollVersion++
     if (this.scrollX) this.horizontalScrollVersion++
+    this.nativeSmoothScroll = !!(this.animated || left?.animated || top?.animated)
     scrollIntoViewWithOffset(this.el, target, {
       left: left?.value,
       top: top?.value,
@@ -286,11 +303,14 @@ export class ScrollView implements ComponentInterface {
       scrollX: this.scrollX,
       scrollY: this.scrollY,
       alignment: this.mpScrollIntoViewAlignment,
-      behavior: this.animated || left?.animated || top?.animated ? 'smooth' : 'auto',
-      animateAxes: (x, y) => this.applyScrollCoordinates({
-        left: left ?? { value: x },
-        top: top ?? { value: y },
-      }),
+      behavior: this.nativeSmoothScroll ? 'smooth' : 'auto',
+      animateAxes: (x, y) => {
+        this.nativeSmoothScroll = false
+        this.applyScrollCoordinates({
+          left: left ?? { value: x },
+          top: top ?? { value: y },
+        })
+      },
     })
   }
 
@@ -301,8 +321,12 @@ export class ScrollView implements ComponentInterface {
     if (!target) return
     this.renderCoordinates = undefined
     if (this.pendingAnchor) {
-      // Replace the older command, but still wait for the new scrollport to render.
-      this.pendingAnchor = { selector }
+      // Keep earlier coordinates only as a fallback if the anchor has no box at render time.
+      const { left, top, beforeAnchor } = this.pendingAnchor
+      this.pendingAnchor = {
+        selector,
+        beforeAnchor: { left: left ?? beforeAnchor?.left, top: top ?? beforeAnchor?.top },
+      }
       return
     }
     if (this.mpScrollIntoViewOffset != null) {
@@ -310,6 +334,7 @@ export class ScrollView implements ComponentInterface {
     } else {
       this.verticalScrollVersion++
       this.horizontalScrollVersion++
+      this.nativeSmoothScroll = this.animated
       // 未开启的滚动轴使用 nearest 避免原生 scrollIntoView 沿该轴滚动整页
       target.scrollIntoView({
         behavior: this.animated ? 'smooth' : 'auto',

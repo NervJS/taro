@@ -250,6 +250,78 @@ describe('controlled anchor scrolling', () => {
     expect([root.scrollTop, root.scrollLeft]).toEqual([top, left])
   })
 
+  it.each([400, 0])('retains scrollTop=%d until a hidden scrollport has a layout box again', value => {
+    const view = (hidden: boolean, top?: number) => (
+      <div data-hidden={hidden}>
+        <ScrollView scrollY scrollIntoView='anchor' scrollIntoViewOffset={20} scrollTop={top}
+          scrollIntoViewAlignment='start' scrollWithAnimation={false}
+        ><div id='anchor' /></ScrollView>
+      </div>
+    )
+    const { container, rerender } = render(view(false))
+    const root = container.firstElementChild!.firstElementChild!
+    // Hidden scrollports report zero and ignore writes, even when scrolled before hiding.
+    let position = 300
+    Object.defineProperty(root, 'scrollTop', {
+      get: () => root.getClientRects().length ? position : 0,
+      set: next => { if (root.getClientRects().length) position = next },
+    })
+    jest.advanceTimersByTime(80)
+    rerender(view(true, value))
+    jest.advanceTimersByTime(80)
+    rerender(view(false, value))
+    jest.advanceTimersByTime(550)
+    expect(root.scrollTop).toBe(value)
+    expect(scrollTo).not.toHaveBeenCalled()
+  })
+
+  it.each(['scrollTop', 'scrollLeft'] as const)('applies %s before retrying a temporarily hidden anchor on the other axis', axis => {
+    const view = (hidden: boolean, value?: number) => (
+      <ScrollView scrollX scrollY scrollIntoView='anchor' scrollIntoViewOffset={20}
+        scrollIntoViewAlignment='start' scrollWithAnimation={false} {...{ [axis]: value }}
+      ><div id='anchor' data-hidden={hidden} /></ScrollView>
+    )
+    scrollTo.mockImplementation(function (options) {
+      if (options.top !== undefined) this.scrollTop = options.top
+      if (options.left !== undefined) this.scrollLeft = options.left
+    })
+    const { container, rerender } = render(view(false))
+    const root = container.firstElementChild!
+    jest.advanceTimersByTime(80)
+    rerender(view(true, 400))
+    jest.advanceTimersByTime(10)
+    expect(root[axis]).toBe(400)
+    expect(scrollTo).not.toHaveBeenCalled()
+    // A user scroll on the controlled axis must survive the anchor retry.
+    root[axis] = 350
+    rerender(view(false, 400))
+    jest.advanceTimersByTime(500)
+    expect([root.scrollTop, root.scrollLeft]).toEqual(axis === 'scrollTop' ? [350, 20] : [170, 350])
+  })
+
+  it('keeps an updated coordinate animating while the other axis retries its anchor', () => {
+    const view = (hidden: boolean, top?: number) => (
+      <ScrollView scrollX scrollY scrollIntoView='anchor' scrollIntoViewOffset={20} scrollWithAnimation scrollTop={top}>
+        <div id='anchor' data-hidden={hidden} />
+      </ScrollView>
+    )
+    const { container, rerender } = render(view(false))
+    const root = container.firstElementChild!
+    jest.advanceTimersByTime(80)
+    rerender(view(true, 400))
+    jest.advanceTimersByTime(250)
+    expect(root.scrollTop).toBeGreaterThan(0)
+    rerender(view(true, 600))
+    rerender(view(false, 600))
+    jest.advanceTimersByTime(300)
+    expect(root.scrollLeft).toBeGreaterThan(0)
+    expect(root.scrollTop).toBeLessThan(600)
+    jest.advanceTimersByTime(250)
+    expect(root.scrollTop).toBe(600)
+    jest.advanceTimersByTime(300)
+    expect(root.scrollLeft).toBe(20)
+  })
+
   it('cancels a hidden retry when both coordinates replace the initial visible anchor', () => {
     const view = (hidden: boolean, top?: number, left?: number) => (
       <ScrollView scrollX scrollY scrollIntoView='anchor' scrollIntoViewOffset={20}
@@ -261,6 +333,7 @@ describe('controlled anchor scrolling', () => {
     jest.advanceTimersByTime(80)
     rerender(view(true, 400))
     jest.advanceTimersByTime(50)
+    expect(root.scrollTop).toBe(400)
     rerender(view(false, 400, 500))
     jest.advanceTimersByTime(600)
     expect(scrollTo).not.toHaveBeenCalled()
@@ -366,6 +439,20 @@ describe('controlled anchor scrolling', () => {
     rerender(view(top, left))
     jest.advanceTimersByTime(5)
     expect([root.scrollTop, root.scrollLeft]).toEqual([top, left])
+  })
+
+  it('interpolates both directions from the original coordinates for 500ms', () => {
+    const { container, rerender } = render(<ScrollView scrollX scrollY />)
+    const root = container.firstElementChild!
+    root.scrollTop = 100
+    root.scrollLeft = 500
+    rerender(<ScrollView scrollX scrollY scrollWithAnimation scrollTop={500} scrollLeft={100} />)
+    jest.advanceTimersByTime(10 + 250)
+    // Allow up to one frame of progress before the midpoint.
+    expect(Math.abs(root.scrollTop - 300)).toBeLessThan(16)
+    expect(Math.abs(root.scrollLeft - 300)).toBeLessThan(16)
+    jest.advanceTimersByTime(250 + 16)
+    expect([root.scrollTop, root.scrollLeft]).toEqual([500, 100])
   })
 
   it.each(['scrollTop', 'scrollLeft'] as const)('interrupts only the superseded %s animation', axis => {
