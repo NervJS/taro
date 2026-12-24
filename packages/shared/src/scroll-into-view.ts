@@ -1,3 +1,22 @@
+/** Match a literal ID locally, keeping the legacy document fallback for native scrolling. */
+export function findScrollAnchor (container: HTMLElement, id: string, localOnly: boolean) {
+  if (!id) return
+  const target = container.ownerDocument.getElementById(id)
+  if (target && target !== container && container.contains(target)) return target
+  // Another ScrollView can use the same ID. Only scan descendants on a lookup miss.
+  const local = Array.from(container.querySelectorAll<HTMLElement>('[id]')).find(node => node.id === id)
+  return local ?? (localOnly ? undefined : target)
+}
+
+/** Allow replacement nodes in the original ScrollView, even if the ID is reused elsewhere. */
+export function captureScrollAnchorScope (container: HTMLElement, target?: HTMLElement | null) {
+  const owner = (node: HTMLElement) => node.parentElement?.closest('taro-scroll-view-core, .taro-scroll')
+  // A target missing at dispatch time may only appear in the requesting view.
+  const originalOwner = target ? owner(target) : container
+  const local = !target || container.contains(target)
+  return (node: HTMLElement) => container.contains(node) === local && owner(node) === originalOwner
+}
+
 /** Scroll only the supplied container, applying an offset to the aligned target position. */
 export function scrollIntoViewWithOffset (
   container: HTMLElement,

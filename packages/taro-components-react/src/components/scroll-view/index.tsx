@@ -1,6 +1,6 @@
 import './style/index.scss'
 
-import { isFunction, scrollIntoViewWithOffset } from '@tarojs/shared'
+import { captureScrollAnchorScope, findScrollAnchor, isFunction, scrollIntoViewWithOffset } from '@tarojs/shared'
 import classNames from 'classnames'
 
 import { ScrollElementContext } from '../../contexts/ScrollElementContext'
@@ -68,9 +68,10 @@ function ScrollView (props: IProps) {
   const isInitializedRef = useRef<boolean>(false)
   const lastAnchorRef = useRef<ScrollAnchor | null>(null)
   const nativeSmoothScrollRef = useRef(false)
-  const pendingHiddenAnchorRef = useRef<{
+  const anchorRetryRef = useRef<{
     key: string
-    timer: ReturnType<typeof setTimeout>
+    timer: ReturnType<typeof setInterval>
+    matchesScope: ReturnType<typeof captureScrollAnchorScope>
     retry: VoidFunction
   } | null>(null)
   const pendingScrollRef = useRef<Partial<Record<ScrollAxis, PendingScroll>>>({})
@@ -141,17 +142,10 @@ function ScrollView (props: IProps) {
     }
   }
 
-  const applyControlledScrollTopLeft = (p: IProps, previous?: ScrollAnchor) => {
-    const top = p.scrollY ? p.scrollTop : undefined
-    const left = p.scrollX ? p.scrollLeft : undefined
-    if (!previous || top !== previous.top) scheduleScroll('scrollTop', top, p.scrollWithAnimation)
-    if (!previous || left !== previous.left) scheduleScroll('scrollLeft', left, p.scrollWithAnimation)
-  }
-
-  const cancelHiddenAnchor = () => {
-    const pending = pendingHiddenAnchorRef.current
-    if (pending) clearTimeout(pending.timer)
-    pendingHiddenAnchorRef.current = null
+  const cancelAnchorRetry = () => {
+    const pending = anchorRetryRef.current
+    if (pending) clearInterval(pending.timer)
+    anchorRetryRef.current = null
   }
   useEffect(() => {
     const root = container.current as HTMLElement | null
@@ -159,7 +153,7 @@ function ScrollView (props: IProps) {
     root?.addEventListener('scrollend', onNativeScrollEnd)
     return () => {
       root?.removeEventListener('scrollend', onNativeScrollEnd)
-      cancelHiddenAnchor()
+      cancelAnchorRetry()
       // StrictMode replays mount effects with the same refs after clearing the initial retry.
       isInitializedRef.current = false
       lastAnchorRef.current = null
@@ -174,57 +168,62 @@ function ScrollView (props: IProps) {
     if (!props.scrollX) cancelScroll('scrollLeft')
     const initial = !isInitializedRef.current
     isInitializedRef.current = true
-    const id = props.scrollIntoView
-    const findTarget = () => typeof id === 'string' && id
-      ? (props.scrollIntoViewOffset !== undefined
-        ? Array.from(root.querySelectorAll<HTMLElement>('[id]')).find(node => node.id === id)
-        : document.querySelector<HTMLElement>(`#${id}`))
-      : null
-    const target = findTarget()
-    if (!target) {
-      cancelHiddenAnchor()
-      lastAnchorRef.current = null
-      applyControlledScrollTopLeft(props)
-      return
-    }
-
+    const id = typeof props.scrollIntoView === 'string' ? props.scrollIntoView : ''
     const offset = props.scrollIntoViewOffset
     // Without an offset, only a new anchor ID should interrupt controlled scrolling.
     const key = offset === undefined ? JSON.stringify([id]) : JSON.stringify([id, offset, props.scrollIntoViewAlignment])
-    if (pendingHiddenAnchorRef.current?.key !== key) cancelHiddenAnchor()
-    // An anchor can move both axes without changing either controlled prop.
+    if (anchorRetryRef.current?.key !== key) cancelAnchorRetry()
+    const pending = anchorRetryRef.current
+    const findTarget = () => findScrollAnchor(root, id, offset !== undefined)
+    const target = findTarget()
+    if (!target || (pending && !pending.matchesScope(target))) {
+      cancelAnchorRetry()
+      lastAnchorRef.current = null
+      if (props.scrollY) scheduleScroll('scrollTop', props.scrollTop, props.scrollWithAnimation)
+      if (props.scrollX) scheduleScroll('scrollLeft', props.scrollLeft, props.scrollWithAnimation)
+      return
+    }
+
+    // Preserve the initial anchor when an unmeasured scrollport reports its default zero.
+    const mountedHidden = initial && !root.getClientRects().length
+    // Keep raw coordinates even on disabled axes to distinguish a new write from a re-enable.
     const anchor = {
       key,
       scrollX: !!props.scrollX,
       scrollY: !!props.scrollY,
-      top: props.scrollY ? props.scrollTop : undefined,
-      left: props.scrollX ? props.scrollLeft : undefined,
+      top: props.scrollTop ?? (mountedHidden && props.scrollY ? 0 : undefined),
+      left: props.scrollLeft ?? (mountedHidden && props.scrollX ? 0 : undefined),
     }
     const previous = lastAnchorRef.current
     const axes = { top: anchor.scrollY, left: anchor.scrollX }
     if (previous?.key === key) {
-      // Controlled axes need not wait for the anchor to become visible.
-      applyControlledScrollTopLeft(props, previous)
       // Adding a second axis interrupts the first axis's native smooth scroll.
       // Carry its destination into the two-axis animation unless a coordinate took over.
       const resumeNative = offset !== undefined && nativeSmoothScrollRef.current &&
         anchor.scrollX && anchor.scrollY && (!previous.scrollX || !previous.scrollY)
       const needsAnchor = (coord: 'top' | 'left', wasEnabled: boolean) => {
+        const axis = coord === 'top' ? 'scrollTop' : 'scrollLeft'
+        const value = anchor[coord]
+        // Decide once per axis. A new coordinate (including zero) wins over
+        // alignment, even when the axis is enabled in the same render.
+        if (value !== previous[coord] || (!wasEnabled && offset === undefined)) {
+          scheduleScroll(axis, value, props.scrollWithAnimation)
+          if (Number.isFinite(value)) return false
+        }
         if (!wasEnabled) return offset !== undefined
-        if (anchor[coord] !== previous[coord] && Number.isFinite(anchor[coord])) return false
         if (previous.deferred?.[coord]) return true
-        return resumeNative && !pendingScrollRef.current[coord === 'top' ? 'scrollTop' : 'scrollLeft']
+        return resumeNative && !pendingScrollRef.current[axis]
       }
       axes.top = anchor.scrollY && needsAnchor('top', previous.scrollY)
       axes.left = anchor.scrollX && needsAnchor('left', previous.scrollX)
       if (!axes.top && !axes.left) {
-        cancelHiddenAnchor()
+        cancelAnchorRetry()
         lastAnchorRef.current = anchor
         return
       }
     }
 
-    const applyAnchor = (element: HTMLElement, remember = true) => {
+    const applyAnchor = (element: HTMLElement) => {
       const { scrollX, scrollY, scrollIntoViewAlignment: alignment, scrollWithAnimation = true } = props
       if (axes.top) cancelScroll('scrollTop')
       if (axes.left) cancelScroll('scrollLeft')
@@ -257,41 +256,36 @@ function ScrollView (props: IProps) {
           inline: scrollX ? (alignment || 'start') : 'nearest'
         })
       }
-      if (remember) lastAnchorRef.current = anchor
+      lastAnchorRef.current = anchor
     }
-    const retry = () => {
-      const currentTarget = findTarget()
-      if (currentTarget?.isConnected && currentTarget.getClientRects().length > 0) applyAnchor(currentTarget)
-    }
-    if (target.getClientRects().length === 0) {
-      // Only a scrollport mounted without layout retains the legacy initial retry.
-      // Otherwise a later coordinate can supersede a queued anchor on either axis.
-      const pending = pendingHiddenAnchorRef.current
-      if (pending && previous?.key !== key) {
-        applyControlledScrollTopLeft(props)
-      } else if (!initial || root.getClientRects().length > 0) {
-        lastAnchorRef.current = { ...anchor, deferred: axes }
-      }
-      if (pending) {
-        pending.retry = retry
-      } else {
-        if (initial && offset === undefined) applyAnchor(target, false)
-        const timer = setTimeout(() => {
-          const latest = pendingHiddenAnchorRef.current
-          pendingHiddenAnchorRef.current = null
-          latest?.retry()
-        }, LAYOUT_RETRY_DELAY)
-        pendingHiddenAnchorRef.current = { key, timer, retry }
-      }
+    const hidden = !target.getClientRects().length
+    if (!initial && !hidden) {
+      cancelAnchorRetry()
+      applyAnchor(target)
       return
     }
-    cancelHiddenAnchor()
-    if (!initial || offset === undefined) applyAnchor(target)
-    else lastAnchorRef.current = { ...anchor, deferred: axes }
-    if (initial) {
-      // The native anchor may be inside an ancestor that becomes visible after mount.
-      const timer = setTimeout(retry, LAYOUT_RETRY_DELAY)
-      return () => clearTimeout(timer)
+    // Preserve the immediate native mount attempt and its delayed layout check.
+    if (initial && offset === undefined) applyAnchor(target)
+    if (hidden || offset !== undefined) lastAnchorRef.current = { ...anchor, deferred: axes }
+
+    // Both initial alignment and a hidden anchor can outlive the first layout check.
+    // Updating one axis replaces the callback without restarting the other's delay.
+    const matchesScope = pending?.matchesScope ?? captureScrollAnchorScope(root, target)
+    const retry = () => {
+      const current = findTarget()
+      if (!root.isConnected || !current?.isConnected || !matchesScope(current)) {
+        cancelAnchorRetry()
+        return
+      }
+      if (!current.getClientRects().length) return
+      cancelAnchorRetry()
+      applyAnchor(current)
+    }
+    if (pending) {
+      pending.retry = retry
+    } else {
+      const timer = setInterval(() => anchorRetryRef.current?.retry(), LAYOUT_RETRY_DELAY)
+      anchorRetryRef.current = { key, timer, matchesScope, retry }
     }
   }, [
     props.scrollTop,

@@ -675,6 +675,81 @@ it('restores native lookup for an external anchor after removing the offset', as
   }
 })
 
+it.each(['move', 'nested', 'reuse', 'late'])('rejects a queued native anchor in another scroll view (%s)', async change => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({ scrollX: true })
+  const other = page.doc.createElement('taro-scroll-view-core')
+  const replacement = page.doc.createElement('div')
+  replacement.id = 'anchor'
+  replacement.scrollIntoView = jest.fn()
+  try {
+    if (change === 'nested') root.appendChild(other)
+    else page.body.appendChild(other)
+    if (change === 'late') target.remove()
+    root.setAttribute('scroll-into-view', 'anchor')
+    root.setAttribute('scroll-left', '120')
+    if (change === 'reuse' || change === 'late') {
+      target.remove()
+      other.appendChild(replacement)
+    } else {
+      other.appendChild(target)
+    }
+    await page.waitForChanges()
+    expect(target.scrollIntoView).not.toHaveBeenCalled()
+    expect(replacement.scrollIntoView).not.toHaveBeenCalled()
+    expect(root.scrollLeft).toBe(120)
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it('keeps a same-ID replacement in the original scroll view when a sibling reuses the ID', async () => {
+  const { page, root, target, scrollTo } = await createOffsetFixture()
+  const sibling = page.doc.createElement('taro-scroll-view-core')
+  const replacement = page.doc.createElement('div')
+  replacement.id = target.id
+  replacement.scrollIntoView = jest.fn()
+  try {
+    page.body.insertBefore(sibling, root)
+    root.setAttribute('scroll-into-view', 'anchor')
+    sibling.appendChild(target)
+    root.appendChild(replacement)
+    await page.waitForChanges()
+    expect(target.scrollIntoView).not.toHaveBeenCalled()
+    expect(replacement.scrollIntoView).toHaveBeenCalledTimes(1)
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it('rejects a queued native anchor moved out together with its nested scroll view', async () => {
+  const { page, root, target, scrollTo } = await createOffsetFixture()
+  const nested = page.doc.createElement('taro-scroll-view-core')
+  try {
+    root.appendChild(nested)
+    nested.appendChild(target)
+    root.setAttribute('scroll-into-view', 'anchor')
+    page.body.appendChild(nested)
+    await page.waitForChanges()
+    expect(target.scrollIntoView).not.toHaveBeenCalled()
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it.each([false, true])('accepts a late local ID with special characters (offset added=%s)', async offset => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({ mpScrollIntoViewAlignment: 'start' })
+  try {
+    root.setAttribute('scroll-into-view', 'item.1')
+    if (offset) root.setAttribute('scroll-into-view-offset', '20')
+    target.id = 'item.1'
+    await page.waitForChanges()
+    expect(target.scrollIntoView).toHaveBeenCalledTimes(offset ? 0 : 1)
+    expect(root.scrollTop).toBe(offset ? 170 : 0)
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
 it.each([[false, false], [false, true], [true, false], [true, true]])('keeps no-offset write order (React marker=%s, anchor first=%s)', async (marker, anchorFirst) => {
   const { page, root, target, scrollTo } = await createOffsetFixture({ mpScrollIntoViewAlignment: 'start' })
   const el = root as HTMLElement & { __taroLegacyScrollAnchor?: boolean }
