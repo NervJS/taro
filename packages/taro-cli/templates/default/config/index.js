@@ -60,7 +60,9 @@ export default defineConfig{{#if typescript }}<'{{ to_lower_case compiler }}'>{{
           }
         }
       },{{#if typescript }}{{#unless (eq compiler "Vite")}}
-      webpackChain: configureTsPaths{{/unless}}{{/if}}
+      webpackChain(chain) {
+        configureTsPaths(chain)
+      }{{/unless}}{{/if}}
     },{{/if}}{{#if (array_includes platforms "h5" "harmony-hybrid") }}
     h5: {
       publicPath: '/',
