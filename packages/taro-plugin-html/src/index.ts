@@ -92,9 +92,8 @@ function modifyPostcssConfigs (config: Record<string, any>, options: IOptions, i
   const postcssConfig = config.postcss
 
   if (!isH5) {
-    postcssConfig.htmltransform ||= {
-      enable: true
-    }
+    postcssConfig.htmltransform ||= {}
+    postcssConfig.htmltransform.enable ??= true
   }
 
   if (options.pxtransformBlackList) {

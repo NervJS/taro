@@ -39,7 +39,8 @@ const defaultConfig: Partial<ViteMiniBuildConfig> = {
       }
     },
     htmltransform: {
-      enable: true,
+      // 与 webpack5 一致，默认关闭；使用 @tarojs/plugin-html 时由插件开启
+      enable: false,
       config: {
         platform,
         removeCursorStyle: false
