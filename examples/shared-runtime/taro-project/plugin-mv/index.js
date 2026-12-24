@@ -15,25 +15,46 @@ function findSharedAsyncDir (distRoot) {
   ) || null
 }
 
+function validateSharedAsyncDir (asyncDir) {
+  const required = ['index.js', 'async-provider.js', 'placeholder.js', 'placeholder.wxml', 'placeholder.json']
+  const forbidden = ['index.wxml', 'index.json']
+  const missing = required.filter(file => !fs.existsSync(path.join(asyncDir, file)))
+  const unexpected = forbidden.filter(file => fs.existsSync(path.join(asyncDir, file)))
+  return { ok: missing.length === 0 && unexpected.length === 0, missing, unexpected }
+}
+
 export default (ctx) => {
-  ctx.onBuildFinish(() => {
+  ctx.onBuildFinish(({ error, stats } = {}) => {
+    if (error || !stats || stats.hasErrors()) {
+      console.warn('构建未成功，已跳过向宿主搬运产物（请修复错误并重新完整构建）')
+      return
+    }
+
     const rootPath = path.resolve(__dirname, '../..')
     const pagesPath = path.join(rootPath, 'miniapp', 'pages')
     const outputPath = path.resolve(__dirname, '../dist')
+
+    const asyncDirName = findSharedAsyncDir(outputPath)
+    if (!asyncDirName) {
+      console.warn(`未在 ${outputPath} 发现 ${SHARED_ASYNC_PREFIX} 分包，已跳过向宿主搬运产物`)
+      return
+    }
+    const validation = validateSharedAsyncDir(path.join(outputPath, asyncDirName))
+    if (!validation.ok) {
+      console.warn(
+        `异步核产物 ${asyncDirName} 与宿主 placeholder 注册不匹配（缺失: ${validation.missing.join(', ') || '无'}；残留: ${validation.unexpected.join(', ') || '无'}），已跳过向宿主搬运产物`
+      )
+      return
+    }
 
     const businessDest = path.join(pagesPath, 'shared-runtime')
     if (fs.existsSync(businessDest)) fs.removeSync(businessDest)
     fs.copySync(outputPath, businessDest)
 
     // 异步核从业务分包目录抽出，移到与业务分包平级的 pages/shared-async-v1/
-    const asyncDirName = findSharedAsyncDir(businessDest)
-    if (asyncDirName) {
-      const asyncDest = path.join(pagesPath, asyncDirName)
-      if (fs.existsSync(asyncDest)) fs.removeSync(asyncDest)
-      fs.moveSync(path.join(businessDest, asyncDirName), asyncDest)
-      console.log(`拷贝结束！业务 -> ${businessDest}，异步核 -> ${asyncDest}`)
-    } else {
-      console.log(`拷贝结束！业务 -> ${businessDest}（未发现 shared-async 分包）`)
-    }
+    const asyncDest = path.join(pagesPath, asyncDirName)
+    if (fs.existsSync(asyncDest)) fs.removeSync(asyncDest)
+    fs.moveSync(path.join(businessDest, asyncDirName), asyncDest)
+    console.log(`拷贝结束！业务 -> ${businessDest}，异步核 -> ${asyncDest}`)
   })
 }
