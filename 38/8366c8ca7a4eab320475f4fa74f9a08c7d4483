@@ -1,0 +1,16 @@
+examples/async-subpackage-sibling/README.md
+  h_9aa72df2b085c9 16
+packages/taro-webpack5-runner/docs/async-subpackages.md
+  h_9aa72df2b085c9 218
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "388366c8ca7a4eab320475f4fa74f9a08c7d4483",
+  "prompts": {},
+  "humans": {
+    "h_9aa72df2b085c9": {
+      "author": "sammyfeng <sammyfeng0530@outlook.com>"
+    }
+  }
+}
