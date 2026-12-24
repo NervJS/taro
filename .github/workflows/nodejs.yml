@@ -32,33 +32,144 @@ jobs:
     name: Build Rust WASM
     uses: ./.github/workflows/build-rust-wasm.yml
 
+  node-version-policy:
+    name: Node.js Version Policy & Tarball Gate
+    needs: build-rust-binding
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 10.0.0
+      - name: Prepare Node 18.20.8 (unsupported)
+        uses: actions/setup-node@v6
+        with:
+          node-version: '18.20.8'
+      - name: Record Node 18.20.8 path
+        shell: bash
+        run: echo "NODE_18_20_8=$(which node)" >> "$GITHUB_ENV"
+      - name: Prepare Node 20.18.3 (transitional)
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20.18.3'
+      - name: Record Node 20.18.3 path
+        shell: bash
+        run: echo "NODE_20_18_3=$(which node)" >> "$GITHUB_ENV"
+      - name: Prepare Node 20.19.0 (core floor)
+        uses: actions/setup-node@v6
+        with:
+          node-version: '20.19.0'
+      - name: Record Node 20.19.0 path
+        shell: bash
+        run: echo "NODE_20_19_0=$(which node)" >> "$GITHUB_ENV"
+      - name: Prepare Node 22.12.0 (22.x floor)
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22.12.0'
+      - name: Record Node 22.12.0 path
+        shell: bash
+        run: echo "NODE_22_12_0=$(which node)" >> "$GITHUB_ENV"
+      - name: Setup Node.js 24.x (recommended)
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24.x'
+          cache: 'pnpm'
+      - name: Record Node 24 path
+        shell: bash
+        run: echo "NODE_24=$(which node)" >> "$GITHUB_ENV"
+      - name: Install dependencies
+        run: pnpm -r install --frozen-lockfile
+      - name: Verify engines.node consistency (D01/D02)
+        shell: bash
+        run: |
+          mkdir -p /tmp/node-policy-reports
+          node scripts/check-node-engines.js --self-test
+          node scripts/check-node-engines.js --mode=check --expected "^20.19.0 || >=22.12.0" --json /tmp/node-policy-reports/engines-check.json
+      - name: Verify tarball validator self-test (D06)
+        shell: bash
+        run: node scripts/verify-node-tarball.js --self-test --with-pnpm
+      - name: Build CLI workspace dependencies
+        run: pnpm --filter-prod '@tarojs/service...' run build
+      - name: Run @tarojs/cli Node version & entry unit tests (D03/D04/D07)
+        shell: bash
+        run: pnpm --filter @tarojs/cli test -- node-version.spec.ts node-version-integration.spec.ts cli.spec.ts project.spec.ts
+      - name: Download native binding for the Linux consumer
+        uses: actions/download-artifact@v6
+        with:
+          name: bindings-x86_64-unknown-linux-gnu
+          path: npm/linux-x64-gnu
+      - name: Build & pack @tarojs/cli and its workspace dependencies (D06)
+        shell: bash
+        run: |
+          pnpm --filter @tarojs/cli build
+          # Release PRs reference workspace versions that are not on npm yet.
+          mkdir -p /tmp/node-policy-tgz/deps
+          for dir in packages/{shared,taro-helper,taro-runner-utils,taro-service} crates/native_binding npm/linux-x64-gnu; do
+            (cd "$dir" && pnpm pack --pack-destination /tmp/node-policy-tgz/deps)
+          done
+          (cd packages/taro-cli && pnpm pack --pack-destination /tmp/node-policy-tgz)
+          CLI_TGZ=$(ls /tmp/node-policy-tgz/tarojs-cli-*.tgz | head -n 1)
+          CLI_VER=$(node -p 'require("./packages/taro-cli/package.json").version')
+          echo "CLI_TGZ=$CLI_TGZ" >> "$GITHUB_ENV"
+          echo "CLI_VER=$CLI_VER" >> "$GITHUB_ENV"
+      - name: Audit @tarojs/cli tarball (D06)
+        shell: bash
+        run: |
+          node scripts/verify-node-tarball.js audit-tgz \
+            --cli-tgz "$CLI_TGZ" \
+            --expected-version "$CLI_VER" \
+            --tgz-dir /tmp/node-policy-tgz/deps \
+            --report /tmp/node-policy-reports/audit-tgz.json
+      - name: Verify clean consumer across Node 18/20.18/20.19/22.12/24 (D04/D07)
+        shell: bash
+        run: |
+          deps=()
+          for tgz in /tmp/node-policy-tgz/deps/*.tgz; do
+            deps+=(--extra-tgz "$tgz")
+          done
+          node scripts/verify-node-tarball.js verify-consumer \
+            "${deps[@]}" \
+            --cli-tgz "$CLI_TGZ" \
+            --expected-version "$CLI_VER" \
+            --node "$NODE_18_20_8" \
+            --node "$NODE_20_18_3" \
+            --node "$NODE_20_19_0" \
+            --node "$NODE_22_12_0" \
+            --node "$NODE_24" \
+            --with-pnpm \
+            --report /tmp/node-policy-reports/verify-consumer.json
+      - name: Upload Node version policy reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: node-version-policy-reports
+          path: /tmp/node-policy-reports
+
   nodejs-testing:
     name: Testing on Node.js ${{ matrix.node-version }} (${{ matrix.host }})
     needs:
       - build-rust-binding
       - build-rust-wasm
     strategy:
+      fail-fast: false
       matrix:
-        node-version: [18.x, 20.x]
-        host: [macos-latest, windows-latest, ubuntu-latest]
-        exclude:
-          - node-version: 18.x
-            host: macos-latest
-          - node-version: 18.x
-            host: windows-latest
-          - node-version: 20.x
-            host: macos-latest
-          - node-version: 20.x
-            host: windows-latest
         include:
-          - host: macos-latest
-            target: x86_64-apple-darwin
-          - host: windows-latest
-            target: x86_64-pc-windows-msvc
-          - host: ubuntu-latest
+          - node-version: '20.19.0'
+            host: ubuntu-latest
             target: x86_64-unknown-linux-gnu
-          - host: ubuntu-latest
-            target: x86_64-unknown-linux-musl
+            docker-image: 'node:20.19.0-bullseye'
+          - node-version: '24.x'
+            host: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            docker-image: 'node:24-bookworm'
+          - node-version: '24.x'
+            host: macos-latest
+            target: aarch64-apple-darwin
+          - node-version: '24.x'
+            host: windows-latest
+            target: x86_64-pc-windows-msvc
 
     runs-on: ${{ matrix.host }}
     steps:
@@ -73,8 +184,16 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}
           cache: 'pnpm'
+      - name: Record runtime versions
+        shell: bash
+        run: |
+          echo "Host: ${{ matrix.host }} | Target: ${{ matrix.target }}"
+          node -v
+          pnpm -v
       - name: Install dependencies
         run: pnpm -r install --frozen-lockfile
+      - name: Verify engines.node consistency (D01/D02)
+        run: node scripts/check-node-engines.js --mode=check --expected "^20.19.0 || >=22.12.0"
       - name: Lint
         run: pnpm lint
       - name: Download artifact bindings-${{ matrix.target }}
@@ -89,8 +208,8 @@ jobs:
         if: ${{ matrix.host == 'ubuntu-latest' }}
         shell: bash
         run: |
-          docker_image="node:${{ matrix.node-version == '18.x' && '18-bullseye' || '20-bullseye' }}"
-          docker run --rm -v "$(pwd):/build" -w /build "$docker_image" bash -lc "npm install -g corepack@0.31.0 && corepack enable && corepack prepare pnpm@10.0.0 --activate && pnpm test:binding"
+          docker_image="${{ matrix.docker-image }}"
+          docker run --rm -v "$(pwd):/build" -w /build "$docker_image" bash -lc "node -v && npm install -g corepack@0.31.0 && corepack enable && corepack prepare pnpm@10.0.0 --activate && pnpm -v && pnpm test:binding"
       # 以下的测试流程应该在所有平台都执行，但 windows 好像还有些问题，因此目前只在 ubuntu-latest 执行
       - name: Download all artifacts
         uses: actions/download-artifact@v6
@@ -115,14 +234,8 @@ jobs:
       #TODO: 需要优化测试流程，目前 macos 无法正常执行测试，暂时跳过，等待后续优化
         shell: bash
         run: |
-          EXTRA_TEST_FILTERS=""
-          if [ "${{ matrix.node-version }}" = "18.x" ]; then
-            EXTRA_TEST_FILTERS="--filter=!@tarojs/rspack-runner"
-          fi
           if [ "${{ matrix.host }}" = "macos-latest" ]; then
-            pnpm --if-present -r --aggregate-output --filter=./packages/* --filter=./tests --filter=!@tarojs/components $EXTRA_TEST_FILTERS test:ci
-          elif [ -n "$EXTRA_TEST_FILTERS" ]; then
-            pnpm --if-present -r --aggregate-output --filter=./packages/* --filter=./tests $EXTRA_TEST_FILTERS test:ci
+            pnpm --if-present -r --aggregate-output --filter=./packages/* --filter=./tests --filter=!@tarojs/components test:ci
           else
             pnpm test
           fi
@@ -134,35 +247,35 @@ jobs:
       # 以下 coverage 流程通过 artifact 拆分文件作为单独 job 上传时间损耗过长，因此在在 node test 后直接继续执行
       - name: Upload [taro-cli] coverage to Codecov
         uses: codecov/codecov-action@v5
-        if: ${{ matrix.host == 'ubuntu-latest' }}
+        if: ${{ matrix.host == 'ubuntu-latest' && matrix.node-version == '24.x' }}
         with:
           flags: taro-cli
           files: ./packages/taro-cli/coverage/clover.xml
           token: ${{ secrets.CODECOV_TOKEN }}
       - name: Upload runner coverage to Codecov
         uses: codecov/codecov-action@v5
-        if: ${{ matrix.host == 'ubuntu-latest' }}
+        if: ${{ matrix.host == 'ubuntu-latest' && matrix.node-version == '24.x' }}
         with:
           flags: taro-runner
           files: ./packages/taro-webpack5-runner/coverage/clover.xml
           token: ${{ secrets.CODECOV_TOKEN }}
       - name: Upload [taro-runtime] coverage to Codecov
         uses: codecov/codecov-action@v5
-        if: ${{ matrix.host == 'ubuntu-latest' }}
+        if: ${{ matrix.host == 'ubuntu-latest' && matrix.node-version == '24.x' }}
         with:
           flags: taro-runtime
           files: ./packages/taro-runtime/coverage/clover.xml
           token: ${{ secrets.CODECOV_TOKEN }}
       - name: Upload [taro-web] coverage to Codecov
         uses: codecov/codecov-action@v5
-        if: ${{ matrix.host == 'ubuntu-latest' }}
+        if: ${{ matrix.host == 'ubuntu-latest' && matrix.node-version == '24.x' }}
         with:
           flags: taro-web
           files: ./packages/taro-components/coverage/clover.xml,./packages/taro-h5/coverage/clover.xml,./packages/taro-router/coverage/clover.xml
           token: ${{ secrets.CODECOV_TOKEN }}
       - name: Upload rest coverage to Codecov
         uses: codecov/codecov-action@v5
-        if: ${{ matrix.host == 'ubuntu-latest' }}
+        if: ${{ matrix.host == 'ubuntu-latest' && matrix.node-version == '24.x' }}
         with:
           token: ${{ secrets.CODECOV_TOKEN }}
 

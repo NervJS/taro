@@ -111,7 +111,7 @@
     "@babel/preset-react": "^7.24.1",
     "eslint-plugin-react": "^7.34.1",
     "eslint-plugin-react-hooks": "^4.4.0",{{/if}}
-    "stylelint": "^16.4.0"{{#if typescript }},
+    "stylelint": "16.25.0"{{#if typescript }},
     "typescript": "^5.4.5",
     "tsconfig-paths-webpack-plugin": "^4.1.0"{{/if}},
     "postcss": "^8.5.6",
@@ -132,7 +132,7 @@
     "babel-preset-taro": "{{ version }}",
     "eslint-config-taro": "{{ version }}",
     "eslint": "^8.57.0",
-    "stylelint": "^16.4.0",
+    "stylelint": "16.25.0",
     "terser": "^5.30.4",
     "vite": "^4.2.0",{{#if (includes "React" "Preact" s=framework)}}
     "@babel/preset-react": "^7.24.1",
@@ -154,5 +154,13 @@
     "typescript": "^5.4.5",{{/if}}
     "postcss": "^8.5.6",
     "@types/minimatch": "^5"
-  }{{/if}}
+  }{{/if}},
+  "overrides": {
+    "flat-cache@^6.1.13": "6.1.13"
+  },
+  "pnpm": {
+    "overrides": {
+      "flat-cache@^6.1.13": "6.1.13"
+    }
+  }
 }
