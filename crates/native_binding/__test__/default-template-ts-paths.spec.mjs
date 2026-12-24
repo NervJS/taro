@@ -74,7 +74,8 @@ test('Rspack uses the generated tsconfig for mini and H5 without resolve.plugin'
   for (const target of [config.mini, config.h5]) {
     const resolve = new Map()
     target.webpackChain({ resolve })
-    t.is(resolve.get('tsConfig'), tsconfig)
+    // require.resolve can retain the Windows temp directory's 8.3 short name.
+    t.is(await fs.realpath(resolve.get('tsConfig')), tsconfig)
   }
 })
 
