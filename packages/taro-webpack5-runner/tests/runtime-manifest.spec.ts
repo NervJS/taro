@@ -356,6 +356,22 @@ describe('async provider business output protection', () => {
     expect(fs.existsSync(path.join(asyncDir, 'placeholder.wxml'))).toBe(true)
     expect(fs.existsSync(path.join(asyncDir, 'placeholder.json'))).toBe(true)
 
+    const legacyDeclDir = setup()
+    const legacyDeclAsyncDir = path.join(legacyDeclDir.outputDir, SHARED_ASYNC_ROOT)
+    fs.writeJSONSync(path.join(legacyDeclDir.outputDir, 'app.json'), {
+      pages: ['pages/index/index'],
+      subPackages: [{ root: SHARED_ASYNC_ROOT, pages: ['index'], independent: false }],
+    })
+    fs.outputFileSync(path.join(legacyDeclAsyncDir, 'index.js'), "require('./async-provider.js');\n")
+    fs.outputFileSync(path.join(legacyDeclAsyncDir, 'index.wxml'), '<view/>\n')
+    fs.outputFileSync(path.join(legacyDeclAsyncDir, 'index.json'), '{"usingComponents":{}}\n')
+    await buildSharedRuntime(legacyDeclDir)
+    expect(fs.readJSONSync(path.join(legacyDeclDir.outputDir, 'app.json')).subPackages).toEqual([
+      { root: SHARED_ASYNC_ROOT, pages: ['placeholder'], independent: false },
+    ])
+    expect(fs.existsSync(path.join(legacyDeclAsyncDir, 'index.wxml'))).toBe(false)
+    expect(fs.existsSync(path.join(legacyDeclAsyncDir, 'index.json'))).toBe(false)
+
     const unknownDir = setup()
     const unknownAsyncDir = path.join(unknownDir.outputDir, SHARED_ASYNC_ROOT)
     const unknownWxml = path.join(unknownAsyncDir, 'index.wxml')
@@ -381,5 +397,57 @@ describe('async provider business output protection', () => {
     await expect(buildSharedRuntime(combination, [`${SHARED_ASYNC_ROOT}/business-page.js`])).rejects.toThrow('business-page.js')
     expect(fs.existsSync(businessFile)).toBe(true)
     expect(fs.readFileSync(businessFile, 'utf8')).toBe('Page({})')
+  })
+
+  it('preserves unknown host-written files inside owned asyncDir when provider emission is disabled', async () => {
+    const combination = setup()
+    compile.mockImplementation((configs, callback) => {
+      configs.forEach(config => fs.ensureDirSync(config.output.path))
+      callback(null, { hasErrors: () => false })
+    })
+    await buildSharedRuntime(combination)
+    const asyncDir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    const hostDataFile = path.join(asyncDir, 'host-data.json')
+    fs.writeFileSync(hostDataFile, '{"host":true}\n')
+    combination.config = { sharedRuntimeAsyncRequest: `../${SHARED_ASYNC_ROOT}/index` }
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await buildSharedRuntime(combination)
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('host-data.json'))
+    } finally {
+      warnSpy.mockRestore()
+    }
+    expect(fs.existsSync(hostDataFile)).toBe(true)
+    expect(fs.readFileSync(hostDataFile, 'utf8')).toBe('{"host":true}\n')
+    expect(fs.existsSync(path.join(asyncDir, 'index.js'))).toBe(false)
+    expect(fs.existsSync(path.join(asyncDir, 'placeholder.js'))).toBe(false)
+    expect(fs.existsSync(path.join(asyncDir, 'runtime-manifest.json'))).toBe(false)
+  })
+
+  it('preserves modified framework-named files inside owned asyncDir when provider emission is disabled', async () => {
+    const combination = setup()
+    compile.mockImplementation((configs, callback) => {
+      configs.forEach(config => fs.ensureDirSync(config.output.path))
+      callback(null, { hasErrors: () => false })
+    })
+    await buildSharedRuntime(combination)
+    const asyncDir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    const customWxml = path.join(asyncDir, 'index.wxml')
+    const customPlaceholder = path.join(asyncDir, 'placeholder.js')
+    fs.writeFileSync(customWxml, '<view>custom host</view>\n')
+    fs.writeFileSync(customPlaceholder, 'Page({ custom: true })\n')
+    combination.config = { sharedRuntimeAsyncRequest: `../${SHARED_ASYNC_ROOT}/index` }
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await buildSharedRuntime(combination)
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('index.wxml'))
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('placeholder.js'))
+    } finally {
+      warnSpy.mockRestore()
+    }
+    expect(fs.readFileSync(customWxml, 'utf8')).toBe('<view>custom host</view>\n')
+    expect(fs.readFileSync(customPlaceholder, 'utf8')).toBe('Page({ custom: true })\n')
+    expect(fs.existsSync(path.join(asyncDir, 'index.js'))).toBe(false)
+    expect(fs.existsSync(path.join(asyncDir, 'placeholder.wxml'))).toBe(false)
   })
 })

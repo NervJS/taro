@@ -51,10 +51,26 @@ function findBusinessAssetInAsyncRoot (businessAssets: ReadonlySet<string>): str
   return Array.from(businessAssets).find(asset => path.posix.normalize(asset).startsWith(`${SHARED_ASYNC_ROOT}/`))
 }
 
-function isGeneratedAsyncSubPackageDeclaration (sub: { root?: string, pages?: string[], independent?: boolean }): boolean {
+function isLegacyGeneratedAsyncSubPackageDeclaration (sub: { root?: string, pages?: string[], independent?: boolean }): boolean {
+  return Object.keys(sub).length === 3 &&
+    sub.root === SHARED_ASYNC_ROOT && sub.independent === false &&
+    sub.pages?.length === 1 && sub.pages[0] === 'index'
+}
+
+function isGeneratedAsyncSubPackageDeclaration (sub: { root?: string, pages?: string[], independent?: boolean }, includeLegacy = false): boolean {
+  if (includeLegacy && isLegacyGeneratedAsyncSubPackageDeclaration(sub)) return true
   return Object.keys(sub).length === 3 &&
     sub.root === SHARED_ASYNC_ROOT && sub.independent === false &&
     sub.pages?.length === 1 && sub.pages[0] === SHARED_ASYNC_PLACEHOLDER_PAGE
+}
+
+function hasConfirmedLegacyIndexFiles (asyncDir: string, providerEntry: string, templExt: string, configExt: string): boolean {
+  const entryPath = path.join(asyncDir, 'index.js')
+  const templPath = path.join(asyncDir, `index${templExt}`)
+  const configPath = path.join(asyncDir, `index${configExt}`)
+  return fs.existsSync(entryPath) && fs.readFileSync(entryPath, 'utf8') === providerEntry &&
+    fs.existsSync(templPath) && fs.readFileSync(templPath, 'utf8') === LEGACY_SHARED_ASYNC_INDEX_TEMPL &&
+    fs.existsSync(configPath) && fs.readFileSync(configPath, 'utf8') === LEGACY_SHARED_ASYNC_INDEX_CONFIG
 }
 
 function assertAsyncProviderTargetAvailable (
@@ -93,11 +109,12 @@ function assertAsyncProviderTargetAvailable (
     }
   }
   const existingEntry = path.join(asyncDir, 'index.js')
+  const canMigrateLegacy = hasConfirmedLegacyIndexFiles(asyncDir, providerEntry, templExt, configExt)
   if (diskAppConfig) {
     let canReuseGeneratedDeclaration = fs.existsSync(existingEntry)
     const keepBusinessDeclaration = (sub: { root: string, pages?: string[], independent?: boolean }) => {
-      // 只豁免一个与框架生成配置完全一致的声明，其余业务路径仍需检查。
-      if (canReuseGeneratedDeclaration && isGeneratedAsyncSubPackageDeclaration(sub)) {
+      // 只豁免一个与框架生成配置完全一致的声明（含可确认归属的旧版 index 声明），其余业务路径仍需检查。
+      if (canReuseGeneratedDeclaration && isGeneratedAsyncSubPackageDeclaration(sub, canMigrateLegacy)) {
         canReuseGeneratedDeclaration = false
         return false
       }
@@ -189,7 +206,7 @@ function cleanupGeneratedAsyncSubPackageConfig (outputDir: string, configExt: st
   let changed = false
   for (const key of ['subPackages', 'subpackages'] as const) {
     if (!Array.isArray(appConfig[key])) continue
-    const filtered = appConfig[key].filter((sub: any) => !isGeneratedAsyncSubPackageDeclaration(sub))
+    const filtered = appConfig[key].filter((sub: any) => !isGeneratedAsyncSubPackageDeclaration(sub, true))
     if (filtered.length !== appConfig[key].length) {
       changed = true
       if (filtered.length > 0) appConfig[key] = filtered
@@ -219,7 +236,9 @@ function cleanupGeneratedAsyncSubPackageConfig (outputDir: string, configExt: st
 function cleanupGeneratedAsyncProvider (
   appPath: string,
   outputDir: string,
+  providerEntry: string,
   configExt: string,
+  templExt: string,
   businessAssets: ReadonlySet<string>
 ) {
   const projectId = computeProjectOwnerId(appPath, outputDir)
@@ -244,7 +263,39 @@ function cleanupGeneratedAsyncProvider (
       console.warn(`[taro-shared] 检测到 ${SHARED_ASYNC_ROOT}/ 非当前项目生成的异步核，已跳过清理以避免误删外部/宿主产物。`)
       return
     }
-    fs.removeSync(asyncDir)
+    const expectedContents = new Map<string, string>([
+      ['index.js', providerEntry],
+      [`index${templExt}`, LEGACY_SHARED_ASYNC_INDEX_TEMPL],
+      [`index${configExt}`, LEGACY_SHARED_ASYNC_INDEX_CONFIG],
+      [`${SHARED_ASYNC_PLACEHOLDER_PAGE}.js`, SHARED_ASYNC_PLACEHOLDER_JS],
+      [`${SHARED_ASYNC_PLACEHOLDER_PAGE}${templExt}`, SHARED_ASYNC_PLACEHOLDER_TEMPL],
+      [`${SHARED_ASYNC_PLACEHOLDER_PAGE}${configExt}`, SHARED_ASYNC_PLACEHOLDER_CONFIG],
+    ])
+    const generatedDynamicFiles = new Set([
+      `${SHARED_ASYNC_PROVIDER_NAME}.js`,
+      `${SHARED_ASYNC_PROVIDER_NAME}.js.LICENSE.txt`,
+      `${SHARED_ASYNC_PROVIDER_NAME}.js.map`,
+      'runtime-manifest.json',
+    ])
+    const unknownEntries: string[] = []
+    for (const entry of fs.readdirSync(asyncDir)) {
+      const entryPath = path.join(asyncDir, entry)
+      const isRegularFile = fs.lstatSync(entryPath).isFile()
+      const isOwnedEntry = isRegularFile && (
+        generatedDynamicFiles.has(entry) ||
+        (expectedContents.has(entry) && fs.readFileSync(entryPath, 'utf8') === expectedContents.get(entry))
+      )
+      if (isOwnedEntry) {
+        fs.removeSync(entryPath)
+      } else {
+        unknownEntries.push(entry)
+      }
+    }
+    if (unknownEntries.length > 0) {
+      console.warn(`[taro-shared] 检测到 ${SHARED_ASYNC_ROOT}/ 存在非框架生成文件（${unknownEntries.join('、')}），已保留并跳过删除目录。`)
+    } else {
+      fs.removeSync(asyncDir)
+    }
   }
   cleanupGeneratedAsyncSubPackageConfig(outputDir, configExt)
   fs.removeSync(markerPath)
@@ -261,6 +312,9 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
   const appConfigPath = path.join(outputDir, `app${configExt}`)
   const sourceAppConfig = combination.miniPlugin?.appConfig
   const diskAppConfig = !sourceAppConfig && fs.existsSync(appConfigPath) ? fs.readJSONSync(appConfigPath) : undefined
+  const migrateLegacyDeclaration = emitAsyncProvider
+    ? hasConfirmedLegacyIndexFiles(path.join(outputDir, SHARED_ASYNC_ROOT), providerEntry, templExt, configExt)
+    : false
   if (emitAsyncProvider) {
     assertAsyncProviderTargetAvailable(outputDir, providerEntry, configExt, templExt, sourceAppConfig, diskAppConfig, businessAssets)
   }
@@ -597,12 +651,12 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
     writeAsyncProviderOwnerMarker(outputDir, projectId)
 
     // dist 自带运行时：把 shared-async 注册进本项目 dist/app.json + 配 preloadRule，使 dist 可直接被开发者工具打开。
-    registerAsyncSubPackage(outputDir, configExt)
+    registerAsyncSubPackage(outputDir, configExt, migrateLegacyDeclaration)
   } else {
     if (config.sharedRuntimeEmitAsyncProvider === undefined) {
       console.warn(`[taro-shared] 已配置 sharedRuntimeAsyncRequest ("${asyncRequest}")，默认跳过产出 ${SHARED_ASYNC_ROOT}/（如需产出请设置 mini.sharedRuntimeEmitAsyncProvider: true）。`)
     }
-    cleanupGeneratedAsyncProvider(appPath, outputDir, configExt, businessAssets)
+    cleanupGeneratedAsyncProvider(appPath, outputDir, providerEntry, configExt, templExt, businessAssets)
   }
 }
 
@@ -826,15 +880,18 @@ function readPackageVersion (nodeModules: string, pkg: string): string {
 }
 
 /** 把 shared-async 注册进 dist/app.json 的 subPackages（幂等），并配 preloadRule 预下载 */
-function registerAsyncSubPackage (outputDir: string, configExt: string) {
+function registerAsyncSubPackage (outputDir: string, configExt: string, migrateLegacyDeclaration = false) {
   const appConfigPath = path.join(outputDir, `app${configExt}`)
   if (!fs.existsSync(appConfigPath)) return
   const appConfig = fs.readJSONSync(appConfigPath)
   // 保留项目原用的大小写键：subPackages（默认）或小写 subpackages。避免两种大小写同时写回导致微信双注册冲突。
   const key = appConfig.subpackages && !appConfig.subPackages ? 'subpackages' : 'subPackages'
   const subPackages = appConfig[key] || []
-  if (!subPackages.some((s: any) => s.root === SHARED_ASYNC_ROOT)) {
+  const existing = subPackages.find((s: any) => s.root === SHARED_ASYNC_ROOT)
+  if (!existing) {
     subPackages.push({ root: SHARED_ASYNC_ROOT, pages: [SHARED_ASYNC_PLACEHOLDER_PAGE], independent: false })
+  } else if (migrateLegacyDeclaration && isLegacyGeneratedAsyncSubPackageDeclaration(existing)) {
+    existing.pages = [SHARED_ASYNC_PLACEHOLDER_PAGE]
   }
   appConfig[key] = subPackages
   addPreloadRule(appConfig)

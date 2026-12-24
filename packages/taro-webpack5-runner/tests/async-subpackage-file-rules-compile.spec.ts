@@ -2982,6 +2982,44 @@ describe('async subpackage shared rules (minChunks / minSize)', () => {
     expect(wrapperAssets.length).toBeGreaterThan(0)
     expect(wrapperAssets.some(name => res.assets[name].includes('SHARED_DETAIL_MARKER'))).toBe(true)
   }, 60000)
+
+  test.each([
+    ['development', 'json', 'src/data.json', '{"marker":"SHARED_DATA_JSON_MARKER"}', `import data from '../data.json'; export const marker = data.marker`, 'SHARED_DATA_JSON_MARKER'],
+    ['production', 'json', 'src/data.json', '{"marker":"SHARED_DATA_JSON_MARKER"}', `import data from '../data.json'; export const marker = data.marker`, 'SHARED_DATA_JSON_MARKER'],
+    ['development', 'cjs', 'src/shared.cjs', `module.exports = { marker: 'SHARED_CJS_MARKER' }\n`, `const shared = require('../shared.cjs'); export const marker = shared.marker`, 'SHARED_CJS_MARKER'],
+    ['production', 'cjs', 'src/shared.cjs', `module.exports = { marker: 'SHARED_CJS_MARKER' }\n`, `const shared = require('../shared.cjs'); export const marker = shared.marker`, 'SHARED_CJS_MARKER'],
+    ['development', 'css', 'src/shared.css', `.shared-css-marker { color: red; }\n`, `import '../shared.css'; export const marker = 'SHARED_CSS_MARKER'`, 'shared-css-marker'],
+    ['production', 'css', 'src/shared.css', `.shared-css-marker { color: red; }\n`, `import '../shared.css'; export const marker = 'SHARED_CSS_MARKER'`, 'shared-css-marker'],
+  ] as const)('keeps shared .%s (%s) buildable via common split when no minChunks rule is configured', async (mode, ext, sharedFile, sharedContent, lazyImport, marker) => {
+    const res = await compileInlineScenario({
+      mode,
+      files: {
+        'src/app.js': `export default {}\n`,
+        'src/p1/index.js': `export const load = () => import('./lazy')\n`,
+        'src/p1/lazy.js': `${lazyImport} + '_P1'\n`,
+        'src/p2/index.js': `export const load = () => import('./lazy')\n`,
+        'src/p2/lazy.js': `${lazyImport} + '_P2'\n`,
+        [sharedFile]: sharedContent,
+      },
+      entries: {
+        app: 'app.js',
+        'p1/index': 'p1/index.js',
+        'p2/index': 'p2/index.js',
+      },
+      appConfig: { pages: ['p1/index', 'p2/index'], subPackages: [] },
+      ruleInputs: [
+        { test: 'p1/lazy', root: 'async1' },
+        { test: 'p2/lazy', root: 'async2' },
+      ],
+    })
+
+    expect(res.errors, `unexpected errors for shared .${ext} (${mode})`).toEqual([])
+    expect(Object.keys(res.assets).some(name => name.startsWith('async1/'))).toBe(true)
+    expect(Object.keys(res.assets).some(name => name.startsWith('async2/'))).toBe(true)
+    const markerAssets = Object.keys(res.assets).filter(name => res.assets[name].includes(marker))
+    expect(markerAssets.some(name => name.startsWith('common.'))).toBe(true)
+    expect(markerAssets.some(name => name.startsWith('async1/') || name.startsWith('async2/'))).toBe(false)
+  }, 60000)
 })
 
 

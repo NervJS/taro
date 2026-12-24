@@ -538,3 +538,66 @@ describe('inactive issuer fallback', () => {
     expect(Array.from((plugin as any).getModuleIssuers({}, { getIncomingConnections: () => [], getIssuer: () => inactive }))).toEqual([inactive])
   })
 })
+
+describe('async-subpackage-sibling plugin-mv watch 回归用例', () => {
+  it('按本轮 stats.compilation.getAssets() 同步产物，连续修改及移除动态 import 后不残留旧 chunk', async () => {
+    const { fs } = await import('@tarojs/helper')
+    const os = await import('node:os')
+    const { createRequire } = await import('node:module')
+    const pluginPath = path.resolve(__dirname, '../../../examples/async-subpackage-sibling/taro-project/plugin-mv/index.js')
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-sibling-mv-'))
+    try {
+      const fakePluginDir = path.join(tempRoot, 'taro-project', 'plugin-mv')
+      const syncOutputPath = path.join(tempRoot, 'taro-project', 'dist', 'cart')
+      const asyncOutputPath = path.join(tempRoot, 'taro-project', 'dist', 'cart-async')
+      const hostCartPath = path.join(tempRoot, 'miniapp', 'pages', 'cart')
+      const hostCartAsyncPath = path.join(tempRoot, 'miniapp', 'pages', 'cart-async')
+      fs.ensureDirSync(fakePluginDir)
+
+      const localRequire = createRequire(pluginPath)
+      const source = fs.readFileSync(pluginPath, 'utf8')
+      const mod = { exports: {} as any }
+      // eslint-disable-next-line no-new-func
+      new Function('require', 'module', 'exports', '__dirname', source)(localRequire, mod, mod.exports, fakePluginDir)
+      let onFinish: any
+      mod.exports({
+        runOpts: { options: { platform: 'weapp', newBlended: true } },
+        paths: { outputPath: syncOutputPath },
+        onBuildFinish: (fn: any) => { onFinish = fn },
+      })
+
+      const writeRound = (syncFiles: string[], asyncFiles: string[]) => {
+        for (const f of syncFiles) fs.outputFileSync(path.join(syncOutputPath, f), `sync:${f}`)
+        for (const f of asyncFiles) fs.outputFileSync(path.join(asyncOutputPath, f), `async:${f}`)
+        const assets = [
+          ...syncFiles.map(name => ({ name })),
+          ...asyncFiles.map(name => ({ name: `../cart-async/${name}` })),
+        ]
+        onFinish({
+          error: null,
+          stats: {
+            hasErrors: () => false,
+            compilation: { getAssets: () => assets },
+          },
+        })
+      }
+
+      const cartEntry = ['pages/cart/index.js', 'pages/cart/index.json', 'pages/cart/index.wxml']
+
+      // 第 1 轮：产出 3 个异步文件
+      writeRound(cartEntry, ['index.js', 'chunk-a.js', 'chunk-b.js'])
+      expect(fs.readdirSync(hostCartAsyncPath).sort()).toEqual(['chunk-a.js', 'chunk-b.js', 'index.js'])
+
+      // 第 2 轮：修改弹窗，本轮仅产出 index.js + chunk-c.js（磁盘仍残留 chunk-a.js / chunk-b.js）
+      writeRound(cartEntry, ['index.js', 'chunk-c.js'])
+      expect(fs.readdirSync(hostCartAsyncPath).sort()).toEqual(['chunk-c.js', 'index.js'])
+
+      // 第 3 轮：移除动态 import，本轮无异步产物（磁盘仍残留旧 index.js 及 chunk）
+      writeRound(cartEntry, [])
+      expect(fs.existsSync(hostCartAsyncPath)).toBe(false)
+      expect(fs.existsSync(path.join(hostCartPath, 'pages/cart/index.js'))).toBe(true)
+    } finally {
+      fs.removeSync(tempRoot)
+    }
+  })
+})

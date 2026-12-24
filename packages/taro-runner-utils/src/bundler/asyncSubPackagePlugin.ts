@@ -769,10 +769,18 @@ export default class AsyncSubPackagePlugin {
     return getAsyncRootForModule(module, this.miniPlugin.options.sourceDir, this.asyncRootMap, context?.moduleGraph, undefined, this.asyncModuleCache)
   }
 
+  private hasMinChunksRules (): boolean {
+    return this.asyncRules.some(rule => rule.minChunks != null)
+  }
+
   private isAsyncSubPackageModule (module: any, context: any): boolean {
     if (!this.isEnabled()) return false
     if (this.asyncRules.length > 0) {
-      if (!isJavaScriptModule(module) && !isJsonModule(module) && !this.isStyleModule(module)) return false
+      const resource = getModuleResource(module)
+      const isAllowed = this.hasMinChunksRules()
+        ? (isJavaScriptModule(module) || isJsonModule(module) || this.isStyleModule(module))
+        : (!this.isStyleModule(module) && REG_SCRIPTS.test(resource))
+      if (!isAllowed) return false
       return this.isPureAsyncModule(module, context)
     }
     if (!isJavaScriptModule(module)) return false
@@ -813,7 +821,11 @@ export default class AsyncSubPackagePlugin {
       }
       return
     }
-    if (isJavaScriptModule(module) || isJsonModule(module) || this.isStyleModule(module)) out.push(module)
+    if (this.hasMinChunksRules()) {
+      if (isJavaScriptModule(module) || isJsonModule(module) || this.isStyleModule(module)) out.push(module)
+    } else if (this.isStyleModule(module) || REG_SCRIPTS.test(getModuleResource(module))) {
+      out.push(module)
+    }
   }
 
   private getModuleSourceResource (module: any): string | null {
