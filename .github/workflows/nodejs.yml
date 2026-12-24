@@ -34,6 +34,7 @@ jobs:
 
   node-version-policy:
     name: Node.js Version Policy & Tarball Gate
+    needs: build-rust-binding
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -88,17 +89,26 @@ jobs:
           node scripts/check-node-engines.js --mode=check --expected "^20.19.0 || >=22.12.0" --json /tmp/node-policy-reports/engines-check.json
       - name: Verify tarball validator self-test (D06)
         shell: bash
-        run: node scripts/verify-node-tarball.js --self-test
+        run: node scripts/verify-node-tarball.js --self-test --with-pnpm
       - name: Build CLI workspace dependencies
         run: pnpm --filter-prod '@tarojs/service...' run build
       - name: Run @tarojs/cli Node version & entry unit tests (D03/D04/D07)
         shell: bash
         run: pnpm --filter @tarojs/cli test -- node-version.spec.ts node-version-integration.spec.ts cli.spec.ts project.spec.ts
-      - name: Build & pack @tarojs/cli tarball (D06)
+      - name: Download native binding for the Linux consumer
+        uses: actions/download-artifact@v6
+        with:
+          name: bindings-x86_64-unknown-linux-gnu
+          path: npm/linux-x64-gnu
+      - name: Build & pack @tarojs/cli and its workspace dependencies (D06)
         shell: bash
         run: |
           pnpm --filter @tarojs/cli build
-          mkdir -p /tmp/node-policy-tgz
+          # Release PRs reference workspace versions that are not on npm yet.
+          mkdir -p /tmp/node-policy-tgz/deps
+          for dir in packages/{shared,taro-helper,taro-runner-utils,taro-service} crates/native_binding npm/linux-x64-gnu; do
+            (cd "$dir" && pnpm pack --pack-destination /tmp/node-policy-tgz/deps)
+          done
           (cd packages/taro-cli && pnpm pack --pack-destination /tmp/node-policy-tgz)
           CLI_TGZ=$(ls /tmp/node-policy-tgz/tarojs-cli-*.tgz | head -n 1)
           CLI_VER=$(node -p 'require("./packages/taro-cli/package.json").version')
@@ -110,11 +120,17 @@ jobs:
           node scripts/verify-node-tarball.js audit-tgz \
             --cli-tgz "$CLI_TGZ" \
             --expected-version "$CLI_VER" \
+            --tgz-dir /tmp/node-policy-tgz/deps \
             --report /tmp/node-policy-reports/audit-tgz.json
       - name: Verify clean consumer across Node 18/20.18/20.19/22.12/24 (D04/D07)
         shell: bash
         run: |
+          deps=()
+          for tgz in /tmp/node-policy-tgz/deps/*.tgz; do
+            deps+=(--extra-tgz "$tgz")
+          done
           node scripts/verify-node-tarball.js verify-consumer \
+            "${deps[@]}" \
             --cli-tgz "$CLI_TGZ" \
             --expected-version "$CLI_VER" \
             --node "$NODE_18_20_8" \

@@ -14,7 +14,7 @@
  *    - 过渡版本（如 20.0.0 / 20.18.3）强警告一次并实际执行工作命令，保留原命令退出码（0 与正常非 0）；
  *    - 核心支持版本（如 20.19.0 / 22.12.0 / 24.x）无警告正常运行；
  *    - 另在独立空目录对照 npm 默认安装 vs npm --engine-strict（及可选 pnpm 严格安装）差异，记录精确失败包归因。
- * 3. --self-test: 构造正反例 .tgz 归档自测 D06 审计逻辑与安装归因解析（覆盖全部 16 项正反例）。
+ * 3. --self-test: 构造正反例 .tgz 归档自测 D06 审计逻辑与安装归因解析；搭配 --with-pnpm 时离线验证未发布版本的传递依赖安装。
  */
 
 const { spawnSync } = require('child_process')
@@ -720,10 +720,25 @@ function extractEngineAttribution (combinedOutput) {
   }
 }
 
+function createPnpmProbeManifest (extraTgzs) {
+  const manifest = { name: 'taro-install-probe', private: true }
+  if (!extraTgzs.length) return manifest
+
+  // pnpm 单独安装各个 tgz 时仍会从 registry 解析传递依赖。仅替换与本地归档版本一致的依赖。
+  const overrides = {}
+  for (const tgz of extraTgzs) {
+    const pkg = JSON.parse(readTarEntryText(tgz, 'package/package.json'))
+    if (!pkg || !pkg.name || !pkg.version) throw new Error(`依赖归档缺少包名或版本: ${tgz}`)
+    overrides[`${pkg.name}@${pkg.version}`] = `file:${tgz}`
+  }
+  return { ...manifest, packageManager: require('../package.json').packageManager, pnpm: { overrides } }
+}
+
 function probeInstallModes (nodeInfo, cliTgz, extraTgzs, coreRange, options) {
   const opts = options || {}
   const tier = classifyNodeVersion(nodeInfo.version, coreRange)
-  const installTargets = [cliTgz, ...(extraTgzs || [])]
+  const installTargets = [cliTgz, ...extraTgzs]
+  if (opts.offline) installTargets.unshift('--offline')
   const results = []
 
   const runNpmMode = (modeName, extraFlags) => {
@@ -762,7 +777,8 @@ function probeInstallModes (nodeInfo, cliTgz, extraTgzs, coreRange, options) {
   if (opts.withPnpm) {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-install-pnpm-strict-'))
     try {
-      fs.writeFileSync(path.join(tmpDir, 'package.json'), JSON.stringify({ name: 'taro-install-probe', private: true }, null, 2))
+      const manifest = createPnpmProbeManifest(extraTgzs)
+      fs.writeFileSync(path.join(tmpDir, 'package.json'), JSON.stringify(manifest, null, 2))
       const args = ['add', '--config.engine-strict=true', ...installTargets]
       if (opts.registry) args.push('--registry', opts.registry)
       const r = runCmd('pnpm', args, { cwd: tmpDir, env: buildEnvWithNode(nodeInfo), timeout: 300000 })
@@ -936,7 +952,21 @@ function buildValidCliSelfTestFiles () {
   }
 }
 
-function runSelfTest () {
+function testUnpublishedDependencies (tmpDir) {
+  const version = '4.4.0-local.1'
+  const pack = (name, dependencies) => createSyntheticTarball(tmpDir, name, {
+    'package.json': JSON.stringify({ name: `@tarojs-test/${name}`, version, dependencies })
+  })
+  const cli = pack('cli', { '@tarojs-test/service': version })
+  const service = pack('service', { '@tarojs-test/shared': version })
+  const shared = pack('shared', {})
+  const modes = probeInstallModes(getNodeInfo(process.execPath), cli, [service, shared], DEFAULT_CORE_RANGE, { withPnpm: true, offline: true })
+  // 这些模拟包没有 engines 限制，所有 Node 版本都应能离线解析整条依赖链。
+  const failures = modes.filter(mode => mode.status !== 0)
+  return { name: 'unpublished-workspace-dependencies', passed: failures.length === 0, failures }
+}
+
+function runSelfTest (withPnpm = false) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-tgz-selftest-'))
   try {
     const validFiles = buildValidCliSelfTestFiles()
@@ -1150,6 +1180,7 @@ function runSelfTest () {
       failures: attrPassed ? [] : [JSON.stringify({ pnpm10Sass, pnpm10Cli, npmCli })]
     })
 
+    if (withPnpm) results.push(testUnpublishedDependencies(tmpDir))
     const allPassed = results.every(r => r.passed)
     return { ok: allPassed, total: results.length, passed: results.filter(r => r.passed).length, results }
   } finally {
@@ -1229,7 +1260,7 @@ function main () {
   let output
 
   if (args.mode === 'self-test') {
-    output = runSelfTest()
+    output = runSelfTest(args.withPnpm)
   } else if (args.mode === 'audit-tgz') {
     const specs = collectTgzSpecs(args)
     if (specs.length === 0) {
@@ -1254,7 +1285,7 @@ function main () {
   } else {
     console.log([
       '用法:',
-      '  node scripts/verify-node-tarball.js --self-test',
+      '  node scripts/verify-node-tarball.js --self-test [--with-pnpm]',
       '  node scripts/verify-node-tarball.js audit-tgz --cli-tgz <path> [--tgz-dir <dir>] [--expected-version <ver>] [--expected-packages <file>] [--report <file>]',
       '  node scripts/verify-node-tarball.js verify-consumer --cli-tgz <path> [--expected-version <ver>] --node <node18> --node <node20.18> --node <node20.19> --node <node22.12> --node <node24> [--extra-tgz <path>] [--with-pnpm] [--report <file>]'
     ].join('\n'))
