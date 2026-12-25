@@ -35,8 +35,8 @@
   "dependencies": {
     "acorn": "^8.11.3",
     "acorn-walk": "^8.3.2",
-    "lodash": "^4.17.21",
-    "tslib": "^2.6.2"
+    "lodash": "^4.18.0",
+    "tslib": "^2.6.3"
   },
   "devDependencies": {
     "@tarojs/helper": "workspace:*",

@@ -40,8 +40,8 @@
   "dependencies": {
     "@babel/generator": "^7.24.4",
     "@babel/template": "^7.24.0",
-    "@babel/traverse": "^7.24.1",
-    "@babel/types": "^7.24.0",
+    "@babel/traverse": "^7.24.4",
+    "@babel/types": "^7.27.0",
     "@tarojs/binding": "workspace:*",
     "@tarojs/cli": "workspace:*",
     "@tarojs/helper": "workspace:*",
@@ -56,7 +56,7 @@
     "@tarojs/taro": "workspace:*",
     "@types/babel__generator": "^7.6.8",
     "@types/babel__template": "^7.4.4",
-    "@types/babel__traverse": "^7.20.5",
+    "@types/babel__traverse": "^7.20.6",
     "postcss": "^8.5.6"
   }
 }

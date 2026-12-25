@@ -35,7 +35,7 @@
     "@react-navigation/native-stack": "^6.3.29",
     "@react-navigation/routers": "^6.1.9",
     "@react-navigation/stack": "^6.3.29",
-    "lodash": "^4.17.21",
+    "lodash": "^4.18.0",
     "query-string": "^9.0.0"
   },
   "devDependencies": {
