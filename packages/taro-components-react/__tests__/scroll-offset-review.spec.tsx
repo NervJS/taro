@@ -10,6 +10,10 @@ describe('controlled anchor scrolling', () => {
   let nativeScrollIntoView: jest.Mock
   const originalIntoView = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollIntoView')
   const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'scrollTo')
+  function mockStyle (read: (element: Element) => Partial<CSSStyleDeclaration>) {
+    jest.spyOn(window, 'getComputedStyle').mockImplementation(element => read(element) as CSSStyleDeclaration)
+  }
+
   beforeEach(() => {
     jest.useFakeTimers()
     scrollTo = jest.fn()
@@ -96,6 +100,22 @@ describe('controlled anchor scrolling', () => {
     root.scrollTop = 0
     jest.advanceTimersByTime(590)
     expect(root.scrollTop).toBe(150)
+  })
+
+  it('drops the native mount recheck when a controlled axis changes after visible alignment', () => {
+    const view = (top?: number) => (
+      <ScrollView scrollX scrollY scrollIntoView='anchor' scrollTop={top} scrollWithAnimation={false}>
+        <div id='anchor' />
+      </ScrollView>
+    )
+    const { rerender, container } = render(view())
+    const root = container.firstElementChild!
+    root.scrollLeft = 35
+    rerender(view(400))
+    jest.advanceTimersByTime(550)
+    expect([root.scrollLeft, root.scrollTop]).toEqual([35, 400])
+    expect(nativeScrollIntoView).toHaveBeenCalledTimes(1)
+    expect(scrollTo).not.toHaveBeenCalled()
   })
 
   it('resumes controlled animation after a stationary anchor cancels the first frame', () => {
@@ -638,9 +658,9 @@ describe('controlled anchor scrolling', () => {
     const { container, rerender } = render(view(''))
     const root = container.firstElementChild!
     let scale = 1
-    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+    mockStyle(node => (
       node === root ? { scale: `1 ${scale}` } : {}
-    ) as CSSStyleDeclaration)
+    ))
     root.lastElementChild!.getBoundingClientRect = () => ({ top: (300 - root.scrollTop) * scale, height: 20 * scale }) as DOMRect
     rerender(view('anchor'))
     expect(scrollTo).toHaveBeenCalledWith({ top: 150, behavior: 'smooth' })
@@ -945,9 +965,9 @@ describe('controlled anchor scrolling', () => {
     target.id = 'anchor'
     container.appendChild(target)
     Object.defineProperty(container, 'clientHeight', { value: 200 })
-    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+    mockStyle(node => (
       node === target ? { scrollMarginTop: '15px' } : { scrollPaddingTop: '30px' }
-    ) as CSSStyleDeclaration)
+    ))
     scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: false, scrollY: true, alignment: 'start', behavior: 'auto' })
     expect(scrollTo).toHaveBeenCalledWith({ top: 105, behavior: 'auto' })
   })
@@ -962,9 +982,9 @@ describe('controlled anchor scrolling', () => {
     const target = document.createElement('div')
     parent.appendChild(container)
     container.appendChild(target)
-    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+    mockStyle(node => (
       node === parent ? { scale } : node === container ? { getPropertyValue: (name: string) => name === 'zoom' ? zoom : '' } : {}
-    ) as CSSStyleDeclaration)
+    ))
     Object.defineProperties(container, { offsetWidth: { value: 100 }, offsetHeight: { value: 100 } })
     container.getBoundingClientRect = () => ({ top: 0, left: 0, width: 100.25 * x, height: 100.25 * y }) as DOMRect
     target.getBoundingClientRect = () => ({ top: 10000 * y, left: 9000 * x, width: 20, height: 20 }) as DOMRect
@@ -986,9 +1006,9 @@ describe('controlled anchor scrolling', () => {
     const target = document.createElement('div')
     wrapper.appendChild(container)
     container.appendChild(target)
-    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+    mockStyle(node => (
       node === container ? style : node === wrapper ? parent : {}
-    ) as CSSStyleDeclaration)
+    ))
     Object.defineProperty(container, 'offsetHeight', { value: 100 })
     container.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100.4 * height / 20 }) as DOMRect
     target.getBoundingClientRect = () => ({ left: 0, top: y, width: 20, height }) as DOMRect
@@ -1002,10 +1022,10 @@ describe('controlled anchor scrolling', () => {
     parent.appendChild(container)
     const target = document.createElement('div')
     const tilt = 'matrix3d(1,0,0,0,0,0.5,-0.8660254,0,0,0.8660254,0.5,0,0,0,0,1)'
-    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+    mockStyle(node => (
       node === container ? { transform: tilt, rotate: mode === 'same element' ? 'x 60deg' : 'none' }
         : node === parent && mode !== 'same element' ? { transformStyle: mode, rotate: 'x 60deg' } : {}
-    ) as CSSStyleDeclaration)
+    ))
     target.getBoundingClientRect = () => ({ top: mode === 'flat' ? 37.5 : 150, height: 20 }) as DOMRect
     scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: false, scrollY: true, alignment: 'start', behavior: 'auto' })
     expect(scrollTo.mock.calls[0][0].top).toBeCloseTo(150)
@@ -1031,9 +1051,9 @@ describe('controlled anchor scrolling', () => {
       borderTopWidth: '1px',
       borderBottomWidth: '1px',
     }
-    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+    mockStyle(node => (
       node === container ? portStyle : node === wrapper ? { scale: '1.5 1' } : targetStyle
-    ) as CSSStyleDeclaration)
+    ))
     Object.defineProperties(container, {
       clientWidth: { value: 85 }, clientHeight: { value: 100 }, offsetWidth: { value: 100 }, offsetHeight: { value: 100 },
     })
@@ -1050,7 +1070,7 @@ describe('controlled anchor scrolling', () => {
     const container = wrapper.appendChild(document.createElement('div'))
     const target = container.appendChild(document.createElement('div'))
     const style = { display: 'inline', scale: '2', rotate: '90deg', getPropertyValue: (name: string) => name === 'zoom' ? '1.5' : '' }
-    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (node === wrapper ? style : {}) as CSSStyleDeclaration)
+    mockStyle(node => (node === wrapper ? style : {}))
     container.getBoundingClientRect = () => ({ left: 0, top: 0, width: 150, height: 150 }) as DOMRect
     target.getBoundingClientRect = () => ({ left: 300, top: 450, width: 30, height: 30 }) as DOMRect
     scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: true, scrollY: true, alignment: 'start', behavior: 'auto' })
@@ -1074,10 +1094,10 @@ describe('controlled anchor scrolling', () => {
     const container = document.createElement('div')
     const node = container.appendChild(document.createElement(tag))
     const target = wrapper ? node.appendChild(document.createElement('span')) : node
-    jest.spyOn(window, 'getComputedStyle').mockImplementation(element => (
+    mockStyle(element => (
       element === container ? { transform: 'matrix(1,0,1,1,0,0)' }
         : element === node ? { display, appearance: 'none', transform: 'matrix(2,0,0,2,0,0)' } : {}
-    ) as CSSStyleDeclaration)
+    ))
     Object.defineProperties(node, { clientWidth: { value: clientSize }, clientHeight: { value: clientSize } })
     // The child still overflows a zero-sized button, unlike a text wrapper.
     if (wrapper && tag === 'button') Object.defineProperty(node, 'scrollWidth', { value: 20 })
@@ -1099,9 +1119,9 @@ describe('controlled anchor scrolling', () => {
     const container = document.createElement('div')
     const target = container.appendChild(document.createElement(tag))
     const style = { display: 'inline', scale: String(scale), boxSizing: 'border-box', width: `${layout}px`, height: `${layout}px` }
-    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+    mockStyle(node => (
       node === container ? { transform: 'matrix(1,0,1,1,0,0)' } : style
-    ) as CSSStyleDeclaration)
+    ))
     Object.defineProperties(container, { offsetWidth: { value: 100 }, offsetHeight: { value: 100 } })
     Object.defineProperties(target, {
       offsetWidth: { value: Math.round(layout) },
@@ -1115,15 +1135,17 @@ describe('controlled anchor scrolling', () => {
     expect(scrollTo).toHaveBeenCalledWith({ left: 200, top: 300, behavior: 'auto' })
   })
 
-  it.each(['matrix3d', 'ancestor'])('uses scrollport coordinates before %s perspective', mode => {
+  it.each(['matrix3d', 'ancestor', 'transformed child'])('uses scrollport coordinates before %s perspective', mode => {
     const wrapper = document.createElement('div')
     const container = wrapper.appendChild(document.createElement('div'))
     const target = container.appendChild(document.createElement('div'))
-    const perspective = mode === 'matrix3d' ? '-0.001' : '0'
+    const perspective = mode === 'ancestor' ? '0' : '-0.001'
     const transform = `matrix3d(1,0,0,0,0,0.866025,0.5,${perspective},0,-0.5,0.866025,0,0,0,0,1)`
-    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
-      node === container ? { transform } : node === wrapper && mode === 'ancestor' ? { perspective: '500px' } : {}
-    ) as CSSStyleDeclaration)
+    const child = { scale: '2', rotate: '90deg', translate: '50% 30px', transformOrigin: '10px 10px' }
+    mockStyle(node => (
+      node === container ? { transform } : node === wrapper && mode === 'ancestor' ? { perspective: '500px' }
+        : node === target && mode === 'transformed child' ? child : {}
+    ))
     Object.defineProperties(target, {
       offsetParent: { value: container },
       offsetLeft: { value: 250 },
@@ -1134,77 +1156,76 @@ describe('controlled anchor scrolling', () => {
     container.getBoundingClientRect = () => ({ left: 0, top: 0, width: 500, height: 361 }) as DOMRect
     target.getBoundingClientRect = () => ({ left: 305.56, top: 240.56, width: 24, height: 22 }) as DOMRect
     scrollIntoViewWithOffset(container, target, { offset: 10, scrollX: true, scrollY: true, alignment: 'start', behavior: 'auto' })
-    expect(scrollTo).toHaveBeenCalledWith({ left: 260, top: 310, behavior: 'auto' })
+    expect(scrollTo).toHaveBeenCalledWith({ left: 260, top: mode === 'transformed child' ? 330 : 310, behavior: 'auto' })
   })
 
-  it.each(['svg', 'perspective', 'scrollport', 'deferred'])('preserves outer scrolling while measuring %s', mode => {
+  it.each(['svg', 'static', 'perspective', 'scrollport', 'deferred'])('leaves outer scrolling untouched while measuring %s', mode => {
     const outer = document.createElement('div')
-    const translated = outer.appendChild(document.createElement('div'))
-    const wrapper = translated.appendChild(document.createElement('div'))
+    const wrapper = outer.appendChild(document.createElement('div'))
     const container = wrapper.appendChild(document.createElement('div'))
     outer.scrollTop = 400
     wrapper.scrollLeft = -80
-    translated.scrollTop = 25
-    outer.scrollTo = jest.fn(() => { throw new Error('adapter called') })
-    const target = container.appendChild(mode === 'svg' || mode === 'deferred'
-      ? document.createElementNS('http://www.w3.org/2000/svg', 'circle')
-      : document.createElement('div'))
-    const transform = mode === 'perspective' ? 'matrix3d(1,0,0,0,0,1,0,-0.001,0,0,1,0,0,0,0,1)' : 'matrix(1,0,1,1,-42,400)'
-    const perspective = mode === 'scrollport' ? '500px' : 'none'
-    let measuring = false
-    const cancel = jest.fn(() => { measuring = false })
     const effect = jest.fn()
+    const transform = mode === 'perspective' ? 'matrix3d(1,0,0,0,0,1,0,-0.001,0,0,1,0,0,0,0,1)' : 'matrix(1,1,0,1,0,0)'
     jest.spyOn(document, 'defaultView', 'get').mockReturnValue({
       HTMLElement,
       KeyframeEffect: effect,
-      Animation: class {
-        cancel = cancel
-        get currentTime () { return measuring ? 0 : null }
-        set currentTime (time: number) { measuring = time === 0 }
-      },
-      getComputedStyle: (node: Element) => {
-        if (node === translated) return { transform: 'matrix(1, 0, 0, 1, 0, 400)' }
-        return node === container ? { transform: measuring ? 'none' : transform, perspective } : {}
-      },
+      Animation: jest.fn(),
+      getComputedStyle: (node: Element) => node === container
+        ? { transform, perspective: mode === 'scrollport' ? '500px' : 'none' } : {},
     } as unknown as typeof window)
-    container.getBoundingClientRect = () => ({ left: 10, top: 20, width: 100, height: 100 }) as DOMRect
-    target.getBoundingClientRect = () => {
-      if (!measuring) return { left: 510, top: 280, width: 40, height: 20 } as DOMRect
-      // Flushing layout with a smaller overflow area clamps both outer scrollers.
-      outer.scrollTop = 0
-      wrapper.scrollLeft = 0
-      return { left: 210, top: 320, width: 40, height: mode === 'deferred' ? NaN : 20 } as DOMRect
+    const svg = !['perspective', 'scrollport'].includes(mode)
+    const target = container.appendChild(svg
+      ? document.createElementNS('http://www.w3.org/2000/svg', 'circle')
+      : document.createElement('div'))
+    if (svg) {
+      // A static port shares the marker's offset parent, including its layout offset.
+      const shift = mode === 'static' ? 40 : 0
+      Object.defineProperties(container, { offsetLeft: { value: shift }, offsetTop: { value: shift } })
+      const origin = document.createElementNS('http://www.w3.org/2000/svg', 'svg')
+      const base = {
+        a: 1,
+        b: 1,
+        c: 0,
+        d: 1,
+        inverse: () => ({ multiply: () => ({ a: 1, b: 0, c: 0, d: 1, e: shift, f: shift }) }),
+      }
+      origin.getScreenCTM = jest.fn(() => base as unknown as DOMMatrix)
+      jest.spyOn(document, 'createElementNS').mockReturnValue(origin)
+      Object.assign(target, {
+        getScreenCTM: () => mode === 'deferred' ? null : base,
+        getBBox: () => ({ x: 200, y: 300, width: 40, height: 20 }),
+      })
+    } else {
+      Object.defineProperties(target, {
+        offsetParent: { value: container },
+        offsetLeft: { value: 200 },
+        offsetTop: { value: 300 },
+        offsetWidth: { value: 40 },
+        offsetHeight: { value: 20 },
+      })
     }
-    scrollTo.mockImplementation(function (options) {
-      expect(measuring).toBe(false)
-      expect(this).not.toBe(translated)
-      if (this !== container) expect(options.behavior).toBe('instant')
-      if (options.top !== undefined) this.scrollTop = options.top
-      if (options.left !== undefined) this.scrollLeft = options.left
-    })
     const offset = mode === 'svg' ? 0 : 10
     const retry = scrollIntoViewWithOffset(container, target, { offset, scrollX: true, scrollY: true, alignment: 'start', behavior: 'auto' })
-    expect([outer.scrollTop, wrapper.scrollLeft, translated.scrollTop]).toEqual([400, -80, 25])
+    // Even restoring the same scroll position would cancel a smooth scroll in progress.
+    expect(effect).not.toHaveBeenCalled()
+    expect([outer.scrollTop, wrapper.scrollLeft]).toEqual([400, -80])
+    expect(Array.from(container.children)).toEqual([target])
     if (mode === 'deferred') {
       expect(retry).toEqual({ left: true, top: true })
-      expect(scrollTo).toHaveBeenCalledTimes(2)
+      expect(scrollTo).not.toHaveBeenCalled()
     } else {
-      expect(scrollTo).toHaveBeenLastCalledWith({ left: 200 + offset, top: 300 + offset, behavior: 'auto' })
+      expect(scrollTo.mock.instances).toEqual([container])
+      expect(scrollTo).toHaveBeenCalledWith({ left: 200 + offset, top: 300 + offset, behavior: 'auto' })
     }
-    expect(effect).toHaveBeenCalledTimes(1)
-    expect(effect.mock.calls[0][0]).toBe(container)
-    if (mode !== 'perspective') expect(effect.mock.calls[0][1][0].transform).toBe('translate(-42px, 400px)')
-    expect(effect.mock.calls[0][1][0]).not.toHaveProperty('perspective')
-    expect(cancel).toHaveBeenCalledTimes(1)
-    expect(measuring).toBe(false)
   })
 
   it('defers an unmeasurable SVG anchor without losing an explicit coordinate', () => {
     const container = document.createElement('div')
     const target = container.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'path'))
-    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+    mockStyle(node => (
       node === container ? { transform: 'matrix(1,0,1,1,0,0)' } : {}
-    ) as CSSStyleDeclaration)
+    ))
     target.getBoundingClientRect = () => ({ left: 500, top: 300, width: 60, height: 20 }) as DOMRect
     const retry = scrollIntoViewWithOffset(container, target, {
       offset: 0, scrollX: true, scrollY: true, left: 90, alignment: 'start', behavior: 'auto',
@@ -1216,9 +1237,9 @@ describe('controlled anchor scrolling', () => {
   it('uses the visible axis after skewing a horizontally collapsed scrollport', () => {
     const container = document.createElement('div')
     const target = document.createElement('div')
-    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+    mockStyle(node => (
       node === container ? { transform: 'matrix(0,0,1,1,0,0)' } : {}
-    ) as CSSStyleDeclaration)
+    ))
     container.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
     target.getBoundingClientRect = () => ({ left: 150, top: 150, width: 20, height: 20 }) as DOMRect
     Object.defineProperty(container, 'offsetHeight', { value: 100 })
@@ -1230,9 +1251,9 @@ describe('controlled anchor scrolling', () => {
 
   it.each(['resume', 'replace', 'clear', 'unmount'])('keeps a collapsed axis pending until %s', change => {
     let scale = '1 0'
-    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+    mockStyle(node => (
       node.id === 'port' ? { scale } : {}
-    ) as CSSStyleDeclaration)
+    ))
     const view = (id: string, top?: number) => (
       <ScrollView id='port' scrollX scrollY scrollIntoView={id} scrollIntoViewOffset={10}
         scrollIntoViewAlignment='start' scrollWithAnimation={false} scrollTop={top}>
@@ -1260,9 +1281,9 @@ describe('controlled anchor scrolling', () => {
   it('converges nearest alignment in scaled containers and bypasses instance overrides', () => {
     const container = document.createElement('div')
     const target = document.createElement('div')
-    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+    mockStyle(node => (
       node === container ? { transform: 'matrix(2, 0, 0, 2, 0, 0)' } : {}
-    ) as CSSStyleDeclaration)
+    ))
     Object.defineProperties(container, {
       offsetHeight: { value: 100 }, offsetWidth: { value: 100 }, clientHeight: { value: 100 },
     })

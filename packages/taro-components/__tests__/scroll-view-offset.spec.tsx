@@ -17,7 +17,7 @@ it('scrolls the stencil container with an offset', async () => {
   Object.defineProperty(root, 'clientTop', { value: 0 })
   Object.defineProperty(root, 'clientHeight', { value: 100 })
   root.scrollTop = 0
-  const scrollTo = jest.spyOn(page.win.HTMLElement.prototype, 'scrollTo')
+  const scrollTo = jest.spyOn(page.doc.defaultView!.HTMLElement.prototype, 'scrollTo')
   try {
     await page.rootInstance.mpScrollIntoViewMethod('anchor')
     expect(scrollTo).toHaveBeenCalledWith({ top: 130, behavior: 'auto' })
@@ -40,7 +40,7 @@ it('aligns a zero-offset stencil anchor to the RTL inline start', async () => {
   Object.defineProperty(root, 'clientLeft', { value: 0 })
   Object.defineProperty(root, 'clientWidth', { value: 200 })
   root.scrollLeft = 0
-  const scrollTo = jest.spyOn(page.win.HTMLElement.prototype, 'scrollTo')
+  const scrollTo = jest.spyOn(page.doc.defaultView!.HTMLElement.prototype, 'scrollTo')
   const computedStyle = jest.spyOn(page.win, 'getComputedStyle').mockReturnValue({ direction: 'rtl' } as CSSStyleDeclaration)
   try {
     await page.rootInstance.mpScrollIntoViewMethod('anchor')
@@ -73,7 +73,7 @@ async function createOffsetFixture (props = {}) {
     clientWidth: { value: 100 },
   })
   target.scrollIntoView = jest.fn()
-  const scrollTo = jest.spyOn(page.win.HTMLElement.prototype, 'scrollTo')
+  const scrollTo = jest.spyOn(page.doc.defaultView!.HTMLElement.prototype, 'scrollTo')
     .mockImplementation((options: any) => {
       if (options.top !== undefined) root.scrollTop = options.top
       if (options.left !== undefined) root.scrollLeft = options.left
@@ -610,6 +610,21 @@ describe('hidden offset anchors', () => {
     jest.advanceTimersByTime(1100)
     expect([root.scrollLeft, root.scrollTop]).toEqual(entry === 'prop' ? [270, 400] : [120, 170])
     expect(scrollTo).toHaveBeenCalledTimes(1)
+  })
+
+  it('keeps a hidden imperative anchor when swapping axes in one render', async () => {
+    const { root, target, page, scrollTo } = fixture
+    root.setAttribute('scroll-x', 'false')
+    // Flush the batch without advancing the layout retry clock.
+    page.rootInstance.componentDidRender()
+    await page.rootInstance.mpScrollIntoViewMethod('anchor')
+    root.setAttribute('scroll-y', 'false')
+    root.setAttribute('scroll-x', 'true')
+    page.rootInstance.componentDidRender()
+    target.hidden = false
+    jest.advanceTimersByTime(550)
+    expect(scrollTo.mock.calls).toEqual([[{ left: 270, behavior: 'auto' }]])
+    expect(jest.getTimerCount()).toBe(0)
   })
 
   it.each([0, 400])('keeps scroll-top=%s written in the same batch as a hidden anchor', async top => {
@@ -1274,7 +1289,7 @@ it.each([
     await page.waitForChanges()
     page.rootInstance.upperAndLower = jest.fn()
     root.scrollLeft = root.scrollTop = 0
-    root.dispatchEvent(new page.win.Event('scroll'))
+    root.dispatchEvent(new page.doc.defaultView!.Event('scroll'))
 
     el.__taroLegacyScrollAnchor = marker
     root.setAttribute('scroll-into-view', 'anchor')
