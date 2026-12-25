@@ -1218,25 +1218,28 @@ export default class AsyncSubPackagePlugin {
         hasConflict = true
         break
       }
+      const directDynamicEntry = isPureAsync && this.isDirectlyDynamicallyImported(item, moduleGraph, context?.chunkGraph || compilation?.chunkGraph)
       if (targets.size >= 2) {
         const { rules: matchedShared, matchPaths } = this.getMatchingSharedRulesForModule(item, targets.size)
         if (matchedShared.length > 0) {
           const belowMinSize = compilation
             ? this.isBelowMatchedSharedRuleMinSize(item, targets, relevantModules, compilation)
             : false
-          if (belowMinSize) {
-            // 未达共享规则 minSize 的模块需继续内联在所属锚点分包中，不视为未归属残余源码。
+          if (belowMinSize && !directDynamicEntry) {
+            // 未达共享规则 minSize 的私有依赖继续内联在所属锚点分包中；无常规归属的动态入口仍需参与兜底判断。
             continue
           }
-          if (this.hasPriorityTierConflict(matchedShared[0].priority, matchedShared, matchPaths, compilation)) {
-            hasConflict = true
-            break
+          if (!belowMinSize) {
+            if (!compilation && this.hasPriorityTierConflict(matchedShared[0].priority, matchedShared, matchPaths, compilation)) {
+              hasConflict = true
+              break
+            }
+            extractableSharedModules.add(item)
+            continue
           }
-          extractableSharedModules.add(item)
-          continue
         }
       }
-      if (rule === null) {
+      if (rule === null || (rule === undefined && directDynamicEntry)) {
         unmanagedResidualSources.add(item)
       }
     }
@@ -1408,9 +1411,11 @@ export default class AsyncSubPackagePlugin {
     if (crossTargetCount < (rule.minChunks ?? 2)) return false
     const { rules: matchedRules, matchPaths } = this.getMatchingSharedRulesForModule(module, crossTargetCount)
     if (!matchedRules.includes(rule)) return false
-    // SplitChunksPlugin 阶段只拦截最高 priority 层的同级冲突；若更高优先级的 minSize 规则明确命中大模块，
-    // 不提前因低优先级层并列而误报冲突（若小模块降级到底层且层内冲突，会在 assignAsyncChunksByRules 阶段检出）。
-    if (this.hasPriorityTierConflict(matchedRules[0].priority, matchedRules, matchPaths)) return false
+    // SplitChunksPlugin 阶段尚无最终 chunk 体积，仅在最高 priority 层存在多个 minSize <= 0 规则时提前拦截冲突；
+    // 含 minSize 门槛的并列规则交由 assignAsyncChunksByRules 阶段按实际体积判定。
+    const topPriority = matchedRules[0].priority
+    const topTierUnconditional = matchedRules.filter(item => item.priority === topPriority && (item.minSize ?? 0) <= 0)
+    if (topTierUnconditional.length > 1 && this.hasPriorityTierConflict(topPriority, topTierUnconditional, matchPaths)) return false
     return true
   }
 
@@ -1454,6 +1459,24 @@ export default class AsyncSubPackagePlugin {
     return candidateJsSize
   }
 
+  private isSharedRuleSizeEligible (
+    rule: NormalizedAsyncSubPackageRule,
+    targetChunkSetKey: string,
+    relevantModules: any[],
+    compilation: any,
+    sizeCache?: Map<string, number>
+  ): boolean {
+    const minSize = rule.minSize ?? 0
+    if (minSize <= 0) return true
+    const cacheKey = `${rule.index}\u0000${targetChunkSetKey}`
+    let candidateJsSize = sizeCache?.get(cacheKey)
+    if (candidateJsSize === undefined) {
+      candidateJsSize = this.getTierCandidateJsSize(rule, targetChunkSetKey, relevantModules, compilation)
+      sizeCache?.set(cacheKey, candidateJsSize)
+    }
+    return candidateJsSize >= minSize
+  }
+
   private isBelowMatchedSharedRuleMinSize (
     module: any,
     targets: Set<string>,
@@ -1468,13 +1491,11 @@ export default class AsyncSubPackagePlugin {
     const priorities = Array.from(new Set(matchedRules.map(rule => rule.priority)))
     for (const priority of priorities) {
       const tierRules = matchedRules.filter(rule => rule.priority === priority)
-      const hasEligibleRule = tierRules.some(rule => {
-        const minSize = rule.minSize ?? 0
-        if (minSize <= 0) return true
-        return this.getTierCandidateJsSize(rule, targetChunkSetKey, relevantModules, compilation) >= minSize
-      })
-      if (!hasEligibleRule) continue
-      if (this.hasPriorityTierConflict(priority, matchedRules, matchPaths, compilation)) {
+      const eligibleTierRules = tierRules.filter(rule =>
+        this.isSharedRuleSizeEligible(rule, targetChunkSetKey, relevantModules, compilation)
+      )
+      if (eligibleTierRules.length === 0) continue
+      if (this.hasPriorityTierConflict(priority, eligibleTierRules, matchPaths, compilation)) {
         return true
       }
       return false
@@ -1483,22 +1504,24 @@ export default class AsyncSubPackagePlugin {
   }
 
   private resolveSharedRuleForChunkFallback (
-    chunk: any,
     relevantModules: any[],
     compilation: any,
     hasJs: boolean
   ): NormalizedAsyncSubPackageRule | null {
     if (this.getSharedAsyncRules().length === 0) return null
-    const chunkJsSize = hasJs ? this.getChunkJsSize(chunk, compilation.chunkGraph) : 0
+    const sizeCache = new Map<string, number>()
     let matched: NormalizedAsyncSubPackageRule | null = null
     for (const module of relevantModules) {
       const crossTargetCount = this.getCrossAsyncTargetCount(module, compilation.moduleGraph, compilation)
       if (crossTargetCount < 2) return null
       const { rules: matchedRules, matchPaths } = this.getMatchingSharedRulesForModule(module, crossTargetCount)
       if (matchedRules.length === 0) return null
-      const eligible = matchedRules.filter(rule => !hasJs || (rule.minSize ?? 0) <= chunkJsSize)
+      const targetChunkSetKey = this.getModuleChunkSetKey(module, compilation.chunkGraph)
+      const eligible = hasJs
+        ? matchedRules.filter(rule => this.isSharedRuleSizeEligible(rule, targetChunkSetKey, relevantModules, compilation, sizeCache))
+        : matchedRules
       if (eligible.length === 0) return null
-      if (this.hasPriorityTierConflict(eligible[0].priority, matchedRules, matchPaths, compilation)) return null
+      if (this.hasPriorityTierConflict(eligible[0].priority, eligible, matchPaths, compilation)) return null
       const sharedRule = eligible[0]
       if (matched && this.getRuleTargetKey(matched) !== this.getRuleTargetKey(sharedRule)) return null
       matched = sharedRule
@@ -2060,11 +2083,16 @@ export default class AsyncSubPackagePlugin {
       const hintedSharedRule = this.getSharedRuleForChunk(chunk)
       if (hintedSharedRule) {
         let hasHintedConflict = false
+        const sizeCache = new Map<string, number>()
         for (const module of relevantModules) {
           const crossTargetCount = this.getCrossAsyncTargetCount(module, compilation.moduleGraph, compilation)
           if (crossTargetCount < (hintedSharedRule.minChunks ?? 2)) continue
           const { rules: matchedRules, matchPaths } = this.getMatchingSharedRulesForModule(module, crossTargetCount)
-          if (this.hasPriorityTierConflict(hintedSharedRule.priority, matchedRules, matchPaths, compilation)) {
+          const targetChunkSetKey = this.getModuleChunkSetKey(module, compilation.chunkGraph)
+          const eligibleRules = hasJs
+            ? matchedRules.filter(rule => this.isSharedRuleSizeEligible(rule, targetChunkSetKey, relevantModules, compilation, sizeCache))
+            : matchedRules
+          if (this.hasPriorityTierConflict(hintedSharedRule.priority, eligibleRules, matchPaths, compilation)) {
             hasHintedConflict = true
           }
         }
@@ -2089,8 +2117,12 @@ export default class AsyncSubPackagePlugin {
           continue
         }
         const targets = this.getReachableAsyncTargets(module, compilation.moduleGraph, compilation)
-        if (this.isBelowMatchedSharedRuleMinSize(module, targets, relevantModules, compilation)) continue
-        if (rule === null) {
+        const isPureAsync = this.isPureAsyncModule(module, { chunkGraph: compilation.chunkGraph })
+        const isDirectDynamicEntry = isPureAsync &&
+          this.isDirectlyDynamicallyImported(module, compilation.moduleGraph, compilation.chunkGraph)
+        if (!isDirectDynamicEntry && this.isBelowMatchedSharedRuleMinSize(module, targets, relevantModules, compilation)) continue
+        const isUnmanagedModule = rule === null || (rule === undefined && isDirectDynamicEntry)
+        if (isUnmanagedModule) {
           if (targets.size >= 2) hasCrossTargetUnmanaged = true
           unmanagedResources.add(this.getModuleSourceResource(module) || getModuleResource(module))
         } else if (targets.size >= 2 && compilation.chunkGraph.getNumberOfModuleChunks(module) >= 2) {
@@ -2102,7 +2134,7 @@ export default class AsyncSubPackagePlugin {
       }
       if (hasRuleConflict) continue
       if (matchedRules.size === 0) {
-        const fallbackSharedRule = this.resolveSharedRuleForChunkFallback(chunk, relevantModules, compilation, hasJs) ||
+        const fallbackSharedRule = this.resolveSharedRuleForChunkFallback(relevantModules, compilation, hasJs) ||
           this.resolveFallbackRuleForChunk(chunk, relevantModules, compilation, hasJs)
         if (fallbackSharedRule) pending.push({ chunk, rule: fallbackSharedRule, consumers, hasJs })
         else if (this.hasMinChunksRules() && !this.miniPlugin.options.commonChunks?.includes(chunk.name)) {
@@ -2113,8 +2145,8 @@ export default class AsyncSubPackagePlugin {
 
       if (unmanagedResources.size > 0) {
         const suggestion = hasCrossTargetUnmanaged
-          ? "请为这些跨异步分包共享的模块配置共享异步分包规则（如 { minChunks: 2, root: 'async-shared' }），或补充 test 规则 / 调整依赖边界。"
-          : '请为这些模块补充 test 规则或调整依赖边界。'
+          ? "请为这些跨异步分包共享的模块配置共享异步分包规则（如 { minChunks: 2, root: 'async-shared' }），并确认 minSize 已达到；或补充 test 规则 / minChunks: 1 兜底规则 / 调整依赖边界。"
+          : '请为这些模块补充 test 规则 / minChunks: 1 兜底规则或调整依赖边界。'
         throw new Error(
           `[taro asyncSubPackage] 异步 chunk 同时包含已归属与未归属的源码模块，无法安全拆分：` +
           `${Array.from(unmanagedResources).join('、')}。${suggestion}`

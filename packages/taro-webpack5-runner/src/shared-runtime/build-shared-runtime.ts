@@ -49,20 +49,26 @@ const SHARED_ASYNC_PLACEHOLDER_CONFIG = '{}\n'
 const LEGACY_SHARED_ASYNC_INDEX_TEMPL = '<view/>\n'
 const LEGACY_SHARED_ASYNC_INDEX_CONFIG = '{"usingComponents":{}}\n'
 
+function normalizeSubPackageRoot (root: unknown): string {
+  return typeof root === 'string'
+    ? root.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/\/+/g, '/').replace(/\/$/, '')
+    : ''
+}
+
 function findBusinessAssetInAsyncRoot (businessAssets: ReadonlySet<string>): string | undefined {
   return Array.from(businessAssets).find(asset => path.posix.normalize(asset).startsWith(`${SHARED_ASYNC_ROOT}/`))
 }
 
 function isLegacyGeneratedAsyncSubPackageDeclaration (sub: { root?: string, pages?: string[], independent?: boolean }): boolean {
   return Object.keys(sub).length === 3 &&
-    sub.root === SHARED_ASYNC_ROOT && sub.independent === false &&
+    normalizeSubPackageRoot(sub.root) === SHARED_ASYNC_ROOT && sub.independent === false &&
     sub.pages?.length === 1 && sub.pages[0] === 'index'
 }
 
 function isGeneratedAsyncSubPackageDeclaration (sub: { root?: string, pages?: string[], independent?: boolean }, includeLegacy = false): boolean {
   if (includeLegacy && isLegacyGeneratedAsyncSubPackageDeclaration(sub)) return true
   return Object.keys(sub).length === 3 &&
-    sub.root === SHARED_ASYNC_ROOT && sub.independent === false &&
+    normalizeSubPackageRoot(sub.root) === SHARED_ASYNC_ROOT && sub.independent === false &&
     sub.pages?.length === 1 && sub.pages[0] === SHARED_ASYNC_PLACEHOLDER_PAGE
 }
 
@@ -197,7 +203,7 @@ function hasGeneratedAsyncSubPackageDeclaration (outputDir: string, configExt: s
     }
     if (appConfig.preloadRule && typeof appConfig.preloadRule === 'object') {
       for (const rule of Object.values<any>(appConfig.preloadRule)) {
-        if (Array.isArray(rule?.packages) && rule.packages.includes(SHARED_ASYNC_ROOT)) {
+        if (Array.isArray(rule?.packages) && rule.packages.some((pkg: unknown) => normalizeSubPackageRoot(pkg) === SHARED_ASYNC_ROOT)) {
           return true
         }
       }
@@ -232,7 +238,7 @@ function cleanupGeneratedAsyncSubPackageConfig (
       else delete appConfig[key]
     }
     for (const sub of filtered) {
-      if (sub?.root !== SHARED_ASYNC_ROOT) continue
+      if (normalizeSubPackageRoot(sub?.root) !== SHARED_ASYNC_ROOT) continue
       hasRemainingAsyncRoot = true
       for (const page of sub.pages || []) retainedPages.add(page)
     }
@@ -240,8 +246,10 @@ function cleanupGeneratedAsyncSubPackageConfig (
   // 仍有未确认归属或宿主接管的 shared-async-v1 声明时，保留对应 preloadRule。
   if (!hasRemainingAsyncRoot && appConfig.preloadRule && typeof appConfig.preloadRule === 'object') {
     for (const [page, rule] of Object.entries<any>(appConfig.preloadRule)) {
-      if (!Array.isArray(rule?.packages) || !rule.packages.includes(SHARED_ASYNC_ROOT)) continue
-      const remaining = rule.packages.filter((pkg: string) => pkg !== SHARED_ASYNC_ROOT)
+      if (!Array.isArray(rule?.packages)) continue
+      const isSharedAsyncPackage = (pkg: unknown) => normalizeSubPackageRoot(pkg) === SHARED_ASYNC_ROOT
+      if (!rule.packages.some(isSharedAsyncPackage)) continue
+      const remaining = rule.packages.filter((pkg: unknown) => !isSharedAsyncPackage(pkg))
       changed = true
       if (remaining.length > 0) rule.packages = remaining
       else delete appConfig.preloadRule[page]
@@ -283,9 +291,193 @@ function isLocalScript (asyncDir: string, file: string): boolean {
   return fs.lstatSync(current).isFile()
 }
 
-function collectRetainedScripts (asyncDir: string, retainedFiles: Set<string>): boolean {
-  // Set 迭代会访问新增项并自动去重。宿主改过的脚本也要继续扫描，不参与归属判定。
+type ResolveAsyncRequestOptions = {
+  baseRoot?: string
+  allowBareRelative?: boolean
+}
+
+function resolveAsyncSubPackageRequest (
+  fromFile: string,
+  rawRequest: string,
+  options: ResolveAsyncRequestOptions = {}
+): string | null {
+  const normalizedFromFile = fromFile.replace(/\\/g, '/')
+  const normalizedRequest = rawRequest.replace(/\\/g, '/')
+  const baseRoot = options.baseRoot ?? SHARED_ASYNC_ROOT
+  let normalized: string
+  if (normalizedRequest.startsWith('/')) {
+    normalized = path.posix.normalize(normalizedRequest.slice(1))
+  } else if (normalizedRequest.startsWith(`${SHARED_ASYNC_ROOT}/`)) {
+    normalized = path.posix.normalize(normalizedRequest)
+  } else if (/^\.\.?\//.test(normalizedRequest) || options.allowBareRelative) {
+    normalized = path.posix.normalize(path.posix.join(baseRoot, path.posix.dirname(normalizedFromFile), normalizedRequest))
+  } else {
+    return null
+  }
+  const prefix = `${SHARED_ASYNC_ROOT}/`
+  if (!normalized.startsWith(prefix)) return null
+  return normalized.slice(prefix.length)
+}
+
+function getStaticStringLiteral (node: any): string | null {
+  if (node?.type === 'Literal' && typeof node.value === 'string') return node.value
+  if (node?.type === 'TemplateLiteral' && node.expressions.length === 0 && node.quasis.length === 1) {
+    return node.quasis[0]?.value?.cooked ?? null
+  }
+  return null
+}
+
+function isRequireCall (node: any): boolean {
+  const callee = node?.callee
+  if (callee?.type === 'Identifier' && callee.name === 'require') return true
+  if (callee?.type !== 'MemberExpression' || callee.object?.type !== 'Identifier' || callee.object.name !== 'require') return false
+  if (!callee.computed && callee.property?.type === 'Identifier') {
+    return callee.property.name === 'async' || callee.property.name === 'resolve'
+  }
+  if (callee.computed && callee.property?.type === 'Literal') {
+    return callee.property.value === 'async' || callee.property.value === 'resolve'
+  }
+  return false
+}
+
+function getRetainedScriptTarget (request: string, configExt: string, templExt: string): string {
+  if (request.endsWith('.js') || request.endsWith(configExt) || request.endsWith(templExt)) return request
+  return `${request}.js`
+}
+
+function collectUsingComponentFiles (
+  fromFile: string,
+  usingComponents: unknown,
+  retainedFiles: Set<string>,
+  configExt: string,
+  templExt: string,
+  baseRoot = SHARED_ASYNC_ROOT
+) {
+  if (!usingComponents || typeof usingComponents !== 'object') return
+  for (const rawTarget of Object.values(usingComponents as Record<string, unknown>)) {
+    if (typeof rawTarget !== 'string' || !rawTarget) continue
+    const target = rawTarget.replace(/\\/g, '/')
+    if (target.startsWith('plugin://')) continue
+    const resolved = resolveAsyncSubPackageRequest(fromFile, target, { baseRoot, allowBareRelative: true })
+    if (!resolved) continue
+    const base = resolved.replace(/\.js$/, '')
+    for (const ext of ['.js', templExt, configExt]) retainedFiles.add(base + ext)
+  }
+}
+
+function resolveOutputComponentRequest (fromFile: string, rawRequest: string): string | null {
+  const normalizedFromFile = fromFile.replace(/\\/g, '/')
+  const normalizedRequest = rawRequest.replace(/\\/g, '/')
+  if (!normalizedRequest || normalizedRequest.includes('://')) return null
+  let normalized: string
+  if (normalizedRequest.startsWith('/')) {
+    normalized = path.posix.normalize(normalizedRequest.slice(1))
+  } else if (normalizedRequest.startsWith(`${SHARED_ASYNC_ROOT}/`)) {
+    normalized = path.posix.normalize(normalizedRequest)
+  } else if (/^\.\.?\//.test(normalizedRequest) || !normalizedRequest.startsWith('@')) {
+    // usingComponents 允许裸相对路径；未命中本地文件的包路径会在后续 isLocalScript 检查中被跳过。
+    normalized = path.posix.normalize(path.posix.join(path.posix.dirname(normalizedFromFile), normalizedRequest))
+  } else {
+    return null
+  }
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../') || normalized.startsWith('/')) return null
+  return normalized
+}
+
+function collectHostUsingComponentFiles (
+  outputDir: string,
+  appConfig: any,
+  configExt: string,
+  templExt: string,
+  retainedFiles: Set<string>
+): boolean {
+  if (!appConfig || typeof appConfig !== 'object') return true
+  const pending = new Set<string>()
+  const visited = new Set<string>()
+
+  const enqueueHostConfig = (request: string) => {
+    if (!request) return
+    const normalized = request.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/\/+/g, '/')
+    if (!normalized || normalized === SHARED_ASYNC_ROOT || normalized.startsWith(`${SHARED_ASYNC_ROOT}/`)) return
+    pending.add(normalized)
+  }
+
+  const enqueuePage = (pagePath: unknown) => {
+    if (typeof pagePath !== 'string' || !pagePath) return
+    enqueueHostConfig(`${pagePath}${configExt}`)
+  }
+
+  const addTarget = (fromFile: string, rawTarget: unknown) => {
+    if (typeof rawTarget !== 'string' || !rawTarget) return
+    const resolved = resolveOutputComponentRequest(fromFile, rawTarget)
+    if (!resolved) return
+    const base = resolved.replace(/\.js$/, '')
+    if (base.startsWith(`${SHARED_ASYNC_ROOT}/`)) {
+      const relative = base.slice(SHARED_ASYNC_ROOT.length + 1)
+      for (const ext of ['.js', templExt, configExt]) retainedFiles.add(relative + ext)
+      return
+    }
+    pending.add(`${base}${configExt}`)
+  }
+
+  const collectUsingComponents = (fromFile: string, usingComponents: unknown) => {
+    if (!usingComponents || typeof usingComponents !== 'object') return
+    for (const rawTarget of Object.values(usingComponents as Record<string, unknown>)) {
+      addTarget(fromFile, rawTarget)
+    }
+  }
+
+  collectUsingComponents('app.json', appConfig.usingComponents)
+  for (const page of appConfig.pages || []) enqueuePage(page)
+  for (const component of appConfig.components || []) enqueuePage(component)
+  for (const sub of appConfig.subPackages || appConfig.subpackages || []) {
+    if (normalizeSubPackageRoot(sub?.root) === SHARED_ASYNC_ROOT) continue
+    const root = typeof sub?.root === 'string' ? sub.root.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : ''
+    for (const page of sub?.pages || []) {
+      if (typeof page !== 'string' || !page) continue
+      enqueuePage([root, page].filter(Boolean).join('/'))
+    }
+  }
+
+  while (pending.size > 0) {
+    const configFile = pending.values().next().value as string
+    pending.delete(configFile)
+    if (visited.has(configFile)) continue
+    visited.add(configFile)
+    if (!isLocalScript(outputDir, configFile)) continue
+    let configJson: any
+    try {
+      configJson = fs.readJSONSync(path.join(outputDir, configFile))
+    } catch (error) {
+      console.warn(`[taro-shared] 无法确认宿主页面/组件 ${configFile} 的 usingComponents，已跳过清理。`, error)
+      return false
+    }
+    collectUsingComponents(configFile, configJson?.usingComponents)
+  }
+  return true
+}
+
+function collectRetainedScripts (
+  asyncDir: string,
+  retainedFiles: Set<string>,
+  configExt: string,
+  templExt: string
+): boolean {
+  let hasUncertainDependency = false
+  // Set 迭代会访问新增项并自动去重。宿主改过的脚本和配置也要继续扫描，不参与归属判定。
   for (const file of retainedFiles) {
+    if (file.endsWith(configExt)) {
+      if (!isLocalScript(asyncDir, file)) continue
+      let configJson: any
+      try {
+        configJson = fs.readJSONSync(path.join(asyncDir, file))
+      } catch (error) {
+        console.warn(`[taro-shared] 无法确认 ${file} 的依赖，已跳过清理。`, error)
+        return false
+      }
+      collectUsingComponentFiles(file, configJson?.usingComponents, retainedFiles, configExt, templExt)
+      continue
+    }
     if (!file.endsWith('.js') || !isLocalScript(asyncDir, file)) continue
     let ast: ReturnType<typeof parse>
     try {
@@ -294,16 +486,38 @@ function collectRetainedScripts (asyncDir: string, retainedFiles: Set<string>): 
       console.warn(`[taro-shared] 无法确认 ${file} 的依赖，已跳过清理。`, error)
       return false
     }
+    const retainSource = (node: any) => {
+      const value = getStaticStringLiteral(node)
+      if (value == null) {
+        hasUncertainDependency = true
+        return
+      }
+      const request = resolveAsyncSubPackageRequest(file, value)
+      if (!request) return
+      retainedFiles.add(getRetainedScriptTarget(request, configExt, templExt))
+    }
     simple(ast, {
       CallExpression (node) {
-        if (node.callee.type !== 'Identifier' || node.callee.name !== 'require' || node.arguments.length !== 1) return
-        const arg = node.arguments[0]
-        if (arg.type !== 'Literal' || typeof arg.value !== 'string' || !/^\.\.?\//.test(arg.value)) return
-        const request = path.posix.join(path.posix.dirname(file), arg.value)
-        const target = request.endsWith('.js') ? request : request + '.js'
-        if (!target.startsWith('../')) retainedFiles.add(target)
+        if (!isRequireCall(node) || node.arguments.length === 0) return
+        retainSource(node.arguments[0])
+      },
+      ImportExpression (node) {
+        retainSource(node.source)
+      },
+      ImportDeclaration (node) {
+        retainSource(node.source)
+      },
+      ExportNamedDeclaration (node) {
+        if (node.source) retainSource(node.source)
+      },
+      ExportAllDeclaration (node) {
+        retainSource(node.source)
       },
     })
+  }
+  if (hasUncertainDependency) {
+    console.warn(`[taro-shared] 无法确认 ${SHARED_ASYNC_ROOT}/ 保留脚本的完整依赖，已跳过清理以避免误删。`)
+    return false
   }
   return true
 }
@@ -399,7 +613,18 @@ function cleanupGeneratedAsyncProvider (
   for (const page of retainedPages) {
     for (const ext of extensions) retainedFiles.add(page + ext)
   }
-  if (!collectRetainedScripts(asyncDir, retainedFiles)) return
+  let rootAppConfig: any
+  const appConfigPath = path.join(outputDir, `app${configExt}`)
+  if (fs.existsSync(appConfigPath)) {
+    try {
+      rootAppConfig = fs.readJSONSync(appConfigPath)
+    } catch (error) {
+      console.warn(`[taro-shared] 无法确认 app${configExt} 的全局组件依赖，已跳过清理。`, error)
+      return
+    }
+  }
+  if (!collectHostUsingComponentFiles(outputDir, rootAppConfig, configExt, templExt, retainedFiles)) return
+  if (!collectRetainedScripts(asyncDir, retainedFiles, configExt, templExt)) return
   for (const name of ownedFilesToRemove) {
     if (retainedFiles.has(name)) unknownEntries.push(name)
     else fs.unlinkSync(path.join(asyncDir, name))
@@ -1044,7 +1269,7 @@ function registerAsyncSubPackage (outputDir: string, configExt: string, migrateL
   // 保留项目原用的大小写键：subPackages（默认）或小写 subpackages。避免两种大小写同时写回导致微信双注册冲突。
   const key = appConfig.subpackages && !appConfig.subPackages ? 'subpackages' : 'subPackages'
   const subPackages = appConfig[key] || []
-  const existing = subPackages.find((s: any) => s.root === SHARED_ASYNC_ROOT)
+  const existing = subPackages.find((s: any) => normalizeSubPackageRoot(s?.root) === SHARED_ASYNC_ROOT)
   if (!existing) {
     subPackages.push({ root: SHARED_ASYNC_ROOT, pages: [SHARED_ASYNC_PLACEHOLDER_PAGE], independent: false })
   } else if (migrateLegacyDeclaration && isLegacyGeneratedAsyncSubPackageDeclaration(existing)) {
@@ -1066,14 +1291,17 @@ function addPreloadRule (appConfig: any) {
   const triggerPages: string[] = []
   ;(appConfig.pages || []).forEach((p: string) => triggerPages.push(p))
   ;(appConfig.subPackages || appConfig.subpackages || []).forEach((sub: any) => {
-    if (sub.root === SHARED_ASYNC_ROOT) return
+    if (normalizeSubPackageRoot(sub?.root) === SHARED_ASYNC_ROOT) return
     ;(sub.pages || []).forEach((pg: string) => triggerPages.push(`${sub.root}/${pg}`.replace(/\/+/g, '/')))
   })
   triggerPages.forEach((page) => {
     const existing = preloadRule[page]
     if (!existing) {
       preloadRule[page] = { packages: [SHARED_ASYNC_ROOT], network: 'all' }
-    } else if (Array.isArray(existing.packages) && !existing.packages.includes(SHARED_ASYNC_ROOT)) {
+    } else if (
+      Array.isArray(existing.packages) &&
+      !existing.packages.some((pkg: unknown) => normalizeSubPackageRoot(pkg) === SHARED_ASYNC_ROOT)
+    ) {
       existing.packages.push(SHARED_ASYNC_ROOT)
     }
   })

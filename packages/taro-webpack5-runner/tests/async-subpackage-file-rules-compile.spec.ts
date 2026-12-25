@@ -3198,4 +3198,202 @@ describe('async subpackage shared rules (minChunks / minSize)', () => {
     expect(result.errors).toEqual([])
     expect(jsAssets(result.assets, 'INHERITED_DATA')).toEqual([expect.stringMatching(/^async-page\//)])
   })
+
+  test('splits a directly dynamically imported npm entry separately from its static npm dependency', async () => {
+    const panelPayload = 'PANEL_MARKER_' + 'p'.repeat(3500)
+    const result = await compileInlineScenario({
+      mode: 'production',
+      files: {
+        'src/pages/home.js': "globalThis.load = () => import('panel').then(m => m.default)",
+        'node_modules/panel/package.json': JSON.stringify({ name: 'panel', main: 'index.js' }),
+        'node_modules/panel/index.js': `import value from 'tool'; export default value + ${JSON.stringify(panelPayload)};`,
+        'node_modules/tool/package.json': JSON.stringify({ name: 'tool', main: 'index.js' }),
+        'node_modules/tool/index.js': "export default 'TOOL_MARKER';",
+      },
+      entries: { 'pages/home': 'pages/home.js' },
+      appConfig: { pages: ['pages/home'], subPackages: [] },
+      ruleInputs: [
+        { test: /^node_modules\/tool\//, root: ['tools-a', 'tools-b'], maxSize: 1000 },
+        { test: /^node_modules\/panel\//, minChunks: 1, root: 'panels' },
+      ],
+    })
+
+    expect(result.errors).toEqual([])
+    expect(jsAssets(result.assets, 'PANEL_MARKER_')).toEqual([expect.stringMatching(/^panels\//)])
+    expect(jsAssets(result.assets, 'TOOL_MARKER')).toEqual([expect.stringMatching(/^tools-(a|b)\//)])
+  }, 60000)
+
+  test('keeps a third-party dependency shared by sync and async imports out of async fallback subpackages', async () => {
+    const sharedPayload = 'SYNC_ASYNC_TOOL_' + 's'.repeat(1200)
+    const result = await compileInlineScenario({
+      mode: 'production',
+      files: {
+        'src/pages/home.js': `
+          import shared from 'shared-dep'
+          globalThis.syncValue = shared
+          globalThis.load = () => import('lazy-pkg').then(m => m.default)
+        `,
+        'node_modules/shared-dep/package.json': JSON.stringify({ name: 'shared-dep', main: 'index.js' }),
+        'node_modules/shared-dep/index.js': `export default ${JSON.stringify(sharedPayload)};`,
+        'node_modules/lazy-pkg/package.json': JSON.stringify({ name: 'lazy-pkg', main: 'index.js' }),
+        'node_modules/lazy-pkg/index.js': "import shared from 'shared-dep'; export default shared + '_LAZY_PKG_MARKER';",
+      },
+      entries: { 'pages/home': 'pages/home.js' },
+      appConfig: { pages: ['pages/home'], subPackages: [] },
+      ruleInputs: [
+        { test: /^node_modules\/lazy-pkg\//, minChunks: 1, root: 'lazy-pkg-sub' },
+      ],
+    })
+
+    expect(result.errors).toEqual([])
+    expect(jsAssets(result.assets, 'LAZY_PKG_MARKER')).toEqual([expect.stringMatching(/^lazy-pkg-sub\//)])
+    const sharedAssets = jsAssets(result.assets, 'SYNC_ASYNC_TOOL_')
+    expect(sharedAssets.length).toBeGreaterThan(0)
+    expect(sharedAssets.some(name => name.startsWith('lazy-pkg-sub/'))).toBe(false)
+  }, 60000)
+
+  test.each([
+    { name: 'both-below', size: 1000, expectError: false, expectedPrefix: /^fallback\// },
+    { name: 'one-meets', size: 4200, expectError: false, expectedPrefix: /^first\// },
+    { name: 'both-meet', size: 7000, expectError: true, expectedPrefix: null },
+  ])('checks shared rule priority tie conflicts after minSize filtering ($name)', async ({ name, size, expectError, expectedPrefix }) => {
+    const payload = 'SHARED_PANEL_MARKER_' + 'x'.repeat(size)
+    const result = await compileInlineScenario({
+      mode: 'production',
+      files: {
+        'src/pages/page1/index.js': "globalThis.load = () => import('./lazy-a.js').then(m => m.default)",
+        'src/pages/page2/index.js': "globalThis.load = () => import('./lazy-b.js').then(m => m.default)",
+        'src/pages/page1/lazy-a.js': "import panel from '../../components/Panel.js'; export default panel + '_A'",
+        'src/pages/page2/lazy-b.js': "import panel from '../../components/Panel.js'; export default panel + '_B'",
+        'src/components/Panel.js': `export default ${JSON.stringify(payload)};`,
+      },
+      entries: { 'pages/page1/index': 'pages/page1/index.js', 'pages/page2/index': 'pages/page2/index.js' },
+      appConfig: {
+        pages: [],
+        subPackages: [
+          { root: 'pages/page1', pages: ['index'] },
+          { root: 'pages/page2', pages: ['index'] },
+        ],
+      },
+      ruleInputs: [
+        { test: /^components\//, minChunks: 2, minSize: 3000, root: 'first' },
+        { test: /Panel\.js$/, minChunks: 2, minSize: 6000, root: 'second' },
+        { minChunks: 1, root: 'fallback' },
+      ],
+    })
+
+    if (expectError) {
+      expect(result.errors.length).toBeGreaterThan(0)
+      expect(result.errors.join('\n')).toMatch(/优先|priority|冲突|conflict|命中多条/i)
+    } else {
+      expect(result.errors).toEqual([])
+      const panelAssets = jsAssets(result.assets, 'SHARED_PANEL_MARKER_')
+      expect(panelAssets.length).toBeGreaterThan(0)
+      expect(panelAssets.every(name => expectedPrefix!.test(name))).toBe(true)
+      if (name === 'one-meets') {
+        expect(panelAssets).toHaveLength(1)
+      }
+    }
+  }, 60000)
+
+  test('filters shared rule minSize by matching candidate size instead of whole chunk size', async () => {
+    const result = await compileInlineScenario({
+      files: {
+        'src/pages/page1/index.js': "globalThis.load = () => import('../../shared/M.js').then(m => m.default)",
+        'src/pages/page2/index.js': "globalThis.load = () => import('../../shared/M.js').then(m => m.default)",
+        'src/shared/M.js': "import big from './N.js'; export default 'SHARED_PANEL_MARKER' + big",
+        'src/shared/N.js': `export default ${JSON.stringify('n'.repeat(7000))}`,
+      },
+      entries: { 'pages/page1/index': 'pages/page1/index.js', 'pages/page2/index': 'pages/page2/index.js' },
+      appConfig: {
+        pages: [],
+        subPackages: [
+          { root: 'pages/page1', pages: ['index'] },
+          { root: 'pages/page2', pages: ['index'] },
+        ],
+      },
+      ruleInputs: [
+        { test: /^src\/shared\/M\.js$/, minChunks: 2, minSize: 3000, root: 'first' },
+        { test: /^src\/shared\/M\.js$/, minChunks: 2, minSize: 6000, root: 'second' },
+        { minChunks: 1, root: 'fallback' },
+      ],
+    })
+
+    expect(result.errors).toEqual([])
+    const panelAssets = jsAssets(result.assets, 'SHARED_PANEL_MARKER')
+    expect(panelAssets.length).toBeGreaterThan(0)
+    expect(panelAssets.every(name => name.startsWith('fallback/'))).toBe(true)
+  }, 60000)
+
+  test('routes below-minSize direct dynamic npm entry to fallback while splitting its regular-rule dependency', async () => {
+    const panelPayload = 'PANEL_BELOW_MINSIZE_' + 'p'.repeat(3000)
+    const result = await compileInlineScenario({
+      mode: 'production',
+      files: {
+        'src/pages/page1/index.js': "globalThis.load = () => import('panel').then(m => m.default)",
+        'src/pages/page2/index.js': "globalThis.load = () => import('panel').then(m => m.default)",
+        'node_modules/panel/package.json': JSON.stringify({ name: 'panel', main: 'index.js' }),
+        'node_modules/panel/index.js': `import tool from 'tool'; export default tool + ${JSON.stringify(panelPayload)};`,
+        'node_modules/tool/package.json': JSON.stringify({ name: 'tool', main: 'index.js' }),
+        'node_modules/tool/index.js': "export default 'TOOL_BELOW_MINSIZE_MARKER';",
+      },
+      entries: { 'pages/page1/index': 'pages/page1/index.js', 'pages/page2/index': 'pages/page2/index.js' },
+      appConfig: {
+        pages: [],
+        subPackages: [
+          { root: 'pages/page1', pages: ['index'] },
+          { root: 'pages/page2', pages: ['index'] },
+        ],
+      },
+      ruleInputs: [
+        { test: /^node_modules\/tool\//, root: ['tools-a', 'tools-b'], maxSize: 1000 },
+        { test: /^node_modules\/panel\//, minChunks: 2, minSize: 6000, root: 'big' },
+        { test: /^node_modules\/panel\//, minChunks: 1, root: 'panels' },
+      ],
+    })
+
+    expect(result.errors).toEqual([])
+    const panelAssets = jsAssets(result.assets, 'PANEL_BELOW_MINSIZE_')
+    expect(panelAssets.length).toBeGreaterThan(0)
+    expect(panelAssets.every(name => name.startsWith('panels/'))).toBe(true)
+    const toolAssets = jsAssets(result.assets, 'TOOL_BELOW_MINSIZE_MARKER')
+    expect(toolAssets.length).toBeGreaterThan(0)
+    expect(toolAssets.every(name => /^tools-(?:a|b)\//.test(name))).toBe(true)
+    expect(result.appJson.subPackages.some((item: any) => item.root === 'big')).toBe(false)
+  }, 60000)
+
+  test('routes below-minSize direct dynamic source entry to fallback while splitting its regular-rule dependency', async () => {
+    const panelPayload = 'PANEL_SOURCE_BELOW_MINSIZE_' + 'p'.repeat(3000)
+    const result = await compileInlineScenario({
+      mode: 'production',
+      files: {
+        'src/pages/page1/index.js': "globalThis.load = () => import('../../panel.js').then(m => m.default)",
+        'src/pages/page2/index.js': "globalThis.load = () => import('../../panel.js').then(m => m.default)",
+        'src/panel.js': `import tool from './tool.js'; export default tool + ${JSON.stringify(panelPayload)};`,
+        'src/tool.js': "export default 'TOOL_SOURCE_BELOW_MINSIZE_MARKER';",
+      },
+      entries: { 'pages/page1/index': 'pages/page1/index.js', 'pages/page2/index': 'pages/page2/index.js' },
+      appConfig: {
+        pages: [],
+        subPackages: [
+          { root: 'pages/page1', pages: ['index'] },
+          { root: 'pages/page2', pages: ['index'] },
+        ],
+      },
+      ruleInputs: [
+        { test: /^src\/tool\.js$/, root: 'tools', maxSize: 1000 },
+        { test: /^src\/panel\.js$/, minChunks: 2, minSize: 6000, root: 'big' },
+        { test: /^src\/panel\.js$/, minChunks: 1, root: 'panels' },
+      ],
+    })
+
+    expect(result.errors).toEqual([])
+    const panelAssets = jsAssets(result.assets, 'PANEL_SOURCE_BELOW_MINSIZE_')
+    expect(panelAssets.length).toBeGreaterThan(0)
+    expect(panelAssets.every(name => name.startsWith('panels/'))).toBe(true)
+    const toolAssets = jsAssets(result.assets, 'TOOL_SOURCE_BELOW_MINSIZE_MARKER')
+    expect(toolAssets.length).toBeGreaterThan(0)
+    expect(toolAssets.every(name => name.startsWith('tools/'))).toBe(true)
+    expect(result.appJson.subPackages.some((item: any) => item.root === 'big')).toBe(false)
+  }, 60000)
 })

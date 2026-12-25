@@ -624,6 +624,151 @@ describe('async provider business output protection', () => {
     expect(fs.existsSync(path.join(dir, 'async-provider.js'))).toBe(scenario !== 'unrelated')
   })
 
+  it.each(['usingComponents', 'template-literal', 'parent-cycle', 'trailing-slash-root'])('preserves retained runtime deps through %s', async scenario => {
+    const combination = setup()
+    const dir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    mockProviderAssets(['async-provider.js', 'async-provider.js.map'])
+    await buildSharedRuntime(combination)
+    const placeholder = path.join(dir, 'placeholder.js')
+    const placeholderJson = path.join(dir, 'placeholder.json')
+    if (scenario === 'usingComponents') {
+      fs.writeFileSync(placeholder, 'Page({})\n')
+      fs.writeFileSync(placeholderJson, JSON.stringify({ usingComponents: { card: './card' } }))
+      fs.outputFileSync(path.join(dir, 'card.js'), "require('./index.js')\n")
+      fs.outputFileSync(path.join(dir, 'card.json'), '{"component":true}\n')
+      fs.outputFileSync(path.join(dir, 'card.wxml'), '<view/>\n')
+    } else if (scenario === 'template-literal') {
+      fs.writeFileSync(placeholder, 'Page({ onLoad () { require(`./index.js`) } })\n')
+    } else if (scenario === 'parent-cycle') {
+      fs.writeFileSync(placeholder, `Page({ onLoad () { require('../${SHARED_ASYNC_ROOT}/index.js') } })\n`)
+    } else if (scenario === 'trailing-slash-root') {
+      const appPath = path.join(combination.outputDir, 'app.json')
+      fs.writeJSONSync(appPath, {
+        pages: ['pages/home'],
+        subPackages: [{ root: `${SHARED_ASYNC_ROOT}/`, pages: ['placeholder'], independent: false }],
+      })
+      fs.appendFileSync(placeholder, '// host\n')
+    }
+    combination.config.sharedRuntimeEmitAsyncProvider = false
+    await buildSharedRuntime(combination)
+    expect(fs.existsSync(placeholder)).toBe(true)
+    expect(fs.existsSync(path.join(dir, 'async-provider.js.map'))).toBe(false)
+    expect(fs.existsSync(path.join(dir, 'index.js'))).toBe(true)
+    expect(fs.existsSync(path.join(dir, 'async-provider.js'))).toBe(true)
+  })
+
+  it.each(['require-async', 'absolute-using-components'])('preserves retained runtime deps through %s', async scenario => {
+    const combination = setup()
+    const dir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    mockProviderAssets(['async-provider.js', 'async-provider.js.map'])
+    await buildSharedRuntime(combination)
+    if (scenario === 'require-async') {
+      fs.writeFileSync(path.join(dir, 'placeholder.js'), "Page({ onLoad () { require.async('./index') } })\n")
+    } else {
+      fs.writeFileSync(path.join(dir, 'placeholder.js'), 'Page({})\n')
+      fs.writeJSONSync(path.join(dir, 'placeholder.json'), { usingComponents: { card: `/${SHARED_ASYNC_ROOT}/card` } })
+      fs.outputFileSync(path.join(dir, 'card.js'), "Component({ methods: { f () { require('./index.js') } } })\n")
+      fs.outputFileSync(path.join(dir, 'card.json'), '{"component":true}\n')
+      fs.outputFileSync(path.join(dir, 'card.wxml'), '<view/>\n')
+    }
+    combination.config.sharedRuntimeEmitAsyncProvider = false
+    await buildSharedRuntime(combination)
+    expect(fs.existsSync(path.join(dir, 'index.js'))).toBe(true)
+    expect(fs.existsSync(path.join(dir, 'async-provider.js'))).toBe(true)
+  })
+
+  it('preserves retained runtime deps through app.json global usingComponents', async () => {
+    const combination = setup()
+    fs.writeJSONSync(path.join(combination.outputDir, 'app.json'), {
+      pages: [],
+      usingComponents: { card: `/${SHARED_ASYNC_ROOT}/card` },
+    })
+    const dir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    mockProviderAssets(['async-provider.js', 'async-provider.js.map'])
+    await buildSharedRuntime(combination)
+    fs.outputFileSync(path.join(dir, 'card.js'), "Component({ methods: { f () { require('./index.js') } } })\n")
+    fs.outputFileSync(path.join(dir, 'card.json'), '{"component":true}\n')
+    fs.outputFileSync(path.join(dir, 'card.wxml'), '<view/>\n')
+    combination.config.sharedRuntimeEmitAsyncProvider = false
+    await buildSharedRuntime(combination)
+    expect(fs.existsSync(path.join(dir, 'index.js'))).toBe(true)
+    expect(fs.existsSync(path.join(dir, 'async-provider.js'))).toBe(true)
+  })
+
+  it('aborts cleanup when a retained script has an unresolvable require', async () => {
+    const combination = setup()
+    const dir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    mockProviderAssets(['async-provider.js', 'async-provider.js.map'])
+    await buildSharedRuntime(combination)
+    fs.writeFileSync(path.join(dir, 'placeholder.js'), 'Page({ onLoad () { require(moduleName) } })\n')
+    combination.config.sharedRuntimeEmitAsyncProvider = false
+    const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    try {
+      await buildSharedRuntime(combination)
+      expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('无法确认'))
+    } finally {
+      warnSpy.mockRestore()
+    }
+    expect(fs.existsSync(path.join(dir, 'index.js'))).toBe(true)
+    expect(fs.existsSync(path.join(dir, 'async-provider.js'))).toBe(true)
+  })
+
+  it('accepts an existing generated declaration with a trailing-slash root on repeated enabled builds', async () => {
+    const combination = setup()
+    const appJsonPath = path.join(combination.outputDir, 'app.json')
+    mockProviderAssets(['async-provider.js'])
+    await buildSharedRuntime(combination)
+    fs.writeJSONSync(appJsonPath, {
+      pages: [],
+      subPackages: [{ root: `${SHARED_ASYNC_ROOT}/`, pages: ['placeholder'], independent: false }],
+    })
+    await buildSharedRuntime(combination)
+    const appJson = fs.readJSONSync(appJsonPath)
+    expect(appJson.subPackages).toHaveLength(1)
+    expect(appJson.preloadRule?.[`${SHARED_ASYNC_ROOT}/placeholder`]).toBeUndefined()
+  })
+
+  it.each(['transitive-static-import', 'static-import', 'export-star', 'export-named'])('preserves retained runtime deps through %s', async scenario => {
+    const combination = setup()
+    const dir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    mockProviderAssets(['async-provider.js', 'async-provider.js.map'])
+    await buildSharedRuntime(combination)
+    if (scenario === 'transitive-static-import') {
+      fs.writeFileSync(path.join(dir, 'placeholder.js'), "Page({ onLoad () { require('./helper.js') } })\n")
+      fs.writeFileSync(path.join(dir, 'helper.js'), "import './index.js'\nexport const active = true\n")
+    } else if (scenario === 'static-import') {
+      fs.writeFileSync(path.join(dir, 'placeholder.js'), "import './index.js'\nexport default true\n")
+    } else if (scenario === 'export-star') {
+      fs.writeFileSync(path.join(dir, 'placeholder.js'), "export * from './index.js'\n")
+    } else {
+      fs.writeFileSync(path.join(dir, 'placeholder.js'), "export { active } from './index.js'\n")
+    }
+    combination.config.sharedRuntimeEmitAsyncProvider = false
+    await buildSharedRuntime(combination)
+    expect(fs.existsSync(path.join(dir, 'index.js'))).toBe(true)
+    expect(fs.existsSync(path.join(dir, 'async-provider.js'))).toBe(true)
+  })
+
+  it('preserves retained runtime deps referenced by a host page usingComponents', async () => {
+    const combination = setup()
+    const appJsonPath = path.join(combination.outputDir, 'app.json')
+    fs.writeJSONSync(appJsonPath, { pages: ['pages/home'] })
+    const dir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    mockProviderAssets(['async-provider.js', 'async-provider.js.map'])
+    await buildSharedRuntime(combination)
+    fs.outputJSONSync(path.join(combination.outputDir, 'pages/home.json'), {
+      usingComponents: { card: `/${SHARED_ASYNC_ROOT}/card` },
+      componentPlaceholder: { card: 'view' },
+    })
+    fs.outputFileSync(path.join(dir, 'card.js'), "Component({ methods: { f () { require('./index.js') } } })\n")
+    fs.outputFileSync(path.join(dir, 'card.json'), '{"component":true}\n')
+    fs.outputFileSync(path.join(dir, 'card.wxml'), '<view/>\n')
+    combination.config.sharedRuntimeEmitAsyncProvider = false
+    await buildSharedRuntime(combination)
+    expect(fs.existsSync(path.join(dir, 'index.js'))).toBe(true)
+    expect(fs.existsSync(path.join(dir, 'async-provider.js'))).toBe(true)
+  })
+
   it('does not claim host maps or licenses on a second enabled build', async () => {
     const combination = setup()
     const dir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
