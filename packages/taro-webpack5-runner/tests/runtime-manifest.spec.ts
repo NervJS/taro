@@ -305,13 +305,13 @@ describe('async provider business output protection', () => {
   function mockProviderAssets (assets: string[]) {
     compile.mockImplementation((configs, callback) => {
       const provider = configs.find(config => config.name === 'async-provider')
-      for (const name of assets) fs.outputFileSync(path.join(provider.output.path, name), 'generated ' + name)
+      for (const name of assets) fs.outputFileSync(path.join(provider.output.path, name), '// generated ' + name)
       const compilation = {
         name: provider.name,
         entries: new Map(),
         getAssets: () => assets.map(name => ({ name })),
       }
-      callback(null, { hasErrors: () => false, stats: [{ compilation }] })
+      callback(null, { hasErrors: () => false, stats: [{ compilation: { name: configs[0].name } }, { compilation }] })
     })
   }
 
@@ -574,6 +574,54 @@ describe('async provider business output protection', () => {
     }
     expect(fs.readFileSync(path.join(asyncDir, 'async-provider.js'), 'utf8')).toBe('/* legacy provider */\n')
     expect(fs.existsSync(path.join(asyncDir, 'index.js'))).toBe(false)
+  })
+
+  it('tracks the provider even when both child compilers have the same name', async () => {
+    const combination = setup()
+    combination.config.sharedRuntimeWebpackChain = chain => chain.name('custom')
+    const dir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    const hostFile = path.join(dir, 'taro-shared-sync.js')
+    fs.outputFileSync(hostFile, 'host')
+    compile.mockImplementation((configs, callback) => {
+      const stats = configs.map(config => {
+        const name = config.output.filename
+        fs.outputFileSync(path.join(config.output.path, name), 'generated')
+        return { compilation: { name: config.name, entries: new Map(), getAssets: () => [{ name }] } }
+      })
+      callback(null, { hasErrors: () => false, stats })
+    })
+    await buildSharedRuntime(combination)
+    const { generatedFiles } = fs.readJSONSync(path.join(dir, 'runtime-manifest.json'))
+    combination.config.sharedRuntimeEmitAsyncProvider = false
+    await buildSharedRuntime(combination)
+    expect(fs.readFileSync(hostFile, 'utf8')).toBe('host')
+    expect(generatedFiles['taro-shared-sync.js']).toBeUndefined()
+    expect(generatedFiles['async-provider.js']).toBeDefined()
+    expect(fs.existsSync(path.join(dir, 'async-provider.js'))).toBe(false)
+  })
+
+  it.each(['banner', 'helper', 'nested', 'unrelated'])('checks retained page dependencies through %s', async scenario => {
+    const combination = setup()
+    const dir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    mockProviderAssets(['async-provider.js', 'async-provider.js.map'])
+    await buildSharedRuntime(combination)
+    const placeholder = path.join(dir, 'placeholder.js')
+    if (scenario === 'banner') {
+      fs.appendFileSync(placeholder, '// host\n')
+      fs.appendFileSync(path.join(dir, 'index.js'), '// host\n')
+    } else {
+      const helper = scenario === 'helper' ? 'helper' : 'pages/helper'
+      fs.writeFileSync(placeholder, `Page({ onLoad () { require('./${helper}') } })`)
+      const request = scenario === 'nested' ? '../index' : './index'
+      fs.outputFileSync(path.join(dir, helper + '.js'), `require('${request}')`)
+      if (scenario === 'unrelated') fs.outputFileSync(path.join(dir, 'pages/index.js'), '// unrelated')
+    }
+    combination.config.sharedRuntimeEmitAsyncProvider = false
+    await buildSharedRuntime(combination)
+    expect(fs.existsSync(placeholder)).toBe(true)
+    expect(fs.existsSync(path.join(dir, 'async-provider.js.map'))).toBe(false)
+    expect(fs.existsSync(path.join(dir, 'index.js'))).toBe(scenario !== 'unrelated')
+    expect(fs.existsSync(path.join(dir, 'async-provider.js'))).toBe(scenario !== 'unrelated')
   })
 
   it('does not claim host maps or licenses on a second enabled build', async () => {

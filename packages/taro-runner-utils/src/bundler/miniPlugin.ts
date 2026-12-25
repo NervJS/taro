@@ -259,7 +259,7 @@ export abstract class BaseMiniPlugin<
     const combination = this.options?.combination
     const config = combination?.config
     const outputDir = combination?.outputDir
-    const request = config?.sharedRuntimeAsyncRequest
+    const request = config?.sharedRuntimeAsyncRequest || `${SHARED_ASYNC_ROOT}/index`
     if (config?.sharedRuntime && outputDir && typeof request === 'string' && request) {
       const entry = path.resolve(outputDir, request.replace(/\\/g, '/').replace(/\.js$/, ''))
       for (const root of asyncRules.flatMap(rule => rule.roots)) {

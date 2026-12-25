@@ -271,6 +271,43 @@ function collectProviderFiles (asyncDir: string, names: string[]) {
   return { files, directories }
 }
 
+// 只沿普通目录、普通文件读取分包内的静态依赖，不跟随宿主软链。
+function isLocalScript (asyncDir: string, file: string): boolean {
+  const segments = file.split('/')
+  let current = asyncDir
+  for (const segment of segments) {
+    if (!segment || segment === '.' || segment === '..' || /[:\\]/.test(segment)) return false
+    current = path.join(current, segment)
+    if (!fs.existsSync(current) || fs.lstatSync(current).isSymbolicLink()) return false
+  }
+  return fs.lstatSync(current).isFile()
+}
+
+function collectRetainedScripts (asyncDir: string, retainedFiles: Set<string>): boolean {
+  // Set 迭代会访问新增项并自动去重。宿主改过的脚本也要继续扫描，不参与归属判定。
+  for (const file of retainedFiles) {
+    if (!file.endsWith('.js') || !isLocalScript(asyncDir, file)) continue
+    let ast: ReturnType<typeof parse>
+    try {
+      ast = parse(fs.readFileSync(path.join(asyncDir, file), 'utf8'), { ecmaVersion: 'latest', sourceType: 'module' })
+    } catch (error) {
+      console.warn(`[taro-shared] 无法确认 ${file} 的依赖，已跳过清理。`, error)
+      return false
+    }
+    simple(ast, {
+      CallExpression (node) {
+        if (node.callee.type !== 'Identifier' || node.callee.name !== 'require' || node.arguments.length !== 1) return
+        const arg = node.arguments[0]
+        if (arg.type !== 'Literal' || typeof arg.value !== 'string' || !/^\.\.?\//.test(arg.value)) return
+        const request = path.posix.join(path.posix.dirname(file), arg.value)
+        const target = path.posix.extname(request) ? request : request + '.js'
+        if (target.endsWith('.js') && !target.startsWith('../')) retainedFiles.add(target)
+      },
+    })
+  }
+  return true
+}
+
 /**
  * 关闭异步核产出时，仅当当前项目拥有 dist/.taro-shared-runtime-owner.json 归属标记才清理：
  * - 目录存在且 manifest.ownerId 匹配时，仅删除可确认归属的文件和注册，保留宿主接管的页面；
@@ -362,46 +399,7 @@ function cleanupGeneratedAsyncProvider (
   for (const page of retainedPages) {
     for (const ext of extensions) retainedFiles.add(page + ext)
   }
-  // 通过 AST 扫描仍被保留脚本静态 require 的运行时入口，避免注释或子目录同名引用误触发保留。
-  const staticDeps = new Map<string, string>([
-    ['index', 'index.js'],
-    ['index.js', 'index.js'],
-    [SHARED_ASYNC_PROVIDER_NAME, `${SHARED_ASYNC_PROVIDER_NAME}.js`],
-    [`${SHARED_ASYNC_PROVIDER_NAME}.js`, `${SHARED_ASYNC_PROVIDER_NAME}.js`],
-  ])
-  const scannedScripts = new Set<string>()
-  let addedDep = true
-  while (addedDep) {
-    addedDep = false
-    for (const file of Array.from(retainedFiles)) {
-      if (!file.endsWith('.js') || scannedScripts.has(file)) continue
-      scannedScripts.add(file)
-      const filePath = path.join(asyncDir, file)
-      if (!fs.existsSync(filePath) || !fs.lstatSync(filePath).isFile()) continue
-      let ast: any
-      try {
-        ast = parse(fs.readFileSync(filePath, 'utf8'), { ecmaVersion: 'latest', sourceType: 'module' })
-      } catch {
-        continue
-      }
-      const scriptDir = path.posix.dirname(file.replace(/\\/g, '/'))
-      simple(ast, {
-        CallExpression (node: any) {
-          if (node.callee?.type !== 'Identifier' || node.callee.name !== 'require') return
-          if (node.arguments?.length !== 1) return
-          const arg = node.arguments[0]
-          if (arg?.type !== 'Literal' || typeof arg.value !== 'string') return
-          if (!arg.value.startsWith('./') && !arg.value.startsWith('../')) return
-          const resolved = path.posix.normalize(path.posix.join(scriptDir, arg.value))
-          const target = staticDeps.get(resolved)
-          if (target && ownedFilesToRemove.includes(target) && !retainedFiles.has(target)) {
-            retainedFiles.add(target)
-            addedDep = true
-          }
-        }
-      })
-    }
-  }
+  if (!collectRetainedScripts(asyncDir, retainedFiles)) return
   for (const name of ownedFilesToRemove) {
     if (retainedFiles.has(name)) unknownEntries.push(name)
     else fs.unlinkSync(path.join(asyncDir, name))
@@ -739,8 +737,9 @@ async function runBuildSharedRuntime (combination: MiniCombination, businessAsse
     const asyncChain = base(SHARED_ASYNC_PROVIDER_NAME, asyncProviderEntry, SHARED_ASYNC_ROOT, asyncOutputPath)
     const asyncConfig = asyncChain.toConfig()
 
+    // MultiStats 与传入的配置顺序一致，业务钩子可能给两个子编译设置相同的 name。
     const stats = await runWebpack([syncCoreChain.toConfig(), asyncConfig])
-    const provider = stats?.stats?.find(item => item.compilation.name === asyncConfig.name)
+    const provider = stats?.stats?.[1]
     if (emitAsyncProvider) {
       providerAssets = provider?.compilation.getAssets().map(asset => asset.name) || []
     }

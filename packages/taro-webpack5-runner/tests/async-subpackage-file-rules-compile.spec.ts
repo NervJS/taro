@@ -618,6 +618,56 @@ describe('async subpackage node_modules, shared vendor & component consumer', ()
     expect(assets['pages/cart/index.wxss']).toContain('.example-cart-popup')
   }, 60000)
 
+  test.each([
+    [undefined, '../cart/shared-async-v1'],
+    ['', '../cart/shared-async-v1'],
+    ['../provider/index.js', '../provider'],
+  ])('rejects a chunk root resolving to the shared entry (%s, %s)', (request, root) => {
+    const plugin = Object.create(TaroMiniPlugin.prototype)
+    const config = { sharedRuntime: true, sharedRuntimeAsyncRequest: request, sharedRuntimeEmitAsyncProvider: false }
+    plugin.options = { combination: { config, outputDir: path.resolve('dist/cart') } }
+    plugin.appConfig = { asyncSubPackages: [{ test: 'components/Panel', root }] }
+    plugin.asyncSubPackagePlugin = {
+      updateAsyncRootMap: vi.fn(), updateAsyncRules: vi.fn(), updateAsyncRuntimeRoots: vi.fn(), apply: vi.fn(),
+    }
+    expect(() => plugin.applyAsyncSubPackagePlugin({})).toThrow('会覆盖共享运行时入口')
+    expect(plugin.asyncSubPackagePlugin.apply).not.toHaveBeenCalled()
+  })
+
+  test('resolves the injected native runtime through the project alias', async () => {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-native-alias-'))
+    tempDirs.push(dir)
+    const runtimePath = 'platform-runtime'
+    fs.mkdirSync(path.join(dir, 'node_modules'))
+    fs.writeFileSync(path.join(dir, 'node_modules/platform-runtime.js'), 'globalThis.builtin = true')
+    fs.writeFileSync(path.join(dir, 'custom.js'), 'globalThis.custom = true')
+    fs.writeFileSync(path.join(dir, 'runtime.js'), 'export const Current = {}')
+    fs.writeFileSync(path.join(dir, 'entry.js'), "import '@tarojs/runtime'")
+    const plugin = Object.create(BuildNativePlugin.prototype)
+    plugin.context = dir
+    plugin.options = { runtimePath }
+    const compiler = webpack({
+      context: dir,
+      entry: './entry.js',
+      mode: 'none',
+      output: { path: path.join(dir, 'dist'), filename: 'entry.js' },
+      resolve: { alias: { '@tarojs/runtime$': path.join(dir, 'runtime.js'), 'platform-runtime$': path.join(dir, 'custom.js') } },
+    })
+    plugin.addLoader(compiler)
+    try {
+      await new Promise<void>((resolve, reject) => compiler.run((error, stats) => {
+        if (error) return reject(error)
+        if (stats.hasErrors()) return reject(new Error(stats.toString('errors-only')))
+        resolve()
+      }))
+      const bundle = fs.readFileSync(path.join(dir, 'dist/entry.js'), 'utf8')
+      expect(bundle).toContain('globalThis.custom')
+      expect(bundle).not.toContain('globalThis.builtin')
+    } finally {
+      await new Promise<void>((resolve, reject) => compiler.close(error => error ? reject(error) : resolve()))
+    }
+  })
+
   test.each([true, false])('BuildNativePlugin registers addLoadChunksPlugin only once (newBlended=%s)', (newBlended) => {
     const noopHook = () => ({ tap: () => {}, tapAsync: () => {} })
     const compiler: any = {
@@ -1431,6 +1481,24 @@ describe('async subpackage shared rules (minChunks / minSize)', () => {
       })
     })
   }
+
+  test.each([1, 2])('returns private CSS to consumers when minChunks=%i leaves it outside the assigned chunk', async minChunks => {
+    const result = await compileInlineScenario({
+      mode: 'production',
+      files: {
+        'src/pages/a/index.js': "import('../../Panel')",
+        'src/pages/b/index.js': "import('../../Panel')",
+        'src/Panel.js': "import './Panel.css'; console.log('PANEL_MARK')",
+        'src/Panel.css': '.panel-private { color: red }',
+      },
+      entries: { 'pages/a/index': 'pages/a/index.js', 'pages/b/index': 'pages/b/index.js' },
+      appConfig: { pages: [], subPackages: ['pages/a', 'pages/b'].map(root => ({ root, pages: ['index'] })) },
+      ruleInputs: [{ test: 'Panel', minChunks, minSize: minChunks === 1 ? 5000 : 0, root: 'async-panel' }],
+    })
+    expect(result.errors).toEqual([])
+    expect(jsAssets(result.assets, 'PANEL_MARK').some(name => name.startsWith('async-panel/'))).toBe(minChunks === 2)
+    for (const page of ['a', 'b']) expect(result.assets[`pages/${page}/index.wxss`]).toContain('.panel-private')
+  })
 
   test('does not register ghost subPackages for CSS-only chunks under minSize or production maxSize', async () => {
     // 1. 纯样式共享模块命中 minSize 规则：不登记幽灵 async-shared，同时样式正确回填

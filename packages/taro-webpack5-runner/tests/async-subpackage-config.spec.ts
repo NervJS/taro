@@ -242,6 +242,21 @@ describe('node_modules and src/ logical path matching', () => {
     expect(resolveAsyncSubPackageRule(excludeBySrc, normalPaths)?.roots).toEqual(['pages/cart-async'])
   })
 
+  test('keeps an anchored source-relative directory even when its name matches sourceRoot', () => {
+    const paths = getModuleMatchPaths({ resource: '/proj/src/src/components/Panel.js' }, '/proj/src')
+    const rules = normalizeAsyncSubPackageRules([{ test: /^src\/components\//, root: 'async-panel' }])
+    expect(resolveAsyncSubPackageRule(rules, paths)?.roots).toEqual(['async-panel'])
+  })
+
+  test('does not retry negative conditions on a second spelling of the same file', () => {
+    const paths = getModuleMatchPaths({ resource: '/proj/src/components/Panel.js' }, '/proj/src')
+    const rules = normalizeAsyncSubPackageRules([
+      { test: /^(?!components\/Panel).*\.js$/, root: 'other' },
+      { test: /^components\//, exclude: resource => !resource.startsWith('components/Panel'), root: 'async-panel' },
+    ])
+    expect(resolveAsyncSubPackageRule(rules, paths)?.roots).toEqual(['async-panel'])
+  })
+
   test('allows leading ../ sibling subpackage roots and rejects invalid relative paths', () => {
     const rules = normalizeAsyncSubPackageRules([
       { test: /^src\/components\/popups\//, root: '../cart-async' },

@@ -130,7 +130,7 @@ export default defineAppConfig({
 
 | 属性名 | 类型 | 必填 | 默认值 | 说明 |
 | :--- | :--- | :---: | :---: | :--- |
-| `test` | `AsyncResourceCondition` | 条件必填 | - | 匹配模块逻辑路径（统一 `/` 正斜杠，无前导 `/`）。支持匹配 `src/...`（向后兼容不带 `src/` 的存量写法）与 `node_modules/<pkg>/...`。字符串仅匹配完整路径或去掉脚本扩展名后的完整路径；目录/包匹配应使用正则表达式或断言函数。常规规则必填；配置了 `minChunks` 的共享/兜底规则可省略（默认匹配所有符合阈值的纯异步模块）。 |
+| `test` | `AsyncResourceCondition` | 条件必填 | - | 匹配模块逻辑路径（统一 `/` 正斜杠，无前导 `/`）。支持匹配 `src/...`（向后兼容不带 `src/` 的存量写法）与 `node_modules/<pkg>/...`。字符串匹配完整路径或去掉脚本扩展名后的完整路径。对源码，函数接收相对源码目录的路径，如 `components/Panel.js`。正则优先匹配该相对路径，仅以 `^src\/` 开头的正则（默认源码目录）还会尝试带目录前缀的路径。跨目录可写成数组，如 `[/^src\/components\//, /^node_modules\/pkg\//]`。常规规则必填；配置了 `minChunks` 的共享/兜底规则可省略（默认匹配所有符合阈值的纯异步模块）。 |
 | `include` | `AsyncResourceCondition` | 否 | - | 白名单范围收窄条件。 |
 | `exclude` | `AsyncResourceCondition` | 否 | - | 黑名单排除条件。 |
 | `root` | `string \| string[]` | 是 | - | 产物输出的目标分包路径（相对于 `outputRoot`）。支持任意多级前导 `../` 指向 `outputRoot` 外部的并列或跨层级异步分包（如 `'../cart-async'`、`'../../subpackages/cart-async'`），便于宿主小程序零主包侵入集成。传入数组表示候选分包池（必须配合 `maxSize` 使用）。 |

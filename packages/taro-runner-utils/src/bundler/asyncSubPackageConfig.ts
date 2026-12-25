@@ -347,12 +347,12 @@ export function matchesCandidates (condition: AsyncResourceCondition, candidates
   const items = Array.isArray(condition) ? condition : [condition]
   return items.some(item => {
     if (typeof item === 'string') return candidates.some(candidate => matchesConditionItem(item, normalizeSourcePath(candidate)))
-    if (item instanceof RegExp && candidates.length > 1) {
-      const prefix = candidates[0].split('/')[0]
-      const target = item.source.startsWith(`^${prefix}\\/`) ? candidates[0] : candidates[candidates.length - 1]
-      return matchesConditionItem(item, normalizeSourcePath(target))
-    }
-    return matchesConditionItem(item, normalizeSourcePath(candidates[candidates.length - 1]))
+    // 先按原来的 sourceDir 相对路径匹配，源码子目录也可能与 sourceRoot 同名。
+    if (matchesConditionItem(item, normalizeSourcePath(candidates[candidates.length - 1]))) return true
+    if (!(item instanceof RegExp) || candidates.length < 2) return false
+    const prefix = candidates[0].split('/')[0]
+    // 只有显式指定源码目录前缀的正则才重试，避免否定条件在另一条路径上反向命中。
+    return item.source.startsWith(`^${prefix}\\/`) && matchesConditionItem(item, normalizeSourcePath(candidates[0]))
   })
 }
 
