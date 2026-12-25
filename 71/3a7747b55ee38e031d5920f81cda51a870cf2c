@@ -1,0 +1,42 @@
+packages/taro-runner-utils/src/bundler/asyncSubPackagePlugin.ts
+  s_0fdfcd730b686f::t_3831279200e3c1 1231,1239,1414-1415,2118-2122
+  h_9aa72df2b085c9 1411-1413,1494-1495,1521,2092,2123
+  s_0fdfcd730b686f::t_0d06182e9567bf 1459-1476,1491-1493,1509,1516-1519,2083,2088-2091,2135
+packages/taro-vite-runner/tests/mini/dom-globals.spec.ts
+  h_9aa72df2b085c9 72
+packages/taro-webpack5-runner/tests/runtime-manifest.spec.ts
+  s_0fdfcd730b686f::t_70ee4a72cd080f 660-730
+  s_0fdfcd730b686f::t_134a212b03e041 628-631,651,656-659
+  s_0fdfcd730b686f::t_3831279200e3c1 627,632-650,652-655
+packages/taro-webpack5-runner/tests/async-subpackage-file-rules-compile.spec.ts
+  s_0fdfcd730b686f::t_134a212b03e041 3261,3263,3269-3278,3281-3284,3297
+  h_9aa72df2b085c9 3201-3208,3210-3238,3240-3242,3246-3251,3253-3258
+  s_0fdfcd730b686f::t_3831279200e3c1 3209,3239,3243-3245,3252,3259-3260,3262,3264-3268,3279-3280,3285-3296
+  s_0fdfcd730b686f::t_70ee4a72cd080f 3298-3326
+packages/taro-webpack5-runner/src/shared-runtime/build-shared-runtime.ts
+  s_0fdfcd730b686f::t_50fad570884c4a 52-57,64,71,206,249-252,294-296,299-316,328-365,368-377,389,400-408,412-416,420-423,518-526,528,1173,1195,1202-1205
+  h_9aa72df2b085c9 241,317-321,323-327,378,380-387,390-391,527
+  s_0fdfcd730b686f::t_3831279200e3c1 297-298,322,388
+  s_0fdfcd730b686f::t_1e96dabde66504 366-367,409
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "713a7747b55ee38e031d5920f81cda51a870cf2c",
+  "prompts": {},
+  "humans": {
+    "h_9aa72df2b085c9": {
+      "author": "sammyfeng <sammyfeng0530@outlook.com>"
+    }
+  },
+  "sessions": {
+    "s_0fdfcd730b686f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ac4b-7f1f-7b73-9aef-e1d42f80e538",
+        "model": "DeepSeek-V4.1-Flash-1214-Local-joybuilder"
+      },
+      "human_author": null
+    }
+  }
+}
