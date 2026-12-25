@@ -1041,21 +1041,57 @@ describe('controlled anchor scrolling', () => {
   })
 
   it.each([
-    ['span', 'inline', 20],
-    ['object', 'inline', 20],
-    ['span', 'inline-block', 40],
-    ['img', 'inline', 40],
-    ['canvas', 'inline', 40],
-  ] as const)('composes only effective transforms on %s with display %s', (tag, display, size) => {
+    ['span', 'inline', true, 0, 20],
+    ['object', 'inline', true, 0, 20],
+    ['span', 'inline-block', true, 20, 40],
+    ['img', 'inline', false, 20, 40],
+    ['canvas', 'inline', false, 20, 40],
+    ['input', 'inline', false, 16, 40],
+    ['select', 'inline', false, 18, 40],
+    ['textarea', 'inline', false, 18, 40],
+    ['button', 'inline', false, 18, 40],
+    ['button', 'inline', true, 18, 40],
+    ['button', 'inline', true, 0, 40],
+    ['span', 'inline', false, 0, 20],
+  ] as const)('composes effective transforms on %s with display %s (wrapper=%s, client=%i)', (tag, display, wrapper, clientSize, size) => {
     const container = document.createElement('div')
     const node = container.appendChild(document.createElement(tag))
-    const target = tag === 'span' || tag === 'object' ? node.appendChild(document.createElement('span')) : node
+    const target = wrapper ? node.appendChild(document.createElement('span')) : node
     jest.spyOn(window, 'getComputedStyle').mockImplementation(element => (
       element === container ? { transform: 'matrix(1,0,1,1,0,0)' }
-        : element === node ? { display, transform: 'matrix(2,0,0,2,0,0)' } : {}
+        : element === node ? { display, appearance: 'none', transform: 'matrix(2,0,0,2,0,0)' } : {}
     ) as CSSStyleDeclaration)
+    Object.defineProperties(node, { clientWidth: { value: clientSize }, clientHeight: { value: clientSize } })
+    // The child still overflows a zero-sized button, unlike a text wrapper.
+    if (wrapper && tag === 'button') Object.defineProperty(node, 'scrollWidth', { value: 20 })
     Object.defineProperties(container, { offsetWidth: { value: 100 }, offsetHeight: { value: 100 } })
     Object.defineProperties(target, { offsetWidth: { value: 20 }, offsetHeight: { value: 20 } })
+    container.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 100 }) as DOMRect
+    target.getBoundingClientRect = () => ({ left: 500, top: 300, width: size * 2, height: size }) as DOMRect
+    scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: true, scrollY: true, alignment: 'start', behavior: 'auto' })
+    expect(scrollTo).toHaveBeenCalledWith({ left: 200, top: 300, behavior: 'auto' })
+  })
+
+  it.each([
+    ['select', 10, 20, 2, 40],
+    ['button', 0, 10, 2, 20],
+    ['canvas', 0, 0.25, 40, 10],
+    ['span', 0, 10, 2, 10],
+    ['progress', 0, 200, 2, 0],
+  ] as const)('aligns an inline %s with a zero-sized client area', (tag, border, layout, scale, size) => {
+    const container = document.createElement('div')
+    const target = container.appendChild(document.createElement(tag))
+    const style = { display: 'inline', scale: String(scale), boxSizing: 'border-box', width: `${layout}px`, height: `${layout}px` }
+    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+      node === container ? { transform: 'matrix(1,0,1,1,0,0)' } : style
+    ) as CSSStyleDeclaration)
+    Object.defineProperties(container, { offsetWidth: { value: 100 }, offsetHeight: { value: 100 } })
+    Object.defineProperties(target, {
+      offsetWidth: { value: Math.round(layout) },
+      offsetHeight: { value: size ? Math.round(layout) : 0 },
+      clientLeft: { value: border },
+      clientTop: { value: border },
+    })
     container.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 100 }) as DOMRect
     target.getBoundingClientRect = () => ({ left: 500, top: 300, width: size * 2, height: size }) as DOMRect
     scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: true, scrollY: true, alignment: 'start', behavior: 'auto' })

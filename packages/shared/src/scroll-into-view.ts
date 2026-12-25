@@ -18,18 +18,23 @@ export function captureScrollAnchorScope (container: HTMLElement, target?: HTMLE
 }
 
 // Computed styles can report transforms even on boxes that do not apply them.
-function hasTransformBox (node: Element, element: HTMLElement, display?: string) {
+function hasTransformBox (node: Element, display?: string) {
   if (display === 'inline' && node.namespaceURI === 'http://www.w3.org/1999/xhtml') {
-    // A replaced inline box can transform, but cannot have a rendered descendant.
-    // An <object> showing its fallback content is an ordinary inline wrapper.
-    return node === element && /^(audio|canvas|embed|iframe|img|input|object|video)$/.test(node.localName)
+    // Text fragments have neither a client box nor a scrollable area.
+    // An atomic inline can transform its own box and its rendered descendants.
+    return node.clientWidth > 0 || node.clientHeight > 0 || node.scrollWidth > 0 || node.scrollHeight > 0
   }
   return display !== 'contents' && display !== 'table-column' && display !== 'table-column-group'
 }
 
 // Computed transforms are serialized as matrix() or matrix3d(), including on
 // WebViews without DOMMatrix. Translation cancels between the two rects.
-function scrollTransform (element: HTMLElement, css?: CSSStyleDeclaration, stopBefore?: HTMLElement) {
+function scrollTransform (
+  element: HTMLElement,
+  css?: CSSStyleDeclaration,
+  stopBefore?: HTMLElement,
+  transformElement = hasTransformBox(element, css?.display)
+) {
   const view = element.ownerDocument.defaultView
   type Vector = [number, number, number]
   const horizontal: Vector = [1, 0, 0]
@@ -47,7 +52,8 @@ function scrollTransform (element: HTMLElement, css?: CSSStyleDeclaration, stopB
   let node: Element | null = element
   while (node && node !== stopBefore) {
     const computed = node === element ? css : view?.getComputedStyle(node)
-    const style = hasTransformBox(node, element, computed?.display) ? computed : undefined
+    const transformable = node === element ? transformElement : hasTransformBox(node, computed?.display)
+    const style = transformable ? computed : undefined
     if (style?.transformStyle !== 'preserve-3d') {
       horizontal[2] = 0
       vertical[2] = 0
@@ -133,9 +139,26 @@ function localAnchorRect (container: HTMLElement, target: HTMLElement, css?: CSS
   const det = a * d - b * c
   // Project both edges into the scrollport before taking their bounding box.
   // The center already accounts for translation and transform origins.
-  const local = scrollTransform(target, targetStyle, container)
+  const transformTarget = hasTransformBox(target, targetStyle?.display)
+  let local = scrollTransform(target, targetStyle, container, transformTarget)
   const port = borderBoxSize(container, css)
-  const box = borderBoxSize(target, targetStyle)
+  // A rendered point stays a point under an invertible transform, even when
+  // an empty inline fragment reports a nonzero offsetWidth.
+  const box = inner.width === 0 && inner.height === 0 && det !== 0
+    ? { width: 0, height: 0 }
+    : borderBoxSize(target, targetStyle)
+  // Border-only and subpixel controls can have zero integer client dimensions.
+  // In that case compare both projections with the actual screen bounds.
+  if (!transformTarget && targetStyle?.display === 'inline' &&
+      [targetStyle.transform, targetStyle.scale, targetStyle.rotate].some(value => value && value !== 'none')) {
+    const error = (m: typeof local) => {
+      const w = Math.abs(a * m.a + c * m.b) * box.width + Math.abs(a * m.c + c * m.d) * box.height
+      const h = Math.abs(b * m.a + d * m.b) * box.width + Math.abs(b * m.c + d * m.d) * box.height
+      return Math.abs(w - inner.width) + Math.abs(h - inner.height)
+    }
+    const transformed = scrollTransform(target, targetStyle, container, true)
+    if (error(transformed) < error(local)) local = transformed
+  }
   const width = Math.abs(local.a) * box.width + Math.abs(local.c) * box.height
   const height = Math.abs(local.b) * box.width + Math.abs(local.d) * box.height
   // If exactly one projected axis vanishes, the other is still measurable.
