@@ -1419,7 +1419,7 @@ declare module '../../index' {
     openDocument(option: openDocument.Option): Promise<TaroGeneral.CallbackResult>
 
     /** 获取本地已保存的文件列表
-     * @supported weapp, alipay, swan, jd, qq, tt, rn
+     * @supported h5, weapp, alipay, swan, jd, qq, tt, rn
      * @example
      * ```tsx
      * Taro.getSavedFileList({
@@ -1465,7 +1465,7 @@ declare module '../../index' {
     getFileInfo(option: getFileInfo.Option): Promise<getFileInfo.SuccessCallbackResult | getFileInfo.FailCallbackResult>
 
     /** 获取全局唯一的文件管理器
-     * @supported weapp, alipay, swan, jd, qq, tt, harmony_hybrid, harmony
+     * @supported h5, weapp, alipay, swan, jd, qq, tt, harmony_hybrid, harmony
      * @see https://developers.weixin.qq.com/miniprogram/dev/api/file/wx.getFileSystemManager.html
      */
     getFileSystemManager(): FileSystemManager
