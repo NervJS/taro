@@ -300,8 +300,8 @@ function collectRetainedScripts (asyncDir: string, retainedFiles: Set<string>): 
         const arg = node.arguments[0]
         if (arg.type !== 'Literal' || typeof arg.value !== 'string' || !/^\.\.?\//.test(arg.value)) return
         const request = path.posix.join(path.posix.dirname(file), arg.value)
-        const target = path.posix.extname(request) ? request : request + '.js'
-        if (target.endsWith('.js') && !target.startsWith('../')) retainedFiles.add(target)
+        const target = request.endsWith('.js') ? request : request + '.js'
+        if (!target.startsWith('../')) retainedFiles.add(target)
       },
     })
   }

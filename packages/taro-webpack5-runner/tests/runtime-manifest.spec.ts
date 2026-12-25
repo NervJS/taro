@@ -600,7 +600,7 @@ describe('async provider business output protection', () => {
     expect(fs.existsSync(path.join(dir, 'async-provider.js'))).toBe(false)
   })
 
-  it.each(['banner', 'helper', 'nested', 'unrelated'])('checks retained page dependencies through %s', async scenario => {
+  it.each(['banner', 'helper', 'helper.min', 'nested', 'unrelated'])('checks retained page dependencies through %s', async scenario => {
     const combination = setup()
     const dir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
     mockProviderAssets(['async-provider.js', 'async-provider.js.map'])
@@ -610,7 +610,7 @@ describe('async provider business output protection', () => {
       fs.appendFileSync(placeholder, '// host\n')
       fs.appendFileSync(path.join(dir, 'index.js'), '// host\n')
     } else {
-      const helper = scenario === 'helper' ? 'helper' : 'pages/helper'
+      const helper = scenario === 'helper' || scenario === 'helper.min' ? scenario : 'pages/helper'
       fs.writeFileSync(placeholder, `Page({ onLoad () { require('./${helper}') } })`)
       const request = scenario === 'nested' ? '../index' : './index'
       fs.outputFileSync(path.join(dir, helper + '.js'), `require('${request}')`)
