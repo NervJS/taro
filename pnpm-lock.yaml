@@ -3205,7 +3205,7 @@ importers:
         version: link:../shared
       '@vitejs/plugin-legacy':
         specifier: ^4.1.1
-        version: 4.1.1(terser@5.39.0)(vite@4.5.12(@types/node@20.19.9)(less@4.2.2)(lightningcss@1.29.3)(sass@1.86.2)(stylus@0.63.0)(terser@5.39.0))
+        version: 4.1.1(terser@5.39.0)(vite@4.5.12(@types/node@20.19.9)(less@4.2.2)(lightningcss@1.29.3)(sass@1.44.0)(stylus@0.63.0)(terser@5.39.0))
       acorn-walk:
         specifier: ^8.3.2
         version: 8.3.4
@@ -3271,7 +3271,7 @@ importers:
         version: 16.10.0(typescript@5.4.5)
       vite-plugin-static-copy:
         specifier: ^0.17.1
-        version: 0.17.1(vite@4.5.12(@types/node@20.19.9)(less@4.2.2)(lightningcss@1.29.3)(sass@1.86.2)(stylus@0.63.0)(terser@5.39.0))
+        version: 0.17.1(vite@4.5.12(@types/node@20.19.9)(less@4.2.2)(lightningcss@1.29.3)(sass@1.44.0)(stylus@0.63.0)(terser@5.39.0))
     devDependencies:
       '@babel/types':
         specifier: ^7.27.0
@@ -3292,8 +3292,8 @@ importers:
         specifier: ^3.30.0
         version: 3.30.0
       sass:
-        specifier: ^1.75.0
-        version: 1.86.2
+        specifier: 1.44.0
+        version: 1.44.0
       stylus:
         specifier: ^0.63.0
         version: 0.63.0
@@ -3302,7 +3302,7 @@ importers:
         version: 5.39.0
       vite:
         specifier: ^4.2.0
-        version: 4.5.12(@types/node@20.19.9)(less@4.2.2)(lightningcss@1.29.3)(sass@1.86.2)(stylus@0.63.0)(terser@5.39.0)
+        version: 4.5.12(@types/node@20.19.9)(less@4.2.2)(lightningcss@1.29.3)(sass@1.44.0)(stylus@0.63.0)(terser@5.39.0)
 
   packages/taro-webpack5-prebundle:
     dependencies:
@@ -11274,6 +11274,9 @@ packages:
     engines: {node: '>=16.x'}
     hasBin: true
 
+  immutable@4.3.9:
+    resolution: {integrity: sha512-ObHy4YN7ycwZOUCLI1/6svfyAFu7vL8RhAvVu/bh/RZW9EPlOyDaQ9jDQWCtdqzaXUjgXZCW1migtHE7YI7UGQ==}
+
   immutable@5.1.1:
     resolution: {integrity: sha512-3jatXi9ObIsPGr3N5hGw/vWWcTkq6hUYhpQz4k0wLC+owqWi/LiugIw9x0EdNZ2yGedKN/HzePiBvaJRXa0Ujg==}
 
@@ -15127,6 +15130,11 @@ packages:
         optional: true
       webpack:
         optional: true
+
+  sass@1.44.0:
+    resolution: {integrity: sha512-0hLREbHFXGQqls/K8X+koeP+ogFRPF4ZqetVB19b7Cst9Er8cOR0rc6RU7MaI4W1JmUShd1BPgPoeqmmgMMYFw==}
+    engines: {node: '>=8.9.0'}
+    hasBin: true
 
   sass@1.86.2:
     resolution: {integrity: sha512-Rpfn0zAIDqvnSb2DihJTDFjbhqLHu91Wqac9rxontWk7R+2txcPjuujMqu1eeoezh5kAblVCS5EdFdyr0Jmu+w==}
@@ -22088,7 +22096,7 @@ snapshots:
       graphql: 15.8.0
       wonka: 4.0.15
 
-  '@vitejs/plugin-legacy@4.1.1(terser@5.39.0)(vite@4.5.12(@types/node@20.19.9)(less@4.2.2)(lightningcss@1.29.3)(sass@1.86.2)(stylus@0.63.0)(terser@5.39.0))':
+  '@vitejs/plugin-legacy@4.1.1(terser@5.39.0)(vite@4.5.12(@types/node@20.19.9)(less@4.2.2)(lightningcss@1.29.3)(sass@1.44.0)(stylus@0.63.0)(terser@5.39.0))':
     dependencies:
       '@babel/core': 7.26.10(supports-color@9.4.0)
       '@babel/preset-env': 7.26.9(@babel/core@7.26.10)
@@ -22098,7 +22106,7 @@ snapshots:
       regenerator-runtime: 0.13.11
       systemjs: 6.15.1
       terser: 5.39.0
-      vite: 4.5.12(@types/node@20.19.9)(less@4.2.2)(lightningcss@1.29.3)(sass@1.86.2)(stylus@0.63.0)(terser@5.39.0)
+      vite: 4.5.12(@types/node@20.19.9)(less@4.2.2)(lightningcss@1.29.3)(sass@1.44.0)(stylus@0.63.0)(terser@5.39.0)
     transitivePeerDependencies:
       - supports-color
 
@@ -27005,6 +27013,8 @@ snapshots:
     dependencies:
       queue: 6.0.2
 
+  immutable@4.3.9: {}
+
   immutable@5.1.1: {}
 
   import-cwd@3.0.0:
@@ -31818,6 +31828,11 @@ snapshots:
       sass: 1.86.2
       webpack: 5.104.1(@swc/core@1.3.96(@swc/helpers@0.5.24))(esbuild@0.21.5)(lightningcss@1.29.3)(postcss@8.5.6)
 
+  sass@1.44.0:
+    dependencies:
+      chokidar: 3.6.0
+      immutable: 4.3.9
+
   sass@1.86.2:
     dependencies:
       chokidar: 4.0.3
@@ -33610,13 +33625,27 @@ snapshots:
       - supports-color
       - terser
 
-  vite-plugin-static-copy@0.17.1(vite@4.5.12(@types/node@20.19.9)(less@4.2.2)(lightningcss@1.29.3)(sass@1.86.2)(stylus@0.63.0)(terser@5.39.0)):
+  vite-plugin-static-copy@0.17.1(vite@4.5.12(@types/node@20.19.9)(less@4.2.2)(lightningcss@1.29.3)(sass@1.44.0)(stylus@0.63.0)(terser@5.39.0)):
     dependencies:
       chokidar: 3.6.0
       fast-glob: 3.3.3
       fs-extra: 11.3.0
       picocolors: 1.1.1
-      vite: 4.5.12(@types/node@20.19.9)(less@4.2.2)(lightningcss@1.29.3)(sass@1.86.2)(stylus@0.63.0)(terser@5.39.0)
+      vite: 4.5.12(@types/node@20.19.9)(less@4.2.2)(lightningcss@1.29.3)(sass@1.44.0)(stylus@0.63.0)(terser@5.39.0)
+
+  vite@4.5.12(@types/node@20.19.9)(less@4.2.2)(lightningcss@1.29.3)(sass@1.44.0)(stylus@0.63.0)(terser@5.39.0):
+    dependencies:
+      esbuild: 0.18.20
+      postcss: 8.5.6
+      rollup: 3.30.0
+    optionalDependencies:
+      '@types/node': 20.19.9
+      fsevents: 2.3.3
+      less: 4.2.2
+      lightningcss: 1.29.3
+      sass: 1.44.0
+      stylus: 0.63.0
+      terser: 5.39.0
 
   vite@4.5.12(@types/node@20.19.9)(less@4.2.2)(lightningcss@1.29.3)(sass@1.86.2)(stylus@0.63.0)(terser@5.39.0):
     dependencies:
