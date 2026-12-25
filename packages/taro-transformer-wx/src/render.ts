@@ -107,6 +107,13 @@ function buildAssignState(pendingState: t.ObjectExpression) {
   )
 }
 
+// `catchMove={true}` 或 `catchMove` 时，内置 View 的 onTouchMove 需要编译为 catchtouchmove
+function hasCatchMoveTrue (openingElement: t.JSXOpeningElement) {
+  return openingElement.attributes.some((attr) => t.isJSXAttribute(attr) &&
+    t.isJSXIdentifier(attr.name, { name: 'catchMove' }) &&
+    (attr.value === null || (t.isJSXExpressionContainer(attr.value) && t.isBooleanLiteral(attr.value.expression, { value: true }))))
+}
+
 const incrementCalleeId = incrementId()
 const incrementLoopArrayId = incrementId()
 
@@ -1334,6 +1341,7 @@ export class RenderParser {
           }
           if (t.isJSXIdentifier(jsxElementPath.node.openingElement.name)) {
             const componentName = jsxElementPath.node.openingElement.name.name
+            const catchTouchMove = name.name === 'onTouchMove' && hasCatchMoveTrue(jsxElementPath.node.openingElement)
             if (Adapter.type === Adapters.alipay) {
               let transformName = name.name
               if (DEFAULT_Component_SET.has(componentName) && ALIPAY_BUBBLE_EVENTS.has(name.name)) {
@@ -1348,7 +1356,7 @@ export class RenderParser {
               const transformName = name.name
               path.node.name = t.jSXIdentifier(transformName)
             } else if (DEFAULT_Component_SET.has(componentName)) {
-              let transformName = `${eventShouldBeCatched ? 'catch' : 'bind'}` + name.name.slice(2).toLowerCase()
+              let transformName = `${eventShouldBeCatched || (catchTouchMove && componentName === 'View') ? 'catch' : 'bind'}` + name.name.slice(2).toLowerCase()
               if (name.name === 'onClick') {
                 transformName = eventShouldBeCatched ? 'catchtap' : 'bindtap'
               }
