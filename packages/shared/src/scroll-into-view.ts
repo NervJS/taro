@@ -19,8 +19,8 @@ export function captureScrollAnchorScope (container: HTMLElement, target?: HTMLE
 
 // Computed transforms are serialized as matrix() or matrix3d(), including on
 // WebViews without DOMMatrix. Translation cancels between the two rects.
-function scrollTransform (container: HTMLElement, css?: CSSStyleDeclaration) {
-  const view = container.ownerDocument.defaultView
+function scrollTransform (element: HTMLElement, css?: CSSStyleDeclaration, stopBefore?: HTMLElement) {
+  const view = element.ownerDocument.defaultView
   type Vector = [number, number, number]
   const horizontal: Vector = [1, 0, 0]
   const vertical: Vector = [0, 1, 0]
@@ -34,9 +34,9 @@ function scrollTransform (container: HTMLElement, css?: CSSStyleDeclaration) {
     }
   }
 
-  let node: Element | null = container
-  while (node) {
-    const style = node === container ? css : view?.getComputedStyle(node)
+  let node: Element | null = element
+  while (node && node !== stopBefore) {
+    const style = node === element ? css : view?.getComputedStyle(node)
     if (style?.transformStyle !== 'preserve-3d') {
       horizontal[2] = 0
       vertical[2] = 0
@@ -80,7 +80,27 @@ function scrollTransform (container: HTMLElement, css?: CSSStyleDeclaration) {
   return { a: horizontal[0], b: horizontal[1], c: vertical[0], d: vertical[1] }
 }
 
-function localAnchorRect (container: HTMLElement, target: HTMLElement, css?: CSSStyleDeclaration) {
+// Keep fractional pixels before scaling, but trust the layout box when a
+// scrollbar or a non-pixel size makes the computed dimensions disagree.
+function borderBoxSize (element: HTMLElement, css?: CSSStyleDeclaration) {
+  const px = (value: string) => Number.parseFloat(value) || 0
+  const borderBox = css?.boxSizing === 'border-box'
+  let width = element.offsetWidth
+  let height = element.offsetHeight
+  if (css?.width?.endsWith('px')) {
+    const extra = borderBox ? 0 : px(css.paddingLeft) + px(css.paddingRight) + px(css.borderLeftWidth) + px(css.borderRightWidth)
+    const resolved = px(css.width) + extra
+    if (Math.abs(resolved - width) <= 0.5) width = resolved
+  }
+  if (css?.height?.endsWith('px')) {
+    const extra = borderBox ? 0 : px(css.paddingTop) + px(css.paddingBottom) + px(css.borderTopWidth) + px(css.borderBottomWidth)
+    const resolved = px(css.height) + extra
+    if (Math.abs(resolved - height) <= 0.5) height = resolved
+  }
+  return { width, height }
+}
+
+function localAnchorRect (container: HTMLElement, target: HTMLElement, css?: CSSStyleDeclaration, targetStyle?: CSSStyleDeclaration) {
   const outer = container.getBoundingClientRect()
   const inner = target.getBoundingClientRect()
   const { a, b, c, d } = scrollTransform(container, css)
@@ -99,8 +119,13 @@ function localAnchorRect (container: HTMLElement, target: HTMLElement, css?: CSS
   const dx = inner.left - outer.left + (inner.width - outer.width) / 2
   const dy = inner.top - outer.top + (inner.height - outer.height) / 2
   const det = a * d - b * c
-  const width = target.offsetWidth
-  const height = target.offsetHeight
+  // Project both edges into the scrollport before taking their bounding box.
+  // The center already accounts for translation and transform origins.
+  const local = scrollTransform(target, targetStyle, container)
+  const port = borderBoxSize(container, css)
+  const box = borderBoxSize(target, targetStyle)
+  const width = Math.abs(local.a) * box.width + Math.abs(local.c) * box.height
+  const height = Math.abs(local.b) * box.width + Math.abs(local.d) * box.height
   // If exactly one projected axis vanishes, the other is still measurable.
   const x = a * a + b * b
   const y = c * c + d * d
@@ -116,11 +141,27 @@ function localAnchorRect (container: HTMLElement, target: HTMLElement, css?: CSS
     top = (a * dy - b * dx) / det
   }
   return {
-    left: left === undefined ? undefined : left + (container.offsetWidth - width) / 2,
-    top: top === undefined ? undefined : top + (container.offsetHeight - height) / 2,
+    left: left === undefined ? undefined : left + (port.width - width) / 2,
+    top: top === undefined ? undefined : top + (port.height - height) / 2,
     width,
     height,
   }
+}
+
+function scrollContainerTo (container: HTMLElement, position: ScrollToOptions) {
+  // SelectorQuery can replace the instance method with the mini-program adapter.
+  const nativeScrollTo = container.ownerDocument.defaultView?.HTMLElement.prototype.scrollTo
+  if (nativeScrollTo) nativeScrollTo.call(container, position)
+  else container.scrollTo(position)
+}
+
+/** Interrupt a native anchor animation while its replacement has no layout box. */
+export function stopNativeScrollAnchor (container: HTMLElement) {
+  scrollContainerTo(container, {
+    left: container.scrollLeft,
+    top: container.scrollTop,
+    behavior: 'instant' as ScrollBehavior,
+  })
 }
 
 /** Scroll only the supplied container. Return the axes that need a new measurement after layout recovers. */
@@ -140,8 +181,10 @@ export function scrollIntoViewWithOffset (
   }
 ) {
   const { offset, scrollX, scrollY, alignment, behavior } = options
-  const css = container.ownerDocument.defaultView?.getComputedStyle(container)
-  const rect = localAnchorRect(container, target, css)
+  const view = container.ownerDocument.defaultView
+  const css = view?.getComputedStyle(container)
+  const targetStyle = view?.getComputedStyle(target)
+  const rect = localAnchorRect(container, target, css, targetStyle)
 
   function delta (start: number, size: number, extent: number, align: ScrollLogicalPosition) {
     if (align === 'center') return start - (extent - size) / 2
@@ -177,7 +220,6 @@ export function scrollIntoViewWithOffset (
     }
   }
 
-  const targetStyle = container.ownerDocument.defaultView?.getComputedStyle(target)
   const margin = (value?: string) => Number.parseFloat(value || '') || 0
   const position: ScrollToOptions = { behavior }
   if (scrollY && options.top !== undefined) {
@@ -219,9 +261,6 @@ export function scrollIntoViewWithOffset (
     options.animateAxes(left, top)
     return deferred
   }
-  // SelectorQuery can replace the instance method with the mini-program adapter.
-  const nativeScrollTo = container.ownerDocument.defaultView?.HTMLElement.prototype.scrollTo
-  if (nativeScrollTo) nativeScrollTo.call(container, position)
-  else container.scrollTo(position)
+  scrollContainerTo(container, position)
   return deferred
 }

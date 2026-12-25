@@ -597,6 +597,21 @@ describe('controlled anchor scrolling', () => {
     expect([root.scrollTop, root.scrollLeft]).toEqual([0, 0])
   })
 
+  it.each([undefined, 0])('stops native scrolling at a hidden replacement anchor (offset=%s)', offset => {
+    const view = (id: string) => (
+      <ScrollView scrollY scrollWithAnimation scrollIntoView={id} scrollIntoViewOffset={offset} scrollIntoViewAlignment='start'>
+        <div id='anchor' /><div id='next' data-hidden='true' />
+      </ScrollView>
+    )
+    const { container, rerender } = render(view(''))
+    const root = container.firstElementChild!
+    rerender(view('anchor'))
+    expect(offset === undefined ? nativeScrollIntoView : scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }))
+    root.scrollTop = 45
+    rerender(view('next'))
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 45, behavior: 'instant' })
+  })
+
   it('does not correct an equal coordinate after native scrolling has ended', () => {
     const view = (top?: number) => (
       <ScrollView scrollY scrollIntoView='anchor' scrollWithAnimation scrollTop={top}><div id='anchor' /></ScrollView>
@@ -825,6 +840,39 @@ describe('controlled anchor scrolling', () => {
     expect([root.scrollLeft, root.scrollTop]).toEqual(axis === 'scrollLeft' ? [120, 150] : [250, 120])
   })
 
+  it.each([undefined, 'scrollTop', 'scrollLeft'] as const)('stops the previous anchor while its replacement is hidden (controlled=%s)', axis => {
+    const view = (id: string, value?: number) => (
+      <ScrollView scrollX scrollY scrollWithAnimation scrollIntoView={id} scrollIntoViewOffset={0}
+        scrollIntoViewAlignment='start' {...(axis && { [axis]: value })}
+      ><div id='anchor' /><div id='next' data-hidden='true' /></ScrollView>
+    )
+    const { container, rerender } = render(view(''))
+    const root = container.firstElementChild!
+    const next = root.lastElementChild!
+    root.firstElementChild!.getBoundingClientRect = () => ({
+      top: 150 - root.scrollTop, left: 250 - root.scrollLeft, width: 20, height: 20,
+    }) as DOMRect
+    next.getBoundingClientRect = () => ({
+      top: 300 - root.scrollTop, left: 350 - root.scrollLeft, width: 20, height: 20,
+    }) as DOMRect
+    rerender(view('anchor'))
+    jest.advanceTimersByTime(80)
+    // Even an explicit write to the same destination now owns that axis.
+    const value = axis === 'scrollLeft' ? 250 : 150
+    if (axis) rerender(view('anchor', value))
+    const { scrollLeft, scrollTop } = root
+    expect(scrollLeft).toBeGreaterThan(0)
+    expect(scrollTop).toBeGreaterThan(0)
+    rerender(view('next', value))
+    jest.advanceTimersByTime(650)
+    expect(root.scrollLeft).toBe(axis === 'scrollLeft' ? value : scrollLeft)
+    expect(root.scrollTop).toBe(axis === 'scrollTop' ? value : scrollTop)
+    next.removeAttribute('data-hidden')
+    jest.advanceTimersByTime(950)
+    expect([root.scrollLeft, root.scrollTop]).toEqual([350, 300])
+    expect(jest.getTimerCount()).toBe(0)
+  })
+
   it('falls back to controlled coordinates for an absent scoped anchor', () => {
     const { container } = render(
       <ScrollView scrollY scrollTop={300} scrollWithAnimation={false} scrollIntoView='missing' scrollIntoViewOffset={0} />
@@ -915,6 +963,40 @@ describe('controlled anchor scrolling', () => {
     target.getBoundingClientRect = () => ({ top: mode === 'flat' ? 37.5 : 150, height: 20 }) as DOMRect
     scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: false, scrollY: true, alignment: 'start', behavior: 'auto' })
     expect(scrollTo.mock.calls[0][0].top).toBeCloseTo(150)
+  })
+
+  it.each([
+    ['start', 200, 300],
+    ['end', 145.375, 240.75],
+    ['nearest', 145.375, 240.75],
+    ['center', 172.6875, 270.375],
+  ] as const)('uses transformed anchor bounds for %s inside a skewed scrollport', (alignment, left, top) => {
+    const container = document.createElement('div')
+    const wrapper = container.appendChild(document.createElement('div'))
+    const target = wrapper.appendChild(document.createElement('div'))
+    // A classic vertical scrollbar takes 15px out of the computed content width.
+    const portStyle = { transform: 'matrix(1,0,1,1,0,0)', width: '85px', height: '100px' }
+    const targetStyle = {
+      transform: 'matrix(1,0,0,2,0,0)',
+      width: '16.25px',
+      height: '18.375px',
+      paddingLeft: '2px',
+      paddingRight: '2px',
+      borderTopWidth: '1px',
+      borderBottomWidth: '1px',
+    }
+    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+      node === container ? portStyle : node === wrapper ? { scale: '1.5 1' } : targetStyle
+    ) as CSSStyleDeclaration)
+    Object.defineProperties(container, {
+      clientWidth: { value: 85 }, clientHeight: { value: 100 }, offsetWidth: { value: 100 }, offsetHeight: { value: 100 },
+    })
+    Object.defineProperties(target, { offsetWidth: { value: 20 }, offsetHeight: { value: 20 } })
+    // The local 30.375 x 40.75 box at (200, 300) gains its height in width under skewX(45deg).
+    container.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 100 }) as DOMRect
+    target.getBoundingClientRect = () => ({ left: 500, top: 300, width: 71.125, height: 40.75 }) as DOMRect
+    scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: true, scrollY: true, alignment, behavior: 'auto' })
+    expect(scrollTo).toHaveBeenCalledWith({ left, top, behavior: 'auto' })
   })
 
   it('uses the visible axis after skewing a horizontally collapsed scrollport', () => {

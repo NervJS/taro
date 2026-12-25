@@ -1,5 +1,5 @@
 import { Component, ComponentInterface, Element, Event, EventEmitter, h, Host, Listen, Method, Prop, Watch } from '@stencil/core'
-import { captureScrollAnchorScope, findScrollAnchor, scrollIntoViewWithOffset } from '@tarojs/shared'
+import { captureScrollAnchorScope, findScrollAnchor, scrollIntoViewWithOffset, stopNativeScrollAnchor } from '@tarojs/shared'
 import classNames from 'classnames'
 
 import { debounce, handleStencilNodes } from '../../utils'
@@ -423,6 +423,10 @@ export class ScrollView implements ComponentInterface {
       }
       return
     }
+    if (this.nativeSmoothScroll) {
+      stopNativeScrollAnchor(this.el)
+      this.nativeSmoothScroll = false
+    }
     // Earlier writes are a fallback while hidden. Later writes supersede the anchor.
     this.deferredAnchor = {
       selector: target.id,
@@ -436,7 +440,10 @@ export class ScrollView implements ComponentInterface {
   private scrollToNativeAnchor (target: HTMLElement) {
     this.verticalScrollVersion++
     this.horizontalScrollVersion++
-    this.nativeSmoothScroll = this.animated
+    // Native scrollIntoView does nothing for a hidden node, leaving the old animation running.
+    const hidden = target.getClientRects?.().length === 0
+    if (hidden && this.nativeSmoothScroll) stopNativeScrollAnchor(this.el)
+    this.nativeSmoothScroll = this.animated && !hidden
     // 未开启的滚动轴使用 nearest 避免原生 scrollIntoView 沿该轴滚动整页
     target.scrollIntoView({
       behavior: this.animated ? 'smooth' : 'auto',

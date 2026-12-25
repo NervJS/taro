@@ -227,6 +227,27 @@ it.each([
   }
 })
 
+it.each([undefined, 0])('stops native scrolling at a hidden replacement anchor (offset=%s)', async offset => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({
+    scrollX: true, scrollY: false, animated: true, mpScrollIntoViewOffset: offset, mpScrollIntoViewAlignment: 'start',
+  })
+  const next = root.appendChild(page.doc.createElement('div'))
+  next.id = 'next'
+  next.scrollIntoView = jest.fn()
+  next.getClientRects = () => ({ length: 0 } as DOMRectList)
+  try {
+    await page.rootInstance.mpScrollIntoViewMethod('anchor')
+    expect(offset === undefined ? target.scrollIntoView : scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }))
+    root.scrollLeft = 75
+    await page.rootInstance.mpScrollIntoViewMethod('next')
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 75, top: 0, behavior: 'instant' })
+    expect(next.scrollIntoView).toHaveBeenCalledTimes(offset === undefined ? 1 : 0)
+  } finally {
+    page.rootInstance.disconnectedCallback()
+    scrollTo.mockRestore()
+  }
+})
+
 it('does not correct a canceled native animation over a newer coordinate', async () => {
   const { page, root, scrollTo } = await createOffsetFixture({ animated: true, mpScrollIntoViewOffset: 0 })
   const frames = mockScrollFrames()
@@ -474,13 +495,18 @@ it('preserves a queued fallback when an imperative anchor has one collapsed axis
   }
 })
 
-it.each(['prop', 'method', 'replace', 'clear', 'disconnect'])('retries only collapsed axes after scale returns (%s)', async change => {
-  const { page, root, scrollTo } = await createOffsetFixture({
+it.each(['prop', 'method', 'replace', 'clear', 'disconnect', 'half scale'])('retries only collapsed axes after scale returns (%s)', async change => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({
     scrollX: true, mpScrollIntoViewOffset: 20, mpScrollIntoViewAlignment: 'start',
   })
-  let transform = 'matrix(0,0,0,0,0,0)'
+  let x = 0
+  let y = 0
+  root.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100 * x, height: 100 * y }) as DOMRect
+  target.getBoundingClientRect = () => ({
+    left: (250 - root.scrollLeft) * x, top: (150 - root.scrollTop) * y, width: 20 * x, height: 20 * y,
+  }) as DOMRect
   const style = jest.spyOn(page.win, 'getComputedStyle').mockImplementation(node => (
-    node === root ? { transform } : {}
+    node === root ? { transform: `matrix(${x},0,0,${y},0,0)` } : {}
   ) as CSSStyleDeclaration)
   jest.useFakeTimers()
   try {
@@ -489,7 +515,7 @@ it.each(['prop', 'method', 'replace', 'clear', 'disconnect'])('retries only coll
     await Promise.resolve()
     jest.advanceTimersByTime(1050)
     expect(scrollTo).not.toHaveBeenCalled()
-    transform = 'matrix(0,0,0,1,0,0)'
+    y = change === 'half scale' ? 0.5 : 1
     jest.advanceTimersByTime(500)
     expect(scrollTo.mock.calls).toEqual([[{ top: 170, behavior: 'auto' }]])
     root.scrollTop = 300
@@ -497,9 +523,10 @@ it.each(['prop', 'method', 'replace', 'clear', 'disconnect'])('retries only coll
     if (change === 'clear') root.setAttribute('scroll-into-view', '')
     if (change === 'disconnect') page.rootInstance.disconnectedCallback()
     await Promise.resolve()
-    transform = 'none'
+    x = 1
+    y = 1
     jest.advanceTimersByTime(1100)
-    const resume = change === 'prop' || change === 'method'
+    const resume = change === 'prop' || change === 'method' || change === 'half scale'
     expect([root.scrollLeft, root.scrollTop]).toEqual([resume ? 270 : change === 'replace' ? 400 : 0, 300])
     expect(scrollTo).toHaveBeenCalledTimes(resume ? 2 : 1)
     expect(jest.getTimerCount()).toBe(0)

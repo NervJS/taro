@@ -1,6 +1,6 @@
 import './style/index.scss'
 
-import { captureScrollAnchorScope, findScrollAnchor, isFunction, scrollIntoViewWithOffset } from '@tarojs/shared'
+import { captureScrollAnchorScope, findScrollAnchor, isFunction, scrollIntoViewWithOffset, stopNativeScrollAnchor } from '@tarojs/shared'
 import classNames from 'classnames'
 
 import { ScrollElementContext } from '../../contexts/ScrollElementContext'
@@ -16,6 +16,7 @@ type ScrollAxis = 'scrollTop' | 'scrollLeft'
 
 interface PendingScroll {
   target: number
+  anchorKey?: string
   timer?: ReturnType<typeof setTimeout>
   frame?: number
   resume?: VoidFunction
@@ -90,8 +91,13 @@ function ScrollView (props: IProps) {
     delete pendingScrollRef.current[axis]
   }
 
-  const scheduleScroll = (axis: ScrollAxis, target: number | undefined, animated: boolean, delay = 10) => {
-    if (pendingScrollRef.current[axis]?.target === target) return
+  const scheduleScroll = (axis: ScrollAxis, target: number | undefined, animated: boolean, anchorKey?: string) => {
+    const current = pendingScrollRef.current[axis]
+    if (current && current.target === target) {
+      // A controlled write can take ownership without restarting the animation.
+      current.anchorKey = anchorKey
+      return
+    }
     // A return to the current position must still cancel the previous timer or animation.
     cancelScroll(axis)
     const root = container.current as HTMLElement
@@ -99,7 +105,7 @@ function ScrollView (props: IProps) {
     const atTarget = Math.abs(target - root[axis]) < CONTROLLED_SCROLL_EPSILON && root.getClientRects().length > 0
     if (atTarget && !nativeSmoothScrollRef.current) return
 
-    const pending: PendingScroll = { target }
+    const pending: PendingScroll = { target, anchorKey }
     pendingScrollRef.current[axis] = pending
     let animation: { from: number, start: number } | undefined
     const step = () => {
@@ -136,10 +142,10 @@ function ScrollView (props: IProps) {
       // Abort native smooth scrolling and correct any final compositor frame.
       root[axis] = target
       pending.frame = requestAnimationFrame(step)
-    } else if (delay) {
-      pending.timer = setTimeout(step, delay)
-    } else {
+    } else if (anchorKey !== undefined) {
       step()
+    } else {
+      pending.timer = setTimeout(step, 10)
     }
   }
 
@@ -165,13 +171,17 @@ function ScrollView (props: IProps) {
   useEffect(() => {
     const root = container.current as HTMLElement | null
     if (!root) return
-    if (!props.scrollY) cancelScroll('scrollTop')
-    if (!props.scrollX) cancelScroll('scrollLeft')
     const initial = !isInitializedRef.current
     isInitializedRef.current = true
     const id = typeof props.scrollIntoView === 'string' ? props.scrollIntoView : ''
     // Without an offset, only a new anchor ID should interrupt controlled scrolling.
     const key = offset === undefined ? JSON.stringify([id]) : JSON.stringify([id, offset, props.scrollIntoViewAlignment])
+    // Retire old anchor frames before looking up a possibly hidden replacement.
+    for (const axis of ['scrollTop', 'scrollLeft'] as const) {
+      const enabled = axis === 'scrollTop' ? props.scrollY : props.scrollX
+      const owner = pendingScrollRef.current[axis]?.anchorKey
+      if (!enabled || (owner !== undefined && owner !== key)) cancelScroll(axis)
+    }
     if (anchorRetryRef.current?.key !== key) cancelAnchorRetry()
     const pending = anchorRetryRef.current
     const previous = lastAnchorRef.current?.key === key ? lastAnchorRef.current : null
@@ -247,8 +257,8 @@ function ScrollView (props: IProps) {
           behavior,
           animateAxes (left, top) {
             nativeSmoothScrollRef.current = false
-            if (axes.left && left !== undefined) scheduleScroll('scrollLeft', left, true, 0)
-            if (axes.top && top !== undefined) scheduleScroll('scrollTop', top, true, 0)
+            if (axes.left && left !== undefined) scheduleScroll('scrollLeft', left, true, key)
+            if (axes.top && top !== undefined) scheduleScroll('scrollTop', top, true, key)
           },
         })
         if (deferred) {
@@ -270,6 +280,10 @@ function ScrollView (props: IProps) {
       return true
     }
     const hidden = !target.getClientRects().length
+    if (hidden && nativeSmoothScrollRef.current) {
+      stopNativeScrollAnchor(root)
+      nativeSmoothScrollRef.current = false
+    }
     if (!initial && !hidden && applyAnchor(target)) {
       cancelAnchorRetry()
       return
