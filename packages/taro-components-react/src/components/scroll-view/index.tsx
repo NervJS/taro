@@ -1,6 +1,6 @@
 import './style/index.scss'
 
-import { isFunction } from '@tarojs/shared'
+import { isFunction, ScrollController } from '@tarojs/shared'
 import classNames from 'classnames'
 
 import { ScrollElementContext } from '../../contexts/ScrollElementContext'
@@ -8,67 +8,6 @@ import { createForwardRefComponent, throttle } from '../../utils'
 import { useEffect, useRef, useState } from '../../utils/hooks'
 
 import type React from 'react'
-
-function easeOutScroll (from = 0, to = 0, callback) {
-  if (from === to || typeof from !== 'number') {
-    return
-  }
-  const change = to - from
-  const dur = 500
-  const sTime = +new Date()
-  function linear (t, b, c, d) {
-    return (c * t) / d + b
-  }
-  const isLarger = to >= from
-
-  function step () {
-    from = linear(+new Date() - sTime, from, change, dur)
-    if ((isLarger && from >= to) || (!isLarger && to >= from)) {
-      callback(to)
-      return
-    }
-    callback(from)
-    requestAnimationFrame(step)
-  }
-  step()
-}
-
-/** 未开启的滚动轴使用 nearest 避免原生 scrollIntoView 沿该轴滚动整页 */
-function scrollIntoView (
-  id = '',
-  animated = true,
-  scrollX = false,
-  scrollY = false,
-  scrollIntoViewAlignment?: ScrollLogicalPosition
-) {
-  document.querySelector(`#${id}`)?.scrollIntoView({
-    behavior: animated ? 'smooth' : 'auto',
-    block: scrollY ? (scrollIntoViewAlignment || 'center') : 'nearest',
-    inline: scrollX ? (scrollIntoViewAlignment || 'start') : 'nearest'
-  })
-}
-
-function scrollVertical (container, scrollTop, top, isAnimation) {
-  if (isAnimation) {
-    easeOutScroll(scrollTop.current, top, pos => {
-      if (container.current) container.current.scrollTop = pos
-    })
-  } else {
-    if (container.current) container.current.scrollTop = top
-  }
-  scrollTop.current = top
-}
-
-function scrollHorizontal (container, scrollLeft, left, isAnimation) {
-  if (isAnimation) {
-    easeOutScroll(scrollLeft.current, left, pos => {
-      if (container.current) container.current.scrollLeft = pos
-    })
-  } else {
-    if (container.current) container.current.scrollLeft = left
-  }
-  scrollLeft.current = left
-}
 
 interface IProps extends React.HTMLAttributes<HTMLDivElement> {
   scrollX: boolean
@@ -79,6 +18,7 @@ interface IProps extends React.HTMLAttributes<HTMLDivElement> {
   scrollLeft: number
   scrollIntoView?: string
   scrollIntoViewAlignment?: ScrollLogicalPosition
+  scrollIntoViewOffset?: number
   scrollWithAnimation: boolean
   enableBackToTop?: boolean
   forwardedRef?: React.MutableRefObject<HTMLDivElement>
@@ -97,18 +37,25 @@ interface IProps extends React.HTMLAttributes<HTMLDivElement> {
   startOffset?: number
 }
 
-/** H5 等环境下 scrollTop 为整数，与带亚像素的受控值比较时允许该误差，避免反复 set scrollTop 与 scrollIntoView 打架 */
-const CONTROLLED_SCROLL_EPSILON = 0.5
+interface ScrollState {
+  id: string
+  offset?: number
+  alignment?: ScrollLogicalPosition
+  scrollX: boolean
+  scrollY: boolean
+  animated: boolean
+  top?: number
+  left?: number
+  anchor?: ReturnType<ScrollController['capture']>
+}
 
 function ScrollView (props: IProps) {
-  const _scrollTop = useRef<any>(null)
-  const _scrollLeft = useRef<any>(null)
   const container = useRef<any>(null)
   const scrollEndTimerRef = useRef<NodeJS.Timeout | null>(null)
   const isScrollingRef = useRef<boolean>(false)
-  const isInitializedRef = useRef<boolean>(false)
-  /** 与 props.scrollIntoView 比对，同 id 时只走受控 scrollTop，避免与上次锚点反复互顶 */
-  const lastAppliedScrollIntoViewIdRef = useRef<string | null>(null)
+  const controller = useRef<ScrollController | null>(null)
+  const lastScroll = useRef<ScrollState | null>(null)
+  const offset = props.scrollIntoViewOffset ?? undefined
   const [containerHeight, setContainerHeight] = useState(0)
   const onTouchMove = (e) => {
     if (props.stopTouchMovePropagation !== false) {
@@ -116,94 +63,85 @@ function ScrollView (props: IProps) {
     }
   }
 
-  const applyControlledScrollTopLeft = (p: IProps) => {
-    const isAnimation = !!p.scrollWithAnimation
-    const eps = CONTROLLED_SCROLL_EPSILON
-    if (p.scrollY && typeof p.scrollTop === 'number' &&
-        (_scrollTop.current === null || Math.abs(p.scrollTop - _scrollTop.current) >= eps)) {
-      setTimeout(() => scrollVertical(container, _scrollTop, p.scrollTop, isAnimation), 10)
-    }
-    if (p.scrollX && typeof p.scrollLeft === 'number' &&
-        (_scrollLeft.current === null || Math.abs(p.scrollLeft - _scrollLeft.current) >= eps)) {
-      setTimeout(() => scrollHorizontal(container, _scrollLeft, p.scrollLeft, isAnimation), 10)
-    }
-  }
-
-  const handleScroll = (props: IProps, isInit = false) => {
-    if (
-      props.scrollIntoView &&
-      typeof props.scrollIntoView === 'string' &&
-      document &&
-      document.querySelector &&
-      document.querySelector(`#${props.scrollIntoView}`)
-    ) {
-      if (isInit) {
-        setTimeout(
-          () =>
-            scrollIntoView(
-              props.scrollIntoView,
-              props.scrollWithAnimation,
-              !!props.scrollX,
-              !!props.scrollY,
-              props.scrollIntoViewAlignment
-            ),
-          500
-        )
-      } else {
-        scrollIntoView(
-          props.scrollIntoView,
-          props.scrollWithAnimation,
-          !!props.scrollX,
-          !!props.scrollY,
-          props.scrollIntoViewAlignment
-        )
-      }
-    } else {
-      applyControlledScrollTopLeft(props)
-    }
-  }
-
   useEffect(() => {
-    handleScroll(props, true)
-    isInitializedRef.current = true
+    const root = container.current as HTMLElement
+    const scroll = new ScrollController(root, () => ({ ...lastScroll.current!, retryNative: true }))
+    controller.current = scroll
+    return () => {
+      scroll.disconnect()
+      controller.current = null
+      lastScroll.current = null
+    }
   }, [])
 
-  // scrollTop / scrollLeft / scrollIntoView 受控同步（跳过 mount 时的 init effect）
   useEffect(() => {
-    if (!isInitializedRef.current || !container.current) return
+    const scroll = controller.current!
+    const previous = lastScroll.current
+    const id = typeof props.scrollIntoView === 'string' ? props.scrollIntoView : ''
+    const { scrollX, scrollY, scrollIntoViewAlignment: alignment } = props
+    const hidden = !previous && id && !container.current.getClientRects().length
+    // A hidden mount reports zero before it has a measurable scroll position.
+    const next: ScrollState = {
+      id,
+      offset,
+      alignment,
+      scrollX: !!scrollX,
+      scrollY: !!scrollY,
+      animated: props.scrollWithAnimation ?? true,
+      top: props.scrollTop ?? (hidden && scrollY ? 0 : undefined),
+      left: props.scrollLeft ?? (hidden && scrollX ? 0 : undefined),
+    }
+    lastScroll.current = next
+    // Without an offset, only a new ID interrupts controlled scrolling.
+    const same = previous && previous.id === id && previous.offset === offset &&
+      (offset === undefined || previous.alignment === alignment) ? previous.anchor : undefined
+    if (!same) scroll.cancelAnchor()
+    const requested = { top: !!scrollY, left: !!scrollX }
+    const write = (axis: 'top' | 'left') => {
+      const value = props[axis === 'top' ? 'scrollTop' : 'scrollLeft']
+      scroll.write({ [axis]: { value, animated: !!props.scrollWithAnimation } }, true)
+    }
 
-    const sitv = props.scrollIntoView
-    const sitvOk = Boolean(
-      sitv &&
-      typeof sitv === 'string' &&
-      document &&
-      document.querySelector &&
-      document.querySelector(`#${sitv}`)
-    )
-
-    if (sitvOk) {
-      if (sitv !== lastAppliedScrollIntoViewIdRef.current) {
-        scrollIntoView(
-          sitv,
-          props.scrollWithAnimation,
-          !!props.scrollX,
-          !!props.scrollY,
-          props.scrollIntoViewAlignment
-        )
-        lastAppliedScrollIntoViewIdRef.current = typeof sitv === 'string' ? sitv : null
-      } else {
-        applyControlledScrollTopLeft(props)
+    for (const axis of ['top', 'left'] as const) {
+      if (!requested[axis]) {
+        scroll.setAxis(axis, false)
+        continue
       }
-    } else {
-      lastAppliedScrollIntoViewIdRef.current = null
-      applyControlledScrollTopLeft(props)
+      if (!same || !previous) continue
+      const wasEnabled = axis === 'top' ? previous.scrollY : previous.scrollX
+      // A changed coordinate wins even when enabling its axis in the same render.
+      if (next[axis] !== previous[axis] || (!wasEnabled && offset === undefined)) {
+        write(axis)
+        if (Number.isFinite(next[axis])) {
+          requested[axis] = false
+          continue
+        }
+      }
+      // Carry the native destination into a two-axis animation on re-enable.
+      const resume = offset !== undefined && scrollX && scrollY &&
+        (!previous.scrollX || !previous.scrollY) && scroll.needsNativeDestination(axis)
+      requested[axis] = wasEnabled ? !!scroll.deferred?.[axis] || resume : offset !== undefined
+    }
+    if (same) {
+      // Never switch scopes when a pending target moves to another view.
+      next.anchor = same
+      if (requested.top || requested.left) scroll.align(same, { axes: requested })
+      else scroll.resume()
+    } else if (id) {
+      const find = scroll.capture(id)
+      if (scroll.align(find, { initial: !previous, axes: requested })) next.anchor = find
+    }
+    if (!next.anchor) {
+      if (scrollY) write('top')
+      if (scrollX) write('left')
     }
   }, [
     props.scrollTop,
     props.scrollLeft,
     props.scrollIntoView,
     props.scrollIntoViewAlignment,
-    props.scrollWithAnimation,
+    offset,
+    // Animation changes the next scroll, not the current position.
     props.scrollX,
     props.scrollY
   ])
@@ -252,8 +190,6 @@ function ScrollView (props: IProps) {
   const upperAndLowerThrottle = throttle(upperAndLower, 200)
   const _onScroll = e => {
     const { scrollLeft, scrollTop, scrollHeight, scrollWidth } = container.current
-    _scrollLeft.current = scrollLeft
-    _scrollTop.current = scrollTop
     Object.defineProperty(e, 'detail', {
       enumerable: true,
       writable: true,
@@ -323,6 +259,7 @@ function ScrollView (props: IProps) {
     const update = () => {
       if (container.current) {
         setContainerHeight(container.current.clientHeight)
+        controller.current?.resume()
       }
     }
     update()

@@ -136,6 +136,10 @@ export const syncEvent = (
 export const attachProps = (node: HTMLElementWithEvents, newProps: any, oldProps: any = {}) => {
   // some test frameworks don't render DOM elements, so we test here to make sure we are dealing with DOM first
   if (node instanceof Element) {
+    // React already commits the scroll attributes. Keep the native method
+    // callable and let Stencil order offset anchors and coordinates after layout.
+    const stencilScrollProp = (name: string) => node.localName === 'taro-scroll-view-core' &&
+      (name === 'scrollIntoView' || (newProps.scrollIntoViewOffset != null && (name === 'scrollTop' || name === 'scrollLeft')))
     Object.keys(oldProps).forEach((name) => {
       if (['style', 'children', 'ref', 'class', 'className', 'forwardedRef'].includes(name)) {
         return
@@ -150,7 +154,7 @@ export const attachProps = (node: HTMLElementWithEvents, newProps: any, oldProps
             syncEvent(node, eventNameLc)
           }
         } else {
-          (node as any)[name] = null
+          if (!stencilScrollProp(name)) (node as any)[name] = null
           node.removeAttribute(camelToDashCase(name))
         }
       }
@@ -174,7 +178,7 @@ export const attachProps = (node: HTMLElementWithEvents, newProps: any, oldProps
           syncEvent(node, eventNameLc, newProps[name])
         }
       } else {
-        (node as any)[name] = newProps[name]
+        if (!stencilScrollProp(name)) (node as any)[name] = newProps[name]
         const propType = typeof newProps[name]
         if (propType === 'string') {
           node.setAttribute(camelToDashCase(name), newProps[name])
