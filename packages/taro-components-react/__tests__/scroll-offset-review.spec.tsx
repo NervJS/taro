@@ -880,6 +880,87 @@ describe('controlled anchor scrolling', () => {
     expect(position.left).toBeCloseTo(9000)
   })
 
+  it.each([
+    { style: { rotate: 'x 60deg' }, parent: {}, y: 75, height: 10, expected: 150 },
+    { style: { rotate: '1 0 0 60deg' }, parent: {}, y: 75, height: 10, expected: 150 },
+    { style: { transform: 'matrix3d(1,0,0,0,0,0.5,0.866025,0,0,-0.866025,0.5,0,0,0,0,1)' }, parent: {}, y: 75, height: 10, expected: 150 },
+    { style: { transform: 'matrix(1,0,-1,1,0,0)' }, parent: { transform: 'matrix(1,0,1,1,0,0)' }, y: 150, height: 20, expected: 150 },
+    { style: { transform: 'matrix(2,0,0,2,0,0)' }, parent: {}, y: 10000, height: 40, expected: 5000 },
+  ])('maps transformed rects into the scrollport without rounded layout sizes %#', ({ style, parent, y, height, expected }) => {
+    const wrapper = document.createElement('div')
+    const container = document.createElement('div')
+    const target = document.createElement('div')
+    wrapper.appendChild(container)
+    container.appendChild(target)
+    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+      node === container ? style : node === wrapper ? parent : {}
+    ) as CSSStyleDeclaration)
+    Object.defineProperty(container, 'offsetHeight', { value: 100 })
+    container.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100.4 * height / 20 }) as DOMRect
+    target.getBoundingClientRect = () => ({ left: 0, top: y, width: 20, height }) as DOMRect
+    scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: false, scrollY: true, alignment: 'start', behavior: 'auto' })
+    expect(scrollTo.mock.calls[0][0].top).toBeCloseTo(expected)
+  })
+
+  it.each(['flat', 'preserve-3d', 'same element'])('projects depth only at the flattening boundary (%s)', mode => {
+    const parent = document.createElement('div')
+    const container = document.createElement('div')
+    parent.appendChild(container)
+    const target = document.createElement('div')
+    const tilt = 'matrix3d(1,0,0,0,0,0.5,-0.8660254,0,0,0.8660254,0.5,0,0,0,0,1)'
+    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+      node === container ? { transform: tilt, rotate: mode === 'same element' ? 'x 60deg' : 'none' }
+        : node === parent && mode !== 'same element' ? { transformStyle: mode, rotate: 'x 60deg' } : {}
+    ) as CSSStyleDeclaration)
+    target.getBoundingClientRect = () => ({ top: mode === 'flat' ? 37.5 : 150, height: 20 }) as DOMRect
+    scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: false, scrollY: true, alignment: 'start', behavior: 'auto' })
+    expect(scrollTo.mock.calls[0][0].top).toBeCloseTo(150)
+  })
+
+  it('uses the visible axis after skewing a horizontally collapsed scrollport', () => {
+    const container = document.createElement('div')
+    const target = document.createElement('div')
+    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+      node === container ? { transform: 'matrix(0,0,1,1,0,0)' } : {}
+    ) as CSSStyleDeclaration)
+    container.getBoundingClientRect = () => ({ left: 0, top: 0, width: 100, height: 100 }) as DOMRect
+    target.getBoundingClientRect = () => ({ left: 150, top: 150, width: 20, height: 20 }) as DOMRect
+    Object.defineProperty(container, 'offsetHeight', { value: 100 })
+    Object.defineProperty(target, 'offsetHeight', { value: 20 })
+    const retry = scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: true, scrollY: true, alignment: 'start', behavior: 'auto' })
+    expect(retry).toEqual({ left: true, top: false })
+    expect(scrollTo).toHaveBeenCalledWith({ top: 150, behavior: 'auto' })
+  })
+
+  it.each(['resume', 'replace', 'clear', 'unmount'])('keeps a collapsed axis pending until %s', change => {
+    let scale = '1 0'
+    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+      node.id === 'port' ? { scale } : {}
+    ) as CSSStyleDeclaration)
+    const view = (id: string, top?: number) => (
+      <ScrollView id='port' scrollX scrollY scrollIntoView={id} scrollIntoViewOffset={10}
+        scrollIntoViewAlignment='start' scrollWithAnimation={false} scrollTop={top}>
+        <div id='anchor' />
+      </ScrollView>
+    )
+    const { rerender, unmount, container } = render(view('anchor'))
+    jest.advanceTimersByTime(1100)
+    expect(scrollTo.mock.calls).toEqual([[{ left: 10, behavior: 'auto' }]])
+    if (change === 'replace') rerender(view('anchor', 400))
+    if (change === 'clear') rerender(view(''))
+    if (change === 'unmount') unmount()
+    scale = '1'
+    jest.advanceTimersByTime(1200)
+    if (change === 'resume') {
+      expect(scrollTo).toHaveBeenCalledTimes(2)
+      expect(scrollTo).toHaveBeenLastCalledWith({ top: 160, behavior: 'auto' })
+    } else {
+      expect(scrollTo).toHaveBeenCalledTimes(1)
+      if (change === 'replace') expect(container.firstElementChild!.scrollTop).toBe(400)
+    }
+    expect(jest.getTimerCount()).toBe(0)
+  })
+
   it('converges nearest alignment in scaled containers and bypasses instance overrides', () => {
     const container = document.createElement('div')
     const target = document.createElement('div')

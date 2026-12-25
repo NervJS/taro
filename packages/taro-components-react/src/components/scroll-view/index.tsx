@@ -235,7 +235,7 @@ function ScrollView (props: IProps) {
       // Native scrollIntoView can also move an axis superseded by a newer coordinate.
       const partial = (scrollY && !axes.top) || (scrollX && !axes.left)
       if (offset !== undefined || (partial && root.contains(element))) {
-        scrollIntoViewWithOffset(root, element, {
+        const deferred = scrollIntoViewWithOffset(root, element, {
           // Keep two-axis animations independently cancellable, without restarting
           // an ongoing controlled animation when retrying the other axis.
           top: axes.top ? undefined : root.scrollTop,
@@ -247,10 +247,17 @@ function ScrollView (props: IProps) {
           behavior,
           animateAxes (left, top) {
             nativeSmoothScrollRef.current = false
-            if (axes.left) scheduleScroll('scrollLeft', left, true, 0)
-            if (axes.top) scheduleScroll('scrollTop', top, true, 0)
+            if (axes.left && left !== undefined) scheduleScroll('scrollLeft', left, true, 0)
+            if (axes.top && top !== undefined) scheduleScroll('scrollTop', top, true, 0)
           },
         })
+        if (deferred) {
+          // Keep only unmeasurable axes in this retry's closure.
+          nativeSmoothScrollRef.current = false
+          Object.assign(axes, deferred)
+          lastAnchorRef.current = { ...anchor, deferred: axes }
+          return false
+        }
       } else {
         // 未开启的滚动轴使用 nearest 避免原生 scrollIntoView 沿该轴滚动整页
         element.scrollIntoView({
@@ -260,11 +267,11 @@ function ScrollView (props: IProps) {
         })
       }
       lastAnchorRef.current = anchor
+      return true
     }
     const hidden = !target.getClientRects().length
-    if (!initial && !hidden) {
+    if (!initial && !hidden && applyAnchor(target)) {
       cancelAnchorRetry()
-      applyAnchor(target)
       return
     }
     // Preserve the immediate native mount attempt and its delayed layout check.
@@ -278,8 +285,7 @@ function ScrollView (props: IProps) {
       const current = findTarget()
       if (!root.isConnected || !current?.isConnected || !matchesScope(current)) return finishAnchor()
       if (!current.getClientRects().length) return
-      cancelAnchorRetry()
-      applyAnchor(current)
+      if (applyAnchor(current)) cancelAnchorRetry()
     }
     if (pending) {
       pending.retry = retry

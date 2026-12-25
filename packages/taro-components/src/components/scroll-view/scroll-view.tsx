@@ -10,6 +10,7 @@ interface ScrollCoordinate {
   value: number
   animated?: boolean
   duration?: number
+  anchor?: AnchorRequest
 }
 
 interface ScrollCoordinates {
@@ -17,15 +18,16 @@ interface ScrollCoordinates {
   top?: ScrollCoordinate
 }
 
-interface PendingAnchor extends ScrollCoordinates {
+interface AnchorRequest {
   selector: string
-  beforeAnchor?: ScrollCoordinates
   matchesScope: (node: HTMLElement) => boolean
 }
 
-interface DeferredAnchor {
-  selector: string
-  matchesScope: (node: HTMLElement) => boolean
+interface PendingAnchor extends ScrollCoordinates, AnchorRequest {
+  beforeAnchor?: ScrollCoordinates
+}
+
+interface DeferredAnchor extends AnchorRequest {
   scrollX: boolean
   scrollY: boolean
 }
@@ -69,6 +71,7 @@ function easeOutScroll (from: number, to: number, duration: number, callback: (v
 export class ScrollView implements ComponentInterface {
   // An imperative anchor can override the prop for this batch only.
   private pendingAnchor?: PendingAnchor
+  private animatedAnchor?: AnchorRequest
   // The scrollport and its target can regain layout independently.
   private deferredAnchor?: DeferredAnchor
   private deferredCoordinates?: ScrollCoordinates
@@ -206,10 +209,15 @@ export class ScrollView implements ComponentInterface {
     return pending
   }
 
-  private scheduleAnchorUpdate () {
+  private clearAnchor () {
+    this.animatedAnchor = undefined
     this.deferredAnchor = undefined
     this.syncLayoutRetry()
     this.renderCoordinates = undefined
+  }
+
+  private scheduleAnchorUpdate () {
+    this.clearAnchor()
     if (!this.pendingAnchor) Promise.resolve().then(() => this.flushAnchorUpdate())
     this.pendingAnchor = this.createPendingAnchor()
   }
@@ -327,15 +335,20 @@ export class ScrollView implements ComponentInterface {
   }
 
   private applyScrollCoordinate (axis: 'scrollTop' | 'scrollLeft', coordinate: ScrollCoordinate, isCurrent: () => boolean) {
-    const { value, animated = this.animated, duration = 500 } = coordinate
+    const { value, animated = this.animated, duration = 500, anchor } = coordinate
     const from = this.el[axis]
     const canWriteFrame = () => {
-      if (!isCurrent() || !this.el.isConnected) return false
+      if (!isCurrent() || !this.el.isConnected || (anchor && anchor !== this.animatedAnchor)) return false
       if (this.el.getClientRects?.().length !== 0) return true
-      // Layout disappeared mid-animation. Resume from the actual position
-      // with this axis's destination and options once the scrollport returns.
-      this.deferredCoordinates ??= {}
-      this.deferredCoordinates[axis === 'scrollTop' ? 'top' : 'left'] = coordinate
+      // Remeasure an anchor when layout returns. A coordinate command has
+      // its own destination and must survive cancellation of the anchor.
+      if (anchor) {
+        this.deferredAnchor ??= { ...anchor, scrollX: false, scrollY: false }
+        this.deferredAnchor[axis === 'scrollTop' ? 'scrollY' : 'scrollX'] = true
+      } else {
+        this.deferredCoordinates ??= {}
+        this.deferredCoordinates[axis === 'scrollTop' ? 'top' : 'left'] = coordinate
+      }
       this.syncLayoutRetry()
       return false
     }
@@ -373,12 +386,10 @@ export class ScrollView implements ComponentInterface {
     this.verticalScrollVersion++
     this.horizontalScrollVersion++
     this.nativeSmoothScroll = false
-    this.renderCoordinates = undefined
     this.scrollAxesChanged = false
     this.pendingAnchor = undefined
-    this.deferredAnchor = undefined
     this.deferredCoordinates = undefined
-    this.syncLayoutRetry()
+    this.clearAnchor()
   }
 
   private retryLayout () {
@@ -391,17 +402,26 @@ export class ScrollView implements ComponentInterface {
     const valid = target && deferred.matchesScope(target)
     if (valid && target.getClientRects?.().length === 0) return
     this.deferredAnchor = undefined
-    this.syncLayoutRetry()
     if (valid && this.mpScrollIntoViewOffset != null) {
       this.scrollToOffsetAnchor(target, this.mpScrollIntoViewOffset, {}, deferred.scrollX, deferred.scrollY)
     }
+    this.syncLayoutRetry()
   }
 
   private alignOffsetAnchor (target: HTMLElement, offset: number, coordinates: ScrollCoordinates = {}, beforeAnchor?: ScrollCoordinates) {
+    this.animatedAnchor = undefined
     if (target.getClientRects?.().length !== 0) {
+      const earlier = this.deferredCoordinates
       this.deferredCoordinates = undefined
       this.syncLayoutRetry()
-      return this.scrollToOffsetAnchor(target, offset, coordinates)
+      const deferred = this.scrollToOffsetAnchor(target, offset, coordinates)
+      if (deferred && (beforeAnchor || earlier)) {
+        this.writeCoordinates({
+          left: deferred.left ? beforeAnchor?.left ?? earlier?.left : undefined,
+          top: deferred.top ? beforeAnchor?.top ?? earlier?.top : undefined,
+        })
+      }
+      return
     }
     // Earlier writes are a fallback while hidden. Later writes supersede the anchor.
     this.deferredAnchor = {
@@ -430,10 +450,9 @@ export class ScrollView implements ComponentInterface {
     scrollX = this.scrollX, scrollY = this.scrollY
   ) {
     const { left, top } = coordinates
-    if (scrollY) this.verticalScrollVersion++
-    if (scrollX) this.horizontalScrollVersion++
+    let animatedAxes = false
     this.nativeSmoothScroll = !!(this.animated || left?.animated || top?.animated)
-    scrollIntoViewWithOffset(this.el, target, {
+    const deferred = scrollIntoViewWithOffset(this.el, target, {
       left: scrollX ? left?.value : this.el.scrollLeft,
       top: scrollY ? top?.value : this.el.scrollTop,
       offset: Number.isFinite(offset) ? offset : 0,
@@ -442,13 +461,33 @@ export class ScrollView implements ComponentInterface {
       alignment: this.mpScrollIntoViewAlignment,
       behavior: this.nativeSmoothScroll ? 'smooth' : 'auto',
       animateAxes: (x, y) => {
+        animatedAxes = true
         this.nativeSmoothScroll = false
+        this.animatedAnchor ??= { selector: target.id, matchesScope: captureScrollAnchorScope(this.el, target) }
+        const anchor = this.animatedAnchor
         this.applyScrollCoordinates({
-          left: scrollX ? left ?? { value: x } : undefined,
-          top: scrollY ? top ?? { value: y } : undefined,
+          left: scrollX && x !== undefined ? left ?? { value: x, anchor } : undefined,
+          top: scrollY && y !== undefined ? top ?? { value: y, anchor } : undefined,
         })
       },
     })
+    // Custom animations already invalidate their own axes in writeCoordinates.
+    // A measurement retry must not interrupt an independent fallback animation.
+    if (!animatedAxes) {
+      if (scrollY && !deferred?.top) this.verticalScrollVersion++
+      if (scrollX && !deferred?.left) this.horizontalScrollVersion++
+    }
+    if (deferred) {
+      this.nativeSmoothScroll = false
+      this.deferredAnchor = {
+        selector: target.id,
+        matchesScope: captureScrollAnchorScope(this.el, target),
+        scrollX: deferred.left,
+        scrollY: deferred.top,
+      }
+      this.syncLayoutRetry()
+    }
+    return deferred
   }
 
   @Method()
@@ -456,9 +495,7 @@ export class ScrollView implements ComponentInterface {
     if (typeof selector !== 'string') return
     const target = this.findAnchorTarget(selector)
     if (!target) return
-    this.deferredAnchor = undefined
-    this.syncLayoutRetry()
-    this.renderCoordinates = undefined
+    this.clearAnchor()
     if (this.pendingAnchor) {
       this.pendingAnchor = this.createPendingAnchor(selector, target)
       return

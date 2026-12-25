@@ -152,6 +152,37 @@ it.each(['resume', 'replace', 'disable'])('stops both frames while hidden and re
   }
 })
 
+it.each(['before', 'after'])('cancels only anchor frames when clearing the request %s it pauses', async timing => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    scrollX: true, animated: true, mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  jest.useFakeTimers()
+  const frames = mockScrollFrames()
+  root.getClientRects = () => ({ length: root.hidden ? 0 : 1 } as DOMRectList)
+  try {
+    root.setAttribute('scroll-into-view', 'anchor')
+    await Promise.resolve()
+    frames.advance(1100)
+    expect([root.scrollLeft, root.scrollTop]).toEqual([50, 30])
+    root.hidden = true
+    if (timing === 'after') frames.advance(1200)
+    root.setAttribute('scroll-into-view', '')
+    await page.rootInstance.mpScrollToMethod({ top: 400 })
+    await Promise.resolve()
+    frames.advance(1300)
+    root.hidden = false
+    jest.advanceTimersByTime(550)
+    frames.advance(1900)
+    expect([root.scrollLeft, root.scrollTop]).toEqual([50, 400])
+    expect(jest.getTimerCount()).toBe(0)
+  } finally {
+    page.rootInstance.disconnectedCallback()
+    frames.restore()
+    jest.useRealTimers()
+    scrollTo.mockRestore()
+  }
+})
+
 it('invalidates both animated axes even when reconnected before the next frame', async () => {
   const { page, root, scrollTo } = await createOffsetFixture({
     scrollX: true, animated: true, mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
@@ -416,6 +447,66 @@ it.each([
     await page.waitForChanges()
     expect([root.scrollLeft, root.scrollTop]).toEqual([left, top])
   } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it('preserves a queued fallback when an imperative anchor has one collapsed axis', async () => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  const style = jest.spyOn(page.win, 'getComputedStyle').mockImplementation(node => (
+    node === root ? { scale: '1 0' } : {}
+  ) as CSSStyleDeclaration)
+  try {
+    root.setAttribute('scroll-x', 'true')
+    await page.rootInstance.mpScrollToMethod({ left: 120, top: 400 })
+    await page.rootInstance.mpScrollIntoViewMethod('anchor')
+    await page.waitForChanges()
+    expect([root.scrollLeft, root.scrollTop]).toEqual([250, 400])
+    root.setAttribute('scroll-into-view', '')
+    await page.waitForChanges()
+    expect([root.scrollLeft, root.scrollTop]).toEqual([250, 400])
+  } finally {
+    page.rootInstance.disconnectedCallback()
+    style.mockRestore()
+    scrollTo.mockRestore()
+  }
+})
+
+it.each(['prop', 'method', 'replace', 'clear', 'disconnect'])('retries only collapsed axes after scale returns (%s)', async change => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    scrollX: true, mpScrollIntoViewOffset: 20, mpScrollIntoViewAlignment: 'start',
+  })
+  let transform = 'matrix(0,0,0,0,0,0)'
+  const style = jest.spyOn(page.win, 'getComputedStyle').mockImplementation(node => (
+    node === root ? { transform } : {}
+  ) as CSSStyleDeclaration)
+  jest.useFakeTimers()
+  try {
+    if (change === 'method') await page.rootInstance.mpScrollIntoViewMethod('anchor')
+    else root.setAttribute('scroll-into-view', 'anchor')
+    await Promise.resolve()
+    jest.advanceTimersByTime(1050)
+    expect(scrollTo).not.toHaveBeenCalled()
+    transform = 'matrix(0,0,0,1,0,0)'
+    jest.advanceTimersByTime(500)
+    expect(scrollTo.mock.calls).toEqual([[{ top: 170, behavior: 'auto' }]])
+    root.scrollTop = 300
+    if (change === 'replace') root.setAttribute('scroll-left', '400')
+    if (change === 'clear') root.setAttribute('scroll-into-view', '')
+    if (change === 'disconnect') page.rootInstance.disconnectedCallback()
+    await Promise.resolve()
+    transform = 'none'
+    jest.advanceTimersByTime(1100)
+    const resume = change === 'prop' || change === 'method'
+    expect([root.scrollLeft, root.scrollTop]).toEqual([resume ? 270 : change === 'replace' ? 400 : 0, 300])
+    expect(scrollTo).toHaveBeenCalledTimes(resume ? 2 : 1)
+    expect(jest.getTimerCount()).toBe(0)
+  } finally {
+    page.rootInstance.disconnectedCallback()
+    jest.useRealTimers()
+    style.mockRestore()
     scrollTo.mockRestore()
   }
 })

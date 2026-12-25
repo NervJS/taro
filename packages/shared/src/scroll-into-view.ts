@@ -17,43 +17,113 @@ export function captureScrollAnchorScope (container: HTMLElement, target?: HTMLE
   return (node: HTMLElement) => container.contains(node) === local && owner(node) === originalOwner
 }
 
-// Rects include ancestor transforms. Using rounded layout dimensions to infer
-// the scale would amplify subpixel rounding over long scroll distances.
-function scrollScale (container: HTMLElement, outer: DOMRect, css?: CSSStyleDeclaration) {
+// Computed transforms are serialized as matrix() or matrix3d(), including on
+// WebViews without DOMMatrix. Translation cancels between the two rects.
+function scrollTransform (container: HTMLElement, css?: CSSStyleDeclaration) {
   const view = container.ownerDocument.defaultView
-  if (!view) return { x: 1, y: 1 }
-  let x = 1
-  let y = 1
+  type Vector = [number, number, number]
+  const horizontal: Vector = [1, 0, 0]
+  const vertical: Vector = [0, 1, 0]
+
+  // Prepend each ancestor in CSS order. Taking column lengths before this
+  // multiplication loses the direction of rotations and cancelling skews.
+  function prepend (colX: Vector, colY: Vector, colZ: Vector = [0, 0, 1]) {
+    for (const axis of [horizontal, vertical]) {
+      const [x, y, z] = axis
+      for (let i = 0; i < 3; i++) axis[i] = colX[i] * x + colY[i] * y + colZ[i] * z
+    }
+  }
+
   let node: Element | null = container
   while (node) {
-    const style = node === container ? css : view.getComputedStyle(node)
+    const style = node === container ? css : view?.getComputedStyle(node)
+    if (style?.transformStyle !== 'preserve-3d') {
+      horizontal[2] = 0
+      vertical[2] = 0
+    }
+    const transform = style?.transform
+    if (transform?.startsWith('matrix')) {
+      const m = transform.slice(transform.indexOf('(') + 1, -1).split(',').map(Number)
+      if (m.length === 16) prepend([m[0], m[1], m[2]], [m[4], m[5], m[6]], [m[8], m[9], m[10]])
+      if (m.length === 6) prepend([m[0], m[1], 0], [m[2], m[3], 0])
+    }
     const zoom = Number.parseFloat(style?.getPropertyValue?.('zoom') || '') || 1
-    x *= zoom
-    y *= zoom
     if (style?.scale && style.scale !== 'none') {
-      const [sx, sy = sx] = style.scale.split(' ').map(Number)
-      x *= Math.abs(sx)
-      y *= Math.abs(sy)
+      const [sx, sy = sx, sz = 1] = style.scale.split(' ').map(Number)
+      prepend([sx * zoom, 0, 0], [0, sy * zoom, 0], [0, 0, sz])
+    } else if (zoom !== 1) {
+      prepend([zoom, 0, 0], [0, zoom, 0])
     }
-    if (style?.transform && style.transform !== 'none') {
-      if (!view.DOMMatrixReadOnly) {
-        // Only fall back to the size ratio for transformed legacy WebViews.
-        return {
-          x: container.offsetWidth ? outer.width / container.offsetWidth : 1,
-          y: container.offsetHeight ? outer.height / container.offsetHeight : 1,
-        }
+    if (style?.rotate && style.rotate !== 'none') {
+      // Computed rotate is an optional axis (keyword or vector) and degrees.
+      const parts = style.rotate.split(' ')
+      const angle = Number.parseFloat(parts.pop()!) * Math.PI / 180
+      const axis = parts.length === 3 ? parts.map(Number)
+        : parts[0] === 'x' ? [1, 0, 0] : parts[0] === 'y' ? [0, 1, 0] : [0, 0, 1]
+      const length = Math.hypot(...axis)
+      if (length) {
+        const [x, y, z] = axis.map(n => n / length)
+        const cos = Math.cos(angle)
+        const sin = Math.sin(angle)
+        const k = 1 - cos
+        // Axis-angle rotation, with depth retained for preserve-3d ancestors.
+        prepend(
+          [cos + x * x * k, x * y * k + z * sin, x * z * k - y * sin],
+          [x * y * k - z * sin, cos + y * y * k, y * z * k + x * sin],
+          [x * z * k + y * sin, y * z * k - x * sin, cos + z * z * k]
+        )
       }
-      const { a, b, c, d } = new view.DOMMatrixReadOnly(style.transform)
-      x *= Math.hypot(a, b)
-      y *= Math.hypot(c, d)
     }
-    // Follow the rendered tree across slots and shadow boundaries.
-    node = node.assignedSlot || node.parentElement || (node.parentNode as ShadowRoot)?.host
+    const parent: ParentNode | null = node.parentNode
+    node = node.assignedSlot || node.parentElement || (parent?.nodeType === 11 ? (parent as ShadowRoot).host : null)
   }
-  return { x, y }
+  return { a: horizontal[0], b: horizontal[1], c: vertical[0], d: vertical[1] }
 }
 
-/** Scroll only the supplied container, applying an offset to the aligned target position. */
+function localAnchorRect (container: HTMLElement, target: HTMLElement, css?: CSSStyleDeclaration) {
+  const outer = container.getBoundingClientRect()
+  const inner = target.getBoundingClientRect()
+  const { a, b, c, d } = scrollTransform(container, css)
+  if (!b && !c) {
+    // A collapsed axis has a client rect but no usable screen distance.
+    return {
+      left: Math.abs(a) > Number.EPSILON ? (a > 0 ? inner.left - outer.left : inner.right - outer.right) / a : undefined,
+      top: Math.abs(d) > Number.EPSILON ? (d > 0 ? inner.top - outer.top : inner.bottom - outer.bottom) / d : undefined,
+      width: a ? inner.width / Math.abs(a) : 0,
+      height: d ? inner.height / Math.abs(d) : 0,
+    }
+  }
+
+  // An axis-aligned bounding box keeps the projected center even when its
+  // corners are rotated. Invert the center displacement in scrollport space.
+  const dx = inner.left - outer.left + (inner.width - outer.width) / 2
+  const dy = inner.top - outer.top + (inner.height - outer.height) / 2
+  const det = a * d - b * c
+  const width = target.offsetWidth
+  const height = target.offsetHeight
+  // If exactly one projected axis vanishes, the other is still measurable.
+  const x = a * a + b * b
+  const y = c * c + d * d
+  const collapsedX = x <= Number.EPSILON ** 2
+  const collapsedY = y <= Number.EPSILON ** 2
+  let left: number | undefined
+  let top: number | undefined
+  if (collapsedX || collapsedY) {
+    if (!collapsedX) left = (a * dx + b * dy) / x
+    if (!collapsedY) top = (c * dx + d * dy) / y
+  } else if (Math.abs(det) > Number.EPSILON * Math.sqrt(x * y)) {
+    left = (d * dx - c * dy) / det
+    top = (a * dy - b * dx) / det
+  }
+  return {
+    left: left === undefined ? undefined : left + (container.offsetWidth - width) / 2,
+    top: top === undefined ? undefined : top + (container.offsetHeight - height) / 2,
+    width,
+    height,
+  }
+}
+
+/** Scroll only the supplied container. Return the axes that need a new measurement after layout recovers. */
 export function scrollIntoViewWithOffset (
   container: HTMLElement,
   target: HTMLElement,
@@ -64,16 +134,14 @@ export function scrollIntoViewWithOffset (
     // A later controlled coordinate can replace either axis of the anchor.
     top?: number
     left?: number
-    animateAxes?: (left: number, top: number) => void
+    animateAxes?: (left: number | undefined, top: number | undefined) => void
     alignment?: ScrollLogicalPosition
     behavior: ScrollBehavior
   }
 ) {
   const { offset, scrollX, scrollY, alignment, behavior } = options
-  const outer = container.getBoundingClientRect()
-  const inner = target.getBoundingClientRect()
   const css = container.ownerDocument.defaultView?.getComputedStyle(container)
-  const { x: scaleX, y: scaleY } = scrollScale(container, outer, css)
+  const rect = localAnchorRect(container, target, css)
 
   function delta (start: number, size: number, extent: number, align: ScrollLogicalPosition) {
     if (align === 'center') return start - (extent - size) / 2
@@ -112,17 +180,21 @@ export function scrollIntoViewWithOffset (
   const targetStyle = container.ownerDocument.defaultView?.getComputedStyle(target)
   const margin = (value?: string) => Number.parseFloat(value || '') || 0
   const position: ScrollToOptions = { behavior }
-  if (scrollY) {
+  if (scrollY && options.top !== undefined) {
+    position.top = options.top
+  } else if (scrollY && rect.top !== undefined) {
     const top = scrollPadding(css?.scrollPaddingTop, container.clientHeight)
     const bottom = scrollPadding(css?.scrollPaddingBottom, container.clientHeight)
     const marginStart = margin(targetStyle?.scrollMarginTop)
     const marginEnd = margin(targetStyle?.scrollMarginBottom)
-    position.top = options.top ?? container.scrollTop + delta(
-      (inner.top - outer.top) / (scaleY || 1) - container.clientTop - top - marginStart + offset,
-      inner.height / (scaleY || 1) + marginStart + marginEnd, Math.max(0, container.clientHeight - top - bottom), alignment || 'center'
+    position.top = container.scrollTop + delta(
+      rect.top - container.clientTop - top - marginStart + offset,
+      rect.height + marginStart + marginEnd, Math.max(0, container.clientHeight - top - bottom), alignment || 'center'
     )
   }
-  if (scrollX) {
+  if (scrollX && options.left !== undefined) {
+    position.left = options.left
+  } else if (scrollX && rect.left !== undefined) {
     let inline = alignment || 'start'
     const rtl = (inline === 'start' || inline === 'end') &&
       css?.direction === 'rtl'
@@ -131,21 +203,25 @@ export function scrollIntoViewWithOffset (
     const right = scrollPadding(css?.scrollPaddingRight, container.clientWidth)
     const marginStart = margin(targetStyle?.scrollMarginLeft)
     const marginEnd = margin(targetStyle?.scrollMarginRight)
-    position.left = options.left ?? container.scrollLeft + delta(
-      (inner.left - outer.left) / (scaleX || 1) - container.clientLeft - left - marginStart + offset,
-      inner.width / (scaleX || 1) + marginStart + marginEnd, Math.max(0, container.clientWidth - left - right), inline
+    position.left = container.scrollLeft + delta(
+      rect.left - container.clientLeft - left - marginStart + offset,
+      rect.width + marginStart + marginEnd, Math.max(0, container.clientWidth - left - right), inline
     )
   }
   // Writing either coordinate cancels a native smooth scroll on both axes.
   // Use the component's independently cancellable animations for two-axis moves.
   const { left, top } = position
-  if (behavior === 'smooth' && options.animateAxes && left !== undefined && top !== undefined &&
-      (left !== container.scrollLeft || top !== container.scrollTop)) {
+  const pending = { left: scrollX && left === undefined, top: scrollY && top === undefined }
+  const deferred = pending.left || pending.top ? pending : undefined
+  if (left === undefined && top === undefined) return deferred
+  if (behavior === 'smooth' && options.animateAxes && scrollX && scrollY &&
+      (deferred || left !== container.scrollLeft || top !== container.scrollTop)) {
     options.animateAxes(left, top)
-    return
+    return deferred
   }
   // SelectorQuery can replace the instance method with the mini-program adapter.
   const nativeScrollTo = container.ownerDocument.defaultView?.HTMLElement.prototype.scrollTo
   if (nativeScrollTo) nativeScrollTo.call(container, position)
   else container.scrollTo(position)
+  return deferred
 }
