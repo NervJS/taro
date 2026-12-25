@@ -149,7 +149,7 @@ declare module '../../index' {
       success?: (result: SuccessCallbackResult) => void
     }
     interface SuccessCallbackResult extends TaroGeneral.CallbackResult {
-      /** 文件保存时的时间戳，从1970/01/01 08:00:00 到该时刻的秒数 */
+      /** 文件保存时的时间戳，从1970/01/01 08:00:00 到该时刻的秒数。H5 返回文件的原始创建时间，覆盖保存时保持不变 */
       createTime: number
       /** 文件大小，单位 B */
       size: number
@@ -1433,7 +1433,7 @@ declare module '../../index' {
     getSavedFileList(option?: getSavedFileList.Option): Promise<getSavedFileList.SuccessCallbackResult>
 
     /** 获取本地文件的文件信息。此接口只能用于获取已保存到本地的文件，若需要获取临时文件信息，请使用 [Taro.getFileInfo](/docs/apis/files/getFileInfo) 接口。
-     * @supported weapp, alipay, swan, jd, qq, rn
+     * @supported h5, weapp, alipay, swan, jd, qq, rn
      * @example
      * ```tsx
      * Taro.getSavedFileInfo({
@@ -1465,7 +1465,7 @@ declare module '../../index' {
     getFileInfo(option: getFileInfo.Option): Promise<getFileInfo.SuccessCallbackResult | getFileInfo.FailCallbackResult>
 
     /** 获取全局唯一的文件管理器
-     * @supported weapp, alipay, swan, jd, qq, tt, harmony_hybrid, harmony
+     * @supported h5, weapp, alipay, swan, jd, qq, tt, harmony_hybrid, harmony
      * @see https://developers.weixin.qq.com/miniprogram/dev/api/file/wx.getFileSystemManager.html
      */
     getFileSystemManager(): FileSystemManager
