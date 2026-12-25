@@ -1,0 +1,26 @@
+packages/taro-webpack5-runner/tests/runtime-manifest.spec.ts
+  s_0fdfcd730b686f::t_07c0b43ffea197 772-801
+packages/taro-webpack5-runner/src/shared-runtime/build-shared-runtime.ts
+  s_0fdfcd730b686f::t_af171a4f90b535 348-377,417-435,446,453,455-480,493,504-505,511,516-533,535-549,551-555,585-593,707
+packages/taro-runner-utils/src/bundler/asyncSubPackagePlugin.ts
+  s_0fdfcd730b686f::t_0d571553cc4186 2293-2308,2321,2358,2535-2538,2541,2547-2549
+  s_0fdfcd730b686f::t_8ee0e06ddbe440 2550-2552
+packages/taro-webpack5-runner/tests/async-subpackage-file-rules-compile.spec.ts
+  s_0fdfcd730b686f::t_07c0b43ffea197 3399-3438
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "647f6549621542e763e494283a2b917328a2835d",
+  "prompts": {},
+  "sessions": {
+    "s_0fdfcd730b686f": {
+      "agent_id": {
+        "tool": "codex",
+        "id": "01a2ac4b-7f1f-7b73-9aef-e1d42f80e538",
+        "model": "DeepSeek-V4.1-Flash-1214-Local-joybuilder"
+      },
+      "human_author": "sammyfeng <sammyfeng0530@outlook.com>"
+    }
+  }
+}
