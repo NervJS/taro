@@ -39,8 +39,8 @@
   "devDependencies": {
     "@rollup/plugin-typescript": "^12.1.2",
     "@vue/runtime-core": "^3.4.23",
-    "lodash": "^4.17.21",
-    "rollup": "^4.37.0",
+    "lodash": "^4.18.0",
+    "rollup": "^4.59.0",
     "rollup-plugin-dts": "^6.2.1"
   }
 }
