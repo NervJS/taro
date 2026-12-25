@@ -61,7 +61,7 @@
     "validate-npm-package-name": "^5.0.0"
   },
   "devDependencies": {
-    "@babel/types": "^7.24.0",
+    "@babel/types": "^7.27.0",
     "@tarojs/plugin-platform-h5": "workspace:*",
     "@tarojs/plugin-platform-weapp": "workspace:*",
     "@tarojs/taro": "workspace:*",
