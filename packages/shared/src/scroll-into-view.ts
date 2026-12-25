@@ -32,6 +32,10 @@ function composedParent (node: Element): Element | null {
   return node.assignedSlot || node.parentElement || (parent?.nodeType === 11 ? (parent as ShadowRoot).host : null)
 }
 
+function transformMatrix (transform?: string) {
+  if (transform?.startsWith('matrix')) return transform.slice(transform.indexOf('(') + 1, -1).split(',').map(Number)
+}
+
 // Computed transforms are serialized as matrix() or matrix3d(), including on
 // WebViews without DOMMatrix. Translation cancels between the two rects.
 function scrollTransform (
@@ -65,9 +69,8 @@ function scrollTransform (
       horizontal[2] = 0
       vertical[2] = 0
     }
-    const transform = style?.transform
-    if (transform?.startsWith('matrix')) {
-      const m = transform.slice(transform.indexOf('(') + 1, -1).split(',').map(Number)
+    const m = transformMatrix(style?.transform)
+    if (m) {
       if (m.length === 16) {
         if (m[3] || m[7] || m[11] || m[15] !== 1) perspective = true
         prepend([m[0], m[1], m[2]], [m[4], m[5], m[6]], [m[8], m[9], m[10]])
@@ -134,14 +137,21 @@ function measureInScrollport (container: HTMLElement, target: Element) {
   const view = container.ownerDocument.defaultView
   if (!view?.KeyframeEffect || !view.Animation) return
   const effects: Animation[] = []
+  const ancestors: Array<{ node: Element, left: number, top: number }> = []
   try {
     for (let node: Element | null = container; node; node = composedParent(node)) {
+      if (node !== container) ancestors.push({ node, left: node.scrollLeft, top: node.scrollTop })
       const style = view.getComputedStyle(node)
       const projection = node !== container && style.perspective && style.perspective !== 'none'
-      if (!projection && [style.transform, style.rotate, style.scale].every(value => !value || value === 'none')) continue
+      // Keep translations and positive axis-aligned scales. Removing them can
+      // shrink an ancestor's scroll range even though the rects share them.
+      const m = transformMatrix(style.transform)
+      const aligned = !m || (m.length === 6 && m[0] > 0 && m[1] === 0 && m[2] === 0 && m[3] > 0)
+      if (!projection && aligned && [style.rotate, style.scale].every(value => !value || value === 'none')) continue
       // A non-playing effect preserves the containing block and leaves inline
       // styles and CSS transitions alone. Never clear transforms inside the port.
-      const frame = { transform: 'translate(0px)', rotate: 'none', scale: 'none', ...(projection ? { perspective: 'none' } : {}) }
+      const transform = m?.length === 6 ? `translate(${m[4]}px, ${m[5]}px)` : 'translate(0px)'
+      const frame = { transform, rotate: 'none', scale: 'none', ...(projection ? { perspective: 'none' } : {}) }
       effects.push(new view.Animation(new view.KeyframeEffect(node, [frame, frame], 1), null))
     }
     // Batch the effects before reading layout, even across nested transforms.
@@ -160,6 +170,13 @@ function measureInScrollport (container: HTMLElement, target: Element) {
     if (!(error instanceof view.TypeError) && !(error instanceof view.DOMException && error.name === 'NotSupportedError')) throw error
   } finally {
     for (const effect of effects) effect.cancel()
+    // Layout can clamp a scroller even for a synchronous measurement. Restore
+    // its position only after the original overflow bounds are back.
+    for (const { node, left, top } of ancestors) {
+      if (node.scrollLeft !== left || node.scrollTop !== top) {
+        scrollContainerTo(node, { left, top, behavior: 'instant' as ScrollBehavior })
+      }
+    }
   }
 }
 
@@ -249,7 +266,7 @@ function localAnchorRect (container: HTMLElement, target: Element, css?: CSSStyl
   }
 }
 
-function scrollContainerTo (container: HTMLElement, position: ScrollToOptions) {
+function scrollContainerTo (container: Element, position: ScrollToOptions) {
   // SelectorQuery can replace the instance method with the mini-program adapter.
   const nativeScrollTo = container.ownerDocument.defaultView?.HTMLElement.prototype.scrollTo
   if (nativeScrollTo) nativeScrollTo.call(container, position)

@@ -1137,12 +1137,19 @@ describe('controlled anchor scrolling', () => {
     expect(scrollTo).toHaveBeenCalledWith({ left: 260, top: 310, behavior: 'auto' })
   })
 
-  it.each(['svg', 'perspective', 'scrollport'])('measures %s before projection and releases the temporary effect', mode => {
-    const container = document.createElement('div')
-    const target = container.appendChild(mode === 'svg'
+  it.each(['svg', 'perspective', 'scrollport', 'deferred'])('preserves outer scrolling while measuring %s', mode => {
+    const outer = document.createElement('div')
+    const translated = outer.appendChild(document.createElement('div'))
+    const wrapper = translated.appendChild(document.createElement('div'))
+    const container = wrapper.appendChild(document.createElement('div'))
+    outer.scrollTop = 400
+    wrapper.scrollLeft = -80
+    translated.scrollTop = 25
+    outer.scrollTo = jest.fn(() => { throw new Error('adapter called') })
+    const target = container.appendChild(mode === 'svg' || mode === 'deferred'
       ? document.createElementNS('http://www.w3.org/2000/svg', 'circle')
       : document.createElement('div'))
-    const transform = mode === 'perspective' ? 'matrix3d(1,0,0,0,0,1,0,-0.001,0,0,1,0,0,0,0,1)' : 'matrix(1,0,1,1,0,0)'
+    const transform = mode === 'perspective' ? 'matrix3d(1,0,0,0,0,1,0,-0.001,0,0,1,0,0,0,0,1)' : 'matrix(1,0,1,1,-42,400)'
     const perspective = mode === 'scrollport' ? '500px' : 'none'
     let measuring = false
     const cancel = jest.fn(() => { measuring = false })
@@ -1155,16 +1162,38 @@ describe('controlled anchor scrolling', () => {
         get currentTime () { return measuring ? 0 : null }
         set currentTime (time: number) { measuring = time === 0 }
       },
-      getComputedStyle: (node: Element) => node === container ? { transform: measuring ? 'none' : transform, perspective } : {},
+      getComputedStyle: (node: Element) => {
+        if (node === translated) return { transform: 'matrix(1, 0, 0, 1, 0, 400)' }
+        return node === container ? { transform: measuring ? 'none' : transform, perspective } : {}
+      },
     } as unknown as typeof window)
     container.getBoundingClientRect = () => ({ left: 10, top: 20, width: 100, height: 100 }) as DOMRect
-    target.getBoundingClientRect = () => ({
-      left: measuring ? 210 : 510, top: measuring ? 320 : 280, width: 40, height: 20,
-    }) as DOMRect
-    scrollIntoViewWithOffset(container, target, { offset: 10, scrollX: true, scrollY: true, alignment: 'start', behavior: 'auto' })
-    expect(scrollTo).toHaveBeenCalledWith({ left: 210, top: 310, behavior: 'auto' })
+    target.getBoundingClientRect = () => {
+      if (!measuring) return { left: 510, top: 280, width: 40, height: 20 } as DOMRect
+      // Flushing layout with a smaller overflow area clamps both outer scrollers.
+      outer.scrollTop = 0
+      wrapper.scrollLeft = 0
+      return { left: 210, top: 320, width: 40, height: mode === 'deferred' ? NaN : 20 } as DOMRect
+    }
+    scrollTo.mockImplementation(function (options) {
+      expect(measuring).toBe(false)
+      expect(this).not.toBe(translated)
+      if (this !== container) expect(options.behavior).toBe('instant')
+      if (options.top !== undefined) this.scrollTop = options.top
+      if (options.left !== undefined) this.scrollLeft = options.left
+    })
+    const offset = mode === 'svg' ? 0 : 10
+    const retry = scrollIntoViewWithOffset(container, target, { offset, scrollX: true, scrollY: true, alignment: 'start', behavior: 'auto' })
+    expect([outer.scrollTop, wrapper.scrollLeft, translated.scrollTop]).toEqual([400, -80, 25])
+    if (mode === 'deferred') {
+      expect(retry).toEqual({ left: true, top: true })
+      expect(scrollTo).toHaveBeenCalledTimes(2)
+    } else {
+      expect(scrollTo).toHaveBeenLastCalledWith({ left: 200 + offset, top: 300 + offset, behavior: 'auto' })
+    }
     expect(effect).toHaveBeenCalledTimes(1)
     expect(effect.mock.calls[0][0]).toBe(container)
+    if (mode !== 'perspective') expect(effect.mock.calls[0][1][0].transform).toBe('translate(-42px, 400px)')
     expect(effect.mock.calls[0][1][0]).not.toHaveProperty('perspective')
     expect(cancel).toHaveBeenCalledTimes(1)
     expect(measuring).toBe(false)
