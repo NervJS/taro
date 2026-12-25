@@ -94,7 +94,9 @@ type StylePreprocessorOptions = {
   enableSourcemap: boolean
 }
 
-type SassStylePreprocessorOptions = StylePreprocessorOptions & Sass.LegacyOptions<'async'>
+type SassStylePreprocessorOptions = StylePreprocessorOptions & Omit<Sass.LegacyStringOptions<'async'>, 'data'> & {
+  data?: string
+}
 
 type StylusStylePreprocessorOptions = StylePreprocessorOptions & {
   define?: Record<string, any>
