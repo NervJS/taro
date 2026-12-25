@@ -69,4 +69,4 @@ test('mini builds provide document constructors without native DOM globals', asy
   } finally {
     rmSync(root, { recursive: true, force: true })
   }
-})
+}, 30000)

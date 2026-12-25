@@ -54,6 +54,16 @@ describe('assertDeclaredPages', () => {
       .toEqual(['pages/sub1/index'])
   })
 
+  test('allows empty pages when new-blended components entries exist', () => {
+    const appConfig = {
+      pages: [],
+      components: ['pages/cart/index'],
+      asyncSubPackages: [{ test: /^src\/components\/popups\//, root: '../cart-async' }],
+    }
+    expect(assertDeclaredPages(appConfig, { allowEmptyMainPages: true }))
+      .toEqual(['pages/cart/index'])
+  })
+
   test('still rejects a truly empty config', () => {
     expect(() => assertDeclaredPages({ pages: [], subPackages: [] }, { allowEmptyMainPages: true }))
       .toThrow('全局配置缺少 pages')

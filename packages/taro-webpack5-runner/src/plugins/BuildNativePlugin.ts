@@ -17,7 +17,10 @@ export default class BuildNativePlugin extends MiniPlugin {
 
   apply (compiler: Compiler) {
     super.apply(compiler)
-    this.addLoadChunksPlugin(compiler)
+    // newBlended 模式下 BaseMiniPlugin.apply 已调用 this.addLoadChunksPlugin(compiler)，避免重复注入 chunk require。
+    if (!this.options.newBlended) {
+      this.addLoadChunksPlugin(compiler)
+    }
   }
 
   async run (compiler: Compiler) {
@@ -102,13 +105,25 @@ export default class BuildNativePlugin extends MiniPlugin {
 
   // 加载 taro-runtime 前必须先加载端平台插件的 runtime
   addLoader (compiler: Compiler) {
-    compiler.hooks.compilation.tap(PLUGIN_NAME, compilation => {
+    const rawRuntimePaths = Array.isArray(this.options.runtimePath)
+      ? this.options.runtimePath
+      : [this.options.runtimePath]
+    const runtimePaths = rawRuntimePaths.filter(Boolean)
+
+    compiler.hooks.compilation.tap(PLUGIN_NAME, (compilation, { normalModuleFactory }) => {
+      const issuers = new Set<string>()
+      normalModuleFactory.hooks.beforeResolve.tap(PLUGIN_NAME, data => {
+        if (issuers.has(data.contextInfo?.issuer) && runtimePaths.includes(data.request)) {
+          data.context = compiler.context
+        }
+      })
       compiler.webpack.NormalModule.getCompilationHooks(compilation).loader.tap(PLUGIN_NAME, (_loaderContext, module: any) => {
         if (module.rawRequest === '@tarojs/runtime') {
+          if (module.resource) issuers.add(module.resource)
           module.loaders.unshift({
             loader: '@tarojs/taro-loader/lib/taro-runtime',
             options: {
-              runtimePath: this.options.runtimePath
+              runtimePath: runtimePaths
             }
           })
         }

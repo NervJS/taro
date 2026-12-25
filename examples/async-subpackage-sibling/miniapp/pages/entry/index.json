@@ -1,0 +1,9 @@
+{
+  "navigationBarTitleText": "宿主首页（挂载购物车组件）",
+  "usingComponents": {
+    "cart-main": "/pages/cart/pages/cart/index"
+  },
+  "componentPlaceholder": {
+    "cart-main": "view"
+  }
+}

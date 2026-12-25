@@ -31,6 +31,8 @@ const config = {
     // pages/shared-native-comp/taro-shared-sync.js,相对到宿主 pages/shared-async-v1/index
     // → '../shared-async-v1/index'(与 taro-project 一致,同步核所在深度相同)。
     sharedRuntimeAsyncRequest: '../shared-async-v1/index',
+    // 本示例支持单独运行并由 plugin-mv 搬运 shared-async-v1/ 到宿主，显式开启异步核产出。
+    sharedRuntimeEmitAsyncProvider: true,
     postcss: {
       pxtransform: {
         enable: true,

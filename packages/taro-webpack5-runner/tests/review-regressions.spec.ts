@@ -185,6 +185,39 @@ describe('AsyncSubPackagePlugin code-review 回归用例', () => {
     expect(Array.from(pagesFromA)).toEqual(['pages/sub1/index'])
     expect(Array.from(pagesFromB)).toEqual(['pages/sub1/index'])
   })
+
+  it('setupAsyncSplitChunks 包装带 g/y 标志的 cacheGroup 正则时每次重置 lastIndex', () => {
+    const plugin = new AsyncSubPackagePlugin({
+      options: { sourceDir: '/project/src', combination: { config: {} } },
+    } as any)
+    plugin.updateAsyncRules([
+      { index: 0, test: ['pages/sub1/Heavy'], roots: ['pages/heavy-async'], priority: 0 } as any,
+    ])
+
+    const vendorsGroup: any = { test: /node_modules/g }
+    const fakeCompiler: any = {
+      options: {
+        optimization: {
+          splitChunks: {
+            cacheGroups: { vendors: vendorsGroup },
+          },
+        },
+      },
+    }
+    ;(plugin as any).setupAsyncSplitChunks(fakeCompiler)
+
+    const initialChunk = { canBeInitial: () => true }
+    const ctx = {
+      chunkGraph: {
+        getModuleChunksIterable: () => [initialChunk],
+      },
+    }
+    const mod1 = { resource: '/project/node_modules/pkg-a/index.js', type: 'javascript/auto' }
+    const mod2 = { resource: '/project/node_modules/pkg-b/index.js', type: 'javascript/auto' }
+
+    expect(vendorsGroup.test(mod1, ctx)).toBe(true)
+    expect(vendorsGroup.test(mod2, ctx)).toBe(true)
+  })
 })
 
 describe('共享运行时同步核注入点（TaroInjectSyncCorePlugin.resolveSyncCore）', () => {
@@ -503,5 +536,78 @@ describe('inactive issuer fallback', () => {
     expect(Array.from((plugin as any).getModuleIssuers({}, graph))).toEqual([active])
     expect(Array.from((plugin as any).getModuleIssuers({}, { getIssuer: () => inactive }))).toEqual([inactive])
     expect(Array.from((plugin as any).getModuleIssuers({}, { getIncomingConnections: () => [], getIssuer: () => inactive }))).toEqual([inactive])
+  })
+})
+
+describe('async-subpackage-sibling plugin-mv watch 回归用例', () => {
+  it('按本轮 stats.compilation.getAssets() 同步产物，连续修改及移除动态 import 后不残留旧 chunk', async () => {
+    const { fs } = await import('@tarojs/helper')
+    const os = await import('node:os')
+    const { createRequire } = await import('node:module')
+    const pluginPath = path.resolve(__dirname, '../../../examples/async-subpackage-sibling/taro-project/plugin-mv/index.js')
+    const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-sibling-mv-'))
+    try {
+      const fakePluginDir = path.join(tempRoot, 'taro-project', 'plugin-mv')
+      const syncOutputPath = path.join(tempRoot, 'taro-project', 'dist', 'cart')
+      const asyncOutputPath = path.join(tempRoot, 'taro-project', 'dist', 'cart-async')
+      const hostCartPath = path.join(tempRoot, 'miniapp', 'pages', 'cart')
+      const hostCartAsyncPath = path.join(tempRoot, 'miniapp', 'pages', 'cart-async')
+      fs.ensureDirSync(fakePluginDir)
+
+      const localRequire = createRequire(pluginPath)
+      const source = fs.readFileSync(pluginPath, 'utf8')
+      const mod = { exports: {} as any }
+      // eslint-disable-next-line no-new-func
+      new Function('require', 'module', 'exports', '__dirname', source)(localRequire, mod, mod.exports, fakePluginDir)
+      let onFinish: any
+      mod.exports({
+        runOpts: { options: { platform: 'weapp', newBlended: true } },
+        paths: { outputPath: syncOutputPath },
+        onBuildFinish: (fn: any) => { onFinish = fn },
+      })
+
+      const writeRound = (syncFiles: string[], asyncFiles: string[]) => {
+        for (const f of syncFiles) fs.outputFileSync(path.join(syncOutputPath, f), `sync:${f}`)
+        for (const f of asyncFiles) fs.outputFileSync(path.join(asyncOutputPath, f), `async:${f}`)
+        const assets = [
+          ...syncFiles.map(name => ({ name })),
+          ...asyncFiles.map(name => ({ name: `../cart-async/${name}` })),
+        ]
+        onFinish({
+          error: null,
+          stats: {
+            hasErrors: () => false,
+            compilation: { getAssets: () => assets },
+          },
+        })
+      }
+
+      const cartEntry = ['pages/cart/index.js', 'pages/cart/index.json', 'pages/cart/index.wxml']
+
+      // 第 1 轮：产出 3 个异步文件
+      writeRound(cartEntry, ['index.js', 'chunk-a.js', 'chunk-b.js'])
+      expect(fs.readdirSync(hostCartAsyncPath).sort()).toEqual(['chunk-a.js', 'chunk-b.js', 'index.js'])
+
+      // 第 2 轮：修改弹窗，本轮仅产出 index.js + chunk-c.js（磁盘仍残留 chunk-a.js / chunk-b.js）
+      writeRound(cartEntry, ['index.js', 'chunk-c.js'])
+      expect(fs.readdirSync(hostCartAsyncPath).sort()).toEqual(['chunk-c.js', 'index.js'])
+
+      // 第 3 轮：移除动态 import，本轮无异步产物（磁盘仍残留旧 index.js 及 chunk）
+      writeRound(cartEntry, [])
+      expect(fs.readdirSync(hostCartAsyncPath).sort()).toEqual(['index.js', 'index.json', 'index.wxml'])
+      expect(fs.existsSync(path.join(hostCartPath, 'pages/cart/index.js'))).toBe(true)
+
+      // 校验宿主 app.json 注册的异步分包页面均存在对应 .js/.json/.wxml
+      const hostAppJson = fs.readJSONSync(path.resolve(__dirname, '../../../examples/async-subpackage-sibling/miniapp/app.json'))
+      const asyncSubPkg = hostAppJson.subPackages.find((item: any) => item.root === 'pages/cart-async')
+      expect(asyncSubPkg).toBeDefined()
+      for (const page of asyncSubPkg.pages) {
+        for (const ext of ['.js', '.json', '.wxml']) {
+          expect(fs.existsSync(path.join(hostCartAsyncPath, `${page}${ext}`))).toBe(true)
+        }
+      }
+    } finally {
+      fs.removeSync(tempRoot)
+    }
   })
 })

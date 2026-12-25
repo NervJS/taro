@@ -1,6 +1,6 @@
 # 共享运行时（split 模式）接入指南
 
-面向业务接入方的使用文档。只讲怎么用，不涉及内部实现。
+面向业务接入方的使用文档。只讲怎么用，以及自动维护产物和残留清理的必要行为，不展开内部实现。
 
 ## 一、这是什么
 
@@ -34,7 +34,8 @@ taro build --type weapp --new-blended --shared-runtime --shared-runtime-mode spl
 
 | 字段 | 类型 | 作用 |
 |------|------|------|
-| `sharedRuntimeAsyncRequest` | `string` | 异步核分包的加载路径。默认 `shared-async-v1/index`；业务包搬进原生宿主后通常需按实际布局覆盖。**详见下方「配置项详解」。** |
+| `sharedRuntimeAsyncRequest` | `string` | 异步核分包的加载路径。默认 `shared-async-v1/index`；业务包搬进原生宿主后通常需按实际布局覆盖。配置后默认不新增 `shared-async-v1/` 产出；关闭产出时按归属标记清理旧自动产物。**详见下方「配置项详解」。** |
+| `sharedRuntimeEmitAsyncProvider` | `boolean` | 是否在当前项目 `dist/` 产出异步核分包 `shared-async-v1/` 并注册到 `dist/app.json`。未配置时跟随 `sharedRuntimeAsyncRequest`（未配 `sharedRuntimeAsyncRequest` 默认 `true`，已配则默认 `false`）。关闭产出时会清理当前项目归属标记匹配的旧自动产物；外部/宿主或旧版无标记产物只告警。 |
 | `sharedRuntimeExtraPackages` | `string[]` | 额外纳入共享的包名（随异步核加载）。用于把接入方自己的运行时插件（如私有 API 注入插件的 mini runtime）一起 external 到共享核。适合命令式 API 定义、异步初始化等**不参与首屏时序**的功能。多业务包共享同一份。 |
 | `sharedRuntimeSyncExtraPackages` | `string[]` | 与上一个平行，但随**同步核**加载（执行更早）。适合**必须在首屏之前就位**的副作用（如需在页面首屏渲染前注册好的监听器、写全局状态）。代价：每个业务包各打包一份，不共享。 |
 | `sharedRuntimeWebpackChain` | `(chain, webpack, data) => void` | 定制两个运行时核（同步核 / 异步核）各自的 webpack 子构建。**详见下方「定制运行时核子构建」。** |
@@ -65,7 +66,7 @@ export default {
 **怎么算这个路径**（两条约束）：
 
 1. 相对基准是「同步核 `taro-shared-sync.js` 在宿主里的所在目录」，终点是「异步核分包入口 `shared-async-v1/index`」。用 `path.relative(同步核目录, 'shared-async-v1')` + `/index` 即得。
-2. 微信 `require.async` 只能加载**已在宿主 `app.json` 注册过的分包页面入口**，所以 `shared-async-v1` 必须先注册为宿主分包（见「四、产物结构与宿主接线」），这个路径才生效。
+2. `shared-async-v1` 必须先注册为宿主分包（`subPackages[].pages` 注册占位页 `["placeholder"]`，见「四、产物结构与宿主接线」），而 `sharedRuntimeAsyncRequest` 仍指向纯 JS 入口 `.../shared-async-v1/index`（低版本微信如基础库 2.15.0 中，`require.async` 仅支持纯 JS 文件，不能有同名 `.wxml`/`.json`）。
 
 **常见布局对照**：
 
@@ -76,6 +77,24 @@ export default {
 | 同步核在宿主 `components/` 下、异步核在 `pages/` 下（native-components 场景） | `components/<xxx>/taro-shared-sync.js` | `pages/shared-async-v1/` | `../../pages/shared-async-v1/index` |
 
 **配错的症状**：路径不对时，同步核 `require.async` 找不到异步核分包，运行时核加载失败，页面白屏或运行时报错（如找不到 `@tarojs/runtime`）。改对相对路径 + 确认宿主 `app.json` 已注册 `shared-async-v1` 分包即可。
+
+### 配置项详解：`sharedRuntimeEmitAsyncProvider`
+
+**默认行为**（未显式配置时）：
+
+- **未配置 `sharedRuntimeAsyncRequest`**：默认 `true`——在 `dist/` 产出 `shared-async-v1/` 并自动注册到 `dist/app.json`，使 `dist/` 可直接用开发者工具打开预览。
+- **已配置 `sharedRuntimeAsyncRequest`**：默认 `false`——视为业务消费包，不新增 `dist/shared-async-v1/` 或 `dist/app.json` 自动注册；若当前项目存在归属标记，会清理本项目此前生成的旧 provider 与自动注册，避免残留覆盖宿主统一维护的共享异步核。外部/宿主复制的 provider、旧版无标记产物不会被自动删除，只输出 clean build 告警。
+
+**何时显式配置**：
+
+- 宿主侧或独立提供方项目同时配置了 `sharedRuntimeAsyncRequest` 且仍需要本次构建产出 `dist/shared-async-v1/`（如搬运脚本要从 `dist/` 拷贝异步核）：设 `sharedRuntimeEmitAsyncProvider: true`。
+- 未配置 `sharedRuntimeAsyncRequest` 但仍不希望产出 `dist/shared-async-v1/`：设 `sharedRuntimeEmitAsyncProvider: false`。
+
+**归属标记与残留清理**：产出异步核时，框架会在 `dist/` 写入 `.taro-shared-runtime-owner.json` 并在 `shared-async-v1/runtime-manifest.json` 记录当前项目的 `ownerId`。后续关闭异步核产出时：
+
+- 目录存在：owner marker 与 manifest `ownerId` 均匹配当前项目时，删除旧 `shared-async-v1/` 并清理旧自动注册；
+- 目录已缺失：owner marker 匹配当前项目时，仍清理 `dist/app.json` 中的旧自动声明与 `preloadRule`；
+- 无当前项目归属标记：外部/宿主复制的异步核或旧版本无标记产物不会被自动删除，框架只输出告警并提示执行 clean build。
 
 ### 配置项详解：`sharedRuntimeWebpackChain`（定制运行时核子构建）
 
@@ -116,15 +135,16 @@ export default {
 
 - `app.js`：头部会自动 `require('./taro-shared-sync')`。
 - `taro-shared-sync.js`：同步核，随业务包。
-- `shared-async-v1/`：异步核分包，含 `async-provider.js`、`index.js/json/wxml`、`runtime-manifest.json`。
-- `app.json`：已自动注册 `shared-async-v1` 分包与 `preloadRule`，因此 **`dist/` 本身即可直接用开发者工具打开预览**。
+- `shared-async-v1/`：异步核分包，含 `async-provider.js`、纯 JS 入口 `index.js`、独立占位页 `placeholder.js/wxml/json` 及 `runtime-manifest.json`（仅在 `sharedRuntimeEmitAsyncProvider` 生效为 `true` 时产出）。
+- `.taro-shared-runtime-owner.json`：框架生成的异步核归属标记，记录当前项目 owner 信息；仅在产出异步核时写入，请勿手动编辑或作为业务配置使用。
+- `app.json`：产出异步核时会自动注册 `shared-async-v1` 分包（`pages: ["placeholder"]`）与 `preloadRule`，因此未配置 `sharedRuntimeAsyncRequest` 时 **`dist/` 本身即可直接用开发者工具打开预览**；配置 `sharedRuntimeAsyncRequest` 后默认不新增自动注册，但关闭产出且当前项目归属标记匹配时会清理此前的旧自动注册。
 
 **接入原生宿主时**（blended 场景），需要把产物搬进宿主并在宿主 `app.json` 里注册：
 
 1. 业务包产物（含 `taro-shared-sync.js`）搬进宿主一个业务分包目录（如 `pages/xxx/`）。
 2. `shared-async-v1/` 搬进宿主，作为一个独立分包（与业务分包平级，如宿主 `pages/shared-async-v1/`）。
-3. 宿主 `app.json` 的 `subPackages` 里注册这两个分包；`preloadRule` 里对业务页预下载 `shared-async-v1`，缩小首屏异步窗口。
-4. 按业务分包与异步核在宿主里的实际层级，配好 `sharedRuntimeAsyncRequest`（见上表）。
+3. 宿主 `app.json` 的 `subPackages` 里注册这两个分包，其中 `shared-async-v1` 的 `pages` 须配为 `["placeholder"]`；`preloadRule` 里对业务页预下载 `shared-async-v1`，缩小首屏异步窗口。
+4. 按业务分包与异步核在宿主里的实际层级，配好 `sharedRuntimeAsyncRequest`（仍指向 `.../shared-async-v1/index`，见上表）。
 
 多个业务包接入同一宿主时，`shared-async-v1` 只需搬一份、共用。**要求所有业务包与该异步核用同一 Taro 版本编译**。运行时只校验协议版本；manifest 中包版本的来源与人工核对方式见[版本一致性](./shared-runtime-scope.md#版本一致性)。
 

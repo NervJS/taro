@@ -1,0 +1,14 @@
+.host-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.host-header {
+  font-size: 14px;
+  color: #4b5563;
+}
+
+.host-nav-btn {
+  margin-top: 8px;
+}

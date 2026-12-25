@@ -1,4 +1,5 @@
 import { realpathSync } from 'node:fs'
+import path from 'node:path'
 
 export type AsyncResourcePredicate = (resource: string) => boolean
 
@@ -9,22 +10,26 @@ export type AsyncResourceCondition =
   | Array<string | RegExp | AsyncResourcePredicate>
 
 export interface AsyncSubPackageRuleInput {
-  test: AsyncResourceCondition
+  test?: AsyncResourceCondition
   include?: AsyncResourceCondition
   exclude?: AsyncResourceCondition
   root: string | string[]
   priority?: number
+  minChunks?: number
+  minSize?: number
   maxSize?: number
 }
 
 export interface NormalizedAsyncSubPackageRule {
   id: string
   index: number
-  test: AsyncResourceCondition
+  test?: AsyncResourceCondition
   include?: AsyncResourceCondition
   exclude?: AsyncResourceCondition
   roots: string[]
   priority: number
+  minChunks?: number
+  minSize?: number
   maxSize?: number
 }
 
@@ -81,7 +86,17 @@ export function normalizeSubPackageRoot (root: string, ruleIndex: number): strin
     fail(`第 ${ruleIndex + 1} 条规则的 root 必须是非空字符串`)
   }
   const normalized = normalizeSourcePath(root)
-  if (!normalized || normalized.split('/').some(segment => segment === '.' || segment === '..')) {
+  const segments = normalized ? normalized.split('/') : []
+  let seenNonParent = false
+  const hasInvalidSegment = !segments.length || segments.some(segment => {
+    if (!segment || segment === '.') return true
+    if (segment === '..') return seenNonParent
+    seenNonParent = true
+    return false
+  })
+  // 允许前导 ../ 指向 outputRoot 同级/上级并列分包（如 ../cart-async），
+  // 但必须至少包含一个实际目录名，且不允许中间夹杂 . 或 ..。
+  if (hasInvalidSegment || !seenNonParent) {
     fail(`第 ${ruleIndex + 1} 条规则的 root "${root}" 不是合法相对目录`)
   }
   return normalized
@@ -99,7 +114,25 @@ export function normalizeAsyncSubPackageRules (
   rules.forEach((rule, index) => {
     if (!rule || typeof rule !== 'object') fail(`第 ${index + 1} 条规则必须是对象`)
 
-    const test = normalizeCondition((rule as AsyncSubPackageRuleInput).test, index, 'test')
+    const minChunks = rule.minChunks
+    if (minChunks !== undefined && (!Number.isInteger(minChunks) || minChunks < 1)) {
+      fail(`第 ${index + 1} 条规则的 minChunks 必须是大于等于 1 的整数`)
+    }
+
+    const minSize = rule.minSize
+    if (minSize !== undefined) {
+      if (minChunks === undefined) {
+        fail(`第 ${index + 1} 条规则配置了 minSize，必须同时配置 minChunks`)
+      }
+      if (!Number.isFinite(minSize) || minSize < 0) {
+        fail(`第 ${index + 1} 条规则的 minSize 必须是非负数（单位：字节）`)
+      }
+    }
+
+    const rawTest = (rule as AsyncSubPackageRuleInput).test
+    const test = rawTest === undefined
+      ? (minChunks !== undefined ? undefined : fail(`第 ${index + 1} 条规则未配置 minChunks，必须配置 test`))
+      : normalizeCondition(rawTest, index, 'test')
     const include = (rule as AsyncSubPackageRuleInput).include !== undefined
       ? normalizeCondition((rule as AsyncSubPackageRuleInput).include!, index, 'include')
       : undefined
@@ -127,6 +160,9 @@ export function normalizeAsyncSubPackageRules (
     if (roots.length > 1 && maxSize == null) {
       fail(`第 ${index + 1} 条规则配置了多个 root，必须同时配置 maxSize`)
     }
+    if (minSize !== undefined && maxSize != null && minSize > maxSize) {
+      fail(`第 ${index + 1} 条规则的 minSize (${minSize}) 不能大于 maxSize (${maxSize})`)
+    }
 
     for (const root of roots) {
       const existing = rootBudgets.get(root)
@@ -141,7 +177,7 @@ export function normalizeAsyncSubPackageRules (
       }
     }
 
-    result.push({ id: `rule-${index}`, index, test, include, exclude, roots, priority, maxSize })
+    result.push({ id: `rule-${index}`, index, test, include, exclude, roots, priority, minChunks, minSize, maxSize })
   })
 
   return result
@@ -149,9 +185,12 @@ export function normalizeAsyncSubPackageRules (
 
 export function resolveAsyncSubPackageRule (
   rules: NormalizedAsyncSubPackageRule[],
-  resource: string
+  resource: string | string[]
 ): NormalizedAsyncSubPackageRule | null {
-  const matched = rules.filter(rule => matchesRuleConditions(rule, resource))
+  const candidates = Array.isArray(resource) ? resource : [resource]
+  if (!candidates.length) return null
+
+  const matched = rules.filter(rule => matchesRuleConditionsForCandidates(rule, candidates))
 
   if (!matched.length) return null
 
@@ -166,7 +205,7 @@ export function resolveAsyncSubPackageRule (
   })
   if (conflicting) {
     fail(
-      `文件 "${resource}" 同时命中规则 ${top.map(rule => rule.index + 1).join('、')}，` +
+      `文件 "${candidates[0]}" 同时命中规则 ${top.map(rule => rule.index + 1).join('、')}，` +
       '最高 priority 并列但目标配置不同，请调整 priority 或统一 root'
     )
   }
@@ -243,12 +282,93 @@ export function getSourceRelativePath (resource: string, sourceDir: string): str
   return normalized.startsWith(prefix) ? normalized.slice(prefix.length) : null
 }
 
+/**
+ * 提取 node_modules 逻辑路径（截取最后一个 node_modules/ 之后片段），
+ * 兼容 pnpm .pnpm/.../node_modules/<pkg>/... 嵌套结构。
+ */
+export function extractNodeModulesLogicalPath (filePath: string): string | null {
+  if (!filePath) return null
+  const normalized = normalizeSourcePath(filePath)
+  const marker = 'node_modules/'
+  const idx = normalized.lastIndexOf(marker)
+  if (idx === -1) return null
+  return normalized.slice(idx)
+}
+
+function extractCssModuleResource (module: any): string {
+  if (!String(module?.type || '').startsWith('css')) return ''
+  const rawId = typeof module?._identifier === 'string'
+    ? module._identifier
+    : (typeof module?.identifier === 'function' ? String(module.identifier()) : '')
+  if (!rawId) return ''
+  // mini-css-extract-plugin CssModule identifier 形如:
+  // "css|.../css-loader/dist/cjs.js!/path/to/file.css|0" 或 "css|.../path/to/file.css|0|layer|supports|media}}}"
+  const lastBang = rawId.lastIndexOf('!')
+  const tail = lastBang >= 0 ? rawId.slice(lastBang + 1) : rawId
+  return tail.replace(/\|.*$/, '').replace(/\?.*$/, '').trim()
+}
+
+/**
+ * 为规则匹配生成规范化候选路径：
+ * - src/ 源码模块：返回 [src/<rel>, <rel>]（同时支持项目根相对写法与存量相对 sourceDir 写法）
+ * - node_modules 模块：返回 [node_modules/<pkg>/<subpath>]（兼容 pnpm 嵌套与 monorepo workspace 软链）
+ */
+export function getModuleMatchPaths (module: any, sourceDir: string): string[] {
+  const rawResource = (module?.resource || module?.nameForCondition?.() || extractCssModuleResource(module) || '').replace(/\?.*$/, '')
+  if (!rawResource) return []
+
+  const sourceRel = getSourceRelativePath(rawResource, sourceDir)
+  if (sourceRel !== null) {
+    const sourceDirName = normalizeSourcePath(path.basename(realpathSourceDir(sourceDir)))
+    const prefixed = sourceDirName
+      ? (sourceRel ? `${sourceDirName}/${sourceRel}` : sourceDirName)
+      : sourceRel
+    return prefixed && prefixed !== sourceRel ? [prefixed, sourceRel] : [sourceRel]
+  }
+
+  const fromRaw = extractNodeModulesLogicalPath(rawResource)
+  if (fromRaw) return [fromRaw]
+
+  const fromReal = extractNodeModulesLogicalPath(tryRealpath(rawResource))
+  if (fromReal) return [fromReal]
+
+  const pkgName = module?.resourceResolveData?.descriptionFileData?.name
+  const relPath = module?.resourceResolveData?.relativePath
+  if (typeof pkgName === 'string' && pkgName && typeof relPath === 'string') {
+    const cleanRel = normalizeSourcePath(relPath.replace(/^\.\//, ''))
+    return [cleanRel ? `node_modules/${pkgName}/${cleanRel}` : `node_modules/${pkgName}`]
+  }
+
+  return []
+}
+
+export function matchesCandidates (condition: AsyncResourceCondition, candidates: string[]): boolean {
+  if (!candidates.length) return false
+  const items = Array.isArray(condition) ? condition : [condition]
+  return items.some(item => {
+    if (typeof item === 'string') return candidates.some(candidate => matchesConditionItem(item, normalizeSourcePath(candidate)))
+    // 先按原来的 sourceDir 相对路径匹配，源码子目录也可能与 sourceRoot 同名。
+    if (matchesConditionItem(item, normalizeSourcePath(candidates[candidates.length - 1]))) return true
+    if (!(item instanceof RegExp) || candidates.length < 2) return false
+    const prefix = candidates[0].split('/')[0]
+    // 只有显式指定源码目录前缀的正则才重试，避免否定条件在另一条路径上反向命中。
+    return item.source.startsWith(`^${prefix}\\/`) && matchesConditionItem(item, normalizeSourcePath(candidates[0]))
+  })
+}
+
+export function matchesRuleConditionsForCandidates (
+  rule: NormalizedAsyncSubPackageRule,
+  candidates: string[]
+): boolean {
+  if (rule.test !== undefined && !matchesCandidates(rule.test, candidates)) return false
+  if (rule.include && !matchesCandidates(rule.include, candidates)) return false
+  if (rule.exclude && matchesCandidates(rule.exclude, candidates)) return false
+  return true
+}
+
 export function matchesRuleConditions (
   rule: NormalizedAsyncSubPackageRule,
   resource: string
 ): boolean {
-  if (!matchesCondition(rule.test, resource)) return false
-  if (rule.include && !matchesCondition(rule.include, resource)) return false
-  if (rule.exclude && matchesCondition(rule.exclude, resource)) return false
-  return true
+  return matchesRuleConditionsForCandidates(rule, [resource])
 }
