@@ -31,9 +31,9 @@
     "node": "^20.19.0 || >=22.12.0"
   },
   "dependencies": {
-    "@babel/core": "^7.24.4",
+    "@babel/core": "^7.24.7",
     "@babel/parser": "^7.24.4",
-    "@babel/traverse": "^7.24.1",
+    "@babel/traverse": "^7.24.4",
     "@babel/types": "^7.24.0",
     "@tarojs/helper": "workspace:*",
     "lodash": "^4.18.0",

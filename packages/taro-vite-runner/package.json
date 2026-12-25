@@ -20,7 +20,7 @@
   },
   "dependencies": {
     "@ampproject/remapping": "^2.3.0",
-    "@babel/core": "^7.24.4",
+    "@babel/core": "^7.24.7",
     "@rollup/plugin-babel": "^6.0.4",
     "@rollup/plugin-inject": "^5.0.5",
     "@rollup/plugin-terser": "^0.4.4",
@@ -35,7 +35,7 @@
     "autoprefixer": "^10.4.19",
     "babel-plugin-transform-taroapi": "workspace:*",
     "connect-history-api-fallback": "^2.0.0",
-    "fast-glob": "^3.3.2",
+    "fast-glob": "^3.3.3",
     "html-minifier": "^4.0.0",
     "json5": "^2.2.3",
     "lodash": "^4.18.0",
@@ -61,7 +61,7 @@
     "@types/sax": "^1.2.4",
     "less": "^4.2.0",
     "rollup": "^3.30.0",
-    "sass": "1.44.0",
+    "sass": "^1.75.0",
     "stylus": "^0.63.0",
     "terser": "^5.30.4",
     "vite": "^4.2.0"

@@ -76,7 +76,7 @@
     "webpack-format-messages": "^3.0.1"
   },
   "devDependencies": {
-    "@babel/core": "^7.24.4",
+    "@babel/core": "^7.24.7",
     "@tarojs/plugin-platform-weapp": "workspace:*",
     "@tarojs/runtime": "workspace:*",
     "@tarojs/taro": "workspace:*",

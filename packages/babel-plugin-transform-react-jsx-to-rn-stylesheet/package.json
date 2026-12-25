@@ -30,8 +30,8 @@
     "taro-css-to-react-native": "workspace:*"
   },
   "devDependencies": {
-    "@babel/core": "7.24.4",
-    "@types/babel__core": "7.20.5",
+    "@babel/core": "^7.24.7",
+    "@types/babel__core": "^7.20.5",
     "babel-plugin-syntax-jsx": "6.18.0"
   },
   "peerDependencies": {
