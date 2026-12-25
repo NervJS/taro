@@ -34,10 +34,10 @@
     "node": "^20.19.0 || >=22.12.0"
   },
   "dependencies": {
-    "@babel/generator": "7.24.4",
-    "@babel/parser": "7.24.4",
-    "@babel/traverse": "7.24.1",
-    "@babel/types": "7.24.0",
+    "@babel/generator": "^7.24.4",
+    "@babel/parser": "^7.24.4",
+    "@babel/traverse": "^7.24.4",
+    "@babel/types": "^7.24.0",
     "@tarojs/helper": "workspace:*",
     "@tarojs/service": "workspace:*",
     "dedent": "^1.6.0",
@@ -46,7 +46,7 @@
   },
   "devDependencies": {
     "@types/babel__generator": "^7.6.8",
-    "@types/babel__traverse": "^7.20.5",
+    "@types/babel__traverse": "^7.20.6",
     "@types/inquirer": "^8.2.1",
     "typescript": "~5.4.5"
   }

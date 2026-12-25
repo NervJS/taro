@@ -21,9 +21,9 @@
     "lodash": "^4.18.0"
   },
   "devDependencies": {
-    "@babel/core": "7.24.4",
-    "@babel/types": "7.24.0",
-    "@types/babel__core": "7.20.5"
+    "@babel/core": "^7.24.7",
+    "@babel/types": "^7.24.0",
+    "@types/babel__core": "^7.20.5"
   },
   "peerDependencies": {
     "@babel/core": "^7.0.0"

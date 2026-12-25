@@ -65,14 +65,14 @@
     "hls.js": "^1.1.5",
     "resolve-pathname": "^3.0.0",
     "swiper": "11.1.15",
-    "tslib": "^2.6.2"
+    "tslib": "^2.6.3"
   },
   "devDependencies": {
     "@tarojs/helper": "workspace:*",
-    "@babel/generator": "^7.21.4",
-    "@babel/parser": "^7.23.0",
-    "@babel/traverse": "^7.21.4",
-    "@babel/types": "^7.23.0",
+    "@babel/generator": "^7.24.4",
+    "@babel/parser": "^7.24.4",
+    "@babel/traverse": "^7.24.4",
+    "@babel/types": "^7.24.0",
     "@stencil/react-output-target": "0.4.0",
     "@stencil/vue-output-target": "0.7.0",
     "@types/jest": "^27.4.1",
@@ -84,7 +84,7 @@
     "miniapp-types": "1.6.0",
     "mkdirp": "^1.0.4",
     "puppeteer": "^19.2.0",
-    "sass": "^1.58.3",
+    "sass": "^1.75.0",
     "tsconfig-paths": "^3.14.1",
     "rollup-plugin-node-externals": "^5.0.0",
     "rollup": "^3.30.0",
