@@ -61,7 +61,7 @@
   "dependencies": {
     "@tarojs/helper": "workspace:*",
     "fast-glob": "^3.3.3",
-    "js-yaml": "^4.1.0",
+    "js-yaml": "^4.3.2",
     "typescript": "~5.4.5"
   }
 }

@@ -56,8 +56,8 @@
   "dependencies": {
     "@tarojs/helper": "workspace:*",
     "@tarojs/shared": "workspace:*",
-    "lodash": "^4.17.21",
-    "rollup": "^3.29.4",
+    "lodash": "^4.18.0",
+    "rollup": "^3.30.0",
     "scss-bundle": "^3.1.2"
   },
   "devDependencies": {
@@ -72,7 +72,7 @@
     "loader-utils": "^3.2.1",
     "miniprogram-simulate": "^1.6.1",
     "ora": "^5.4.1",
-    "picomatch": "^4.0.2",
+    "picomatch": "^4.0.4",
     "postcss": "^8.4.38",
     "postcss-html-transform": "workspace:*",
     "postcss-import": "^16.1.0",
@@ -92,7 +92,7 @@
     "loader-utils": "^3.2.1",
     "miniprogram-simulate": "^1.6.1",
     "ora": "^5.4.1",
-    "picomatch": "^4.0.2",
+    "picomatch": "^4.0.4",
     "postcss": "^8",
     "postcss-html-transform": "workspace:*",
     "postcss-import": "^16.1.0",

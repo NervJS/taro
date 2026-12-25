@@ -37,7 +37,7 @@
     "@tarojs/shared": "workspace:*",
     "enhanced-resolve": "^5.16.0",
     "es-module-lexer": "^0.10.5",
-    "lodash": "^4.17.21",
+    "lodash": "^4.18.0",
     "webpack-virtual-modules": "^0.6.1"
   },
   "devDependencies": {
