@@ -27,10 +27,15 @@ function hasTransformBox (node: Element, display?: string) {
   return display !== 'contents' && display !== 'table-column' && display !== 'table-column-group'
 }
 
+function composedParent (node: Element): Element | null {
+  const parent = node.parentNode
+  return node.assignedSlot || node.parentElement || (parent?.nodeType === 11 ? (parent as ShadowRoot).host : null)
+}
+
 // Computed transforms are serialized as matrix() or matrix3d(), including on
 // WebViews without DOMMatrix. Translation cancels between the two rects.
 function scrollTransform (
-  element: HTMLElement,
+  element: Element,
   css?: CSSStyleDeclaration,
   stopBefore?: HTMLElement,
   transformElement = hasTransformBox(element, css?.display)
@@ -39,6 +44,7 @@ function scrollTransform (
   type Vector = [number, number, number]
   const horizontal: Vector = [1, 0, 0]
   const vertical: Vector = [0, 1, 0]
+  let perspective = false
 
   // Prepend each ancestor in CSS order. Taking column lengths before this
   // multiplication loses the direction of rotations and cancelling skews.
@@ -54,6 +60,7 @@ function scrollTransform (
     const computed = node === element ? css : view?.getComputedStyle(node)
     const transformable = node === element ? transformElement : hasTransformBox(node, computed?.display)
     const style = transformable ? computed : undefined
+    if (node !== element && style?.perspective && style.perspective !== 'none') perspective = true
     if (style?.transformStyle !== 'preserve-3d') {
       horizontal[2] = 0
       vertical[2] = 0
@@ -61,7 +68,10 @@ function scrollTransform (
     const transform = style?.transform
     if (transform?.startsWith('matrix')) {
       const m = transform.slice(transform.indexOf('(') + 1, -1).split(',').map(Number)
-      if (m.length === 16) prepend([m[0], m[1], m[2]], [m[4], m[5], m[6]], [m[8], m[9], m[10]])
+      if (m.length === 16) {
+        if (m[3] || m[7] || m[11] || m[15] !== 1) perspective = true
+        prepend([m[0], m[1], m[2]], [m[4], m[5], m[6]], [m[8], m[9], m[10]])
+      }
       if (m.length === 6) prepend([m[0], m[1], 0], [m[2], m[3], 0])
     }
     // Layout zoom also applies to non-replaced inline wrappers.
@@ -92,10 +102,9 @@ function scrollTransform (
         )
       }
     }
-    const parent: ParentNode | null = node.parentNode
-    node = node.assignedSlot || node.parentElement || (parent?.nodeType === 11 ? (parent as ShadowRoot).host : null)
+    node = composedParent(node)
   }
-  return { a: horizontal[0], b: horizontal[1], c: vertical[0], d: vertical[1] }
+  return { a: horizontal[0], b: horizontal[1], c: vertical[0], d: vertical[1], perspective }
 }
 
 // Keep fractional pixels before scaling, but trust the layout box when a
@@ -118,10 +127,61 @@ function borderBoxSize (element: HTMLElement, css?: CSSStyleDeclaration) {
   return { width, height }
 }
 
-function localAnchorRect (container: HTMLElement, target: HTMLElement, css?: CSSStyleDeclaration, targetStyle?: CSSStyleDeclaration) {
+// Screen bounds lose depth under perspective. SVG graphics also lack an HTML
+// layout box. Ask the browser for bounds in the scrollport's own plane, keeping
+// the target's transforms, SVG viewBox and intermediate scrollers intact.
+function measureInScrollport (container: HTMLElement, target: Element) {
+  const view = container.ownerDocument.defaultView
+  if (!view?.KeyframeEffect || !view.Animation) return
+  const effects: Animation[] = []
+  try {
+    for (let node: Element | null = container; node; node = composedParent(node)) {
+      const style = view.getComputedStyle(node)
+      const projection = node !== container && style.perspective && style.perspective !== 'none'
+      if (!projection && [style.transform, style.rotate, style.scale].every(value => !value || value === 'none')) continue
+      // A non-playing effect preserves the containing block and leaves inline
+      // styles and CSS transitions alone. Never clear transforms inside the port.
+      const frame = { transform: 'translate(0px)', rotate: 'none', scale: 'none', ...(projection ? { perspective: 'none' } : {}) }
+      effects.push(new view.Animation(new view.KeyframeEffect(node, [frame, frame], 1), null))
+    }
+    // Batch the effects before reading layout, even across nested transforms.
+    for (const effect of effects) effect.currentTime = 0
+    const { a, b, c, d, perspective } = scrollTransform(container, view.getComputedStyle(container))
+    if (perspective || b || c || !(a > 0 && d > 0)) return
+    const outer = container.getBoundingClientRect()
+    const inner = target.getBoundingClientRect()
+    const left = (inner.left - outer.left) / a
+    const top = (inner.top - outer.top) / d
+    const width = inner.width / a
+    const height = inner.height / d
+    if ([left, top, width, height].every(Number.isFinite)) return { left, top, width, height }
+  } catch (error) {
+    // Some WebViews expose the constructors without supporting a null timeline.
+    if (!(error instanceof view.TypeError) && !(error instanceof view.DOMException && error.name === 'NotSupportedError')) throw error
+  } finally {
+    for (const effect of effects) effect.cancel()
+  }
+}
+
+function localAnchorRect (container: HTMLElement, target: Element, css?: CSSStyleDeclaration, targetStyle?: CSSStyleDeclaration) {
+  const { a, b, c, d, perspective } = scrollTransform(container, css)
+  const pending = { left: undefined, top: undefined, width: 0, height: 0 }
+  if (perspective) {
+    const measured = measureInScrollport(container, target)
+    if (measured) return measured
+    // Older WebViews can still expose layout coordinates before projection.
+    const html = target as HTMLElement
+    if (html.offsetParent === container && Number.isFinite(html.offsetWidth) && Number.isFinite(html.offsetHeight)) {
+      return {
+        left: html.offsetLeft + container.clientLeft - container.scrollLeft,
+        top: html.offsetTop + container.clientTop - container.scrollTop,
+        ...borderBoxSize(html, targetStyle),
+      }
+    }
+    return pending
+  }
   const outer = container.getBoundingClientRect()
   const inner = target.getBoundingClientRect()
-  const { a, b, c, d } = scrollTransform(container, css)
   if (!b && !c) {
     // A collapsed axis has a client rect but no usable screen distance.
     return {
@@ -141,12 +201,18 @@ function localAnchorRect (container: HTMLElement, target: HTMLElement, css?: CSS
   // The center already accounts for translation and transform origins.
   const transformTarget = hasTransformBox(target, targetStyle?.display)
   let local = scrollTransform(target, targetStyle, container, transformTarget)
+  const html = target as HTMLElement
+  // Preserve the scrollport's own perspective when measuring its children.
+  if (local.perspective || (css?.perspective && css.perspective !== 'none') ||
+      !Number.isFinite(html.offsetWidth) || !Number.isFinite(html.offsetHeight)) {
+    return measureInScrollport(container, target) ?? pending
+  }
   const port = borderBoxSize(container, css)
   // A rendered point stays a point under an invertible transform, even when
   // an empty inline fragment reports a nonzero offsetWidth.
   const box = inner.width === 0 && inner.height === 0 && det !== 0
     ? { width: 0, height: 0 }
-    : borderBoxSize(target, targetStyle)
+    : borderBoxSize(html, targetStyle)
   // Border-only and subpixel controls can have zero integer client dimensions.
   // In that case compare both projections with the actual screen bounds.
   if (!transformTarget && targetStyle?.display === 'inline' &&
@@ -202,7 +268,7 @@ export function stopNativeScrollAnchor (container: HTMLElement) {
 /** Scroll only the supplied container. Return the axes that need a new measurement after layout recovers. */
 export function scrollIntoViewWithOffset (
   container: HTMLElement,
-  target: HTMLElement,
+  target: Element,
   options: {
     offset: number
     scrollX: boolean

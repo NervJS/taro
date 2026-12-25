@@ -2,6 +2,7 @@ import { scrollIntoViewWithOffset } from '@tarojs/shared'
 import { fireEvent, render } from '@testing-library/react'
 import React from 'react'
 
+import { attachProps } from '../../taro-components-library-react/src/react-component-lib/utils/attachProps'
 import ScrollView from '../src/components/scroll-view'
 
 describe('controlled anchor scrolling', () => {
@@ -29,6 +30,22 @@ describe('controlled anchor scrolling', () => {
     else Reflect.deleteProperty(HTMLElement.prototype, 'scrollTo')
     if (originalIntoView) Object.defineProperty(HTMLElement.prototype, 'scrollIntoView', originalIntoView)
     else Reflect.deleteProperty(HTMLElement.prototype, 'scrollIntoView')
+  })
+
+  it.each([0, 20])('does not replay native coordinates after Stencil restores offset %i', scrollIntoViewOffset => {
+    const el = document.createElement('taro-scroll-view-core')
+    const props = { scrollIntoViewOffset, scrollTop: 30, scrollLeft: 20, scrollIntoView: 'anchor' }
+    el.scrollLeft = 250 + scrollIntoViewOffset
+    el.scrollTop = 150 + scrollIntoViewOffset
+    attachProps(el, { ...props, title: 'updated' }, props)
+    expect([el.scrollLeft, el.scrollTop]).toEqual([250 + scrollIntoViewOffset, 150 + scrollIntoViewOffset])
+    expect(el.title).toBe('updated')
+    expect(el.scrollIntoView).toBe(nativeScrollIntoView)
+    expect(el.getAttribute('scroll-into-view')).toBe('anchor')
+    attachProps(el, { scrollIntoViewOffset }, props)
+    expect([el.scrollLeft, el.scrollTop]).toEqual([250 + scrollIntoViewOffset, 150 + scrollIntoViewOffset])
+    attachProps(el, { scrollTop: 10, scrollLeft: 20 }, { scrollIntoViewOffset })
+    expect([el.scrollLeft, el.scrollTop]).toEqual([20, 10])
   })
 
   it('keeps legacy anchor timing and does not reapply the same anchor without an offset', () => {
@@ -1096,6 +1113,75 @@ describe('controlled anchor scrolling', () => {
     target.getBoundingClientRect = () => ({ left: 500, top: 300, width: size * 2, height: size }) as DOMRect
     scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: true, scrollY: true, alignment: 'start', behavior: 'auto' })
     expect(scrollTo).toHaveBeenCalledWith({ left: 200, top: 300, behavior: 'auto' })
+  })
+
+  it.each(['matrix3d', 'ancestor'])('uses scrollport coordinates before %s perspective', mode => {
+    const wrapper = document.createElement('div')
+    const container = wrapper.appendChild(document.createElement('div'))
+    const target = container.appendChild(document.createElement('div'))
+    const perspective = mode === 'matrix3d' ? '-0.001' : '0'
+    const transform = `matrix3d(1,0,0,0,0,0.866025,0.5,${perspective},0,-0.5,0.866025,0,0,0,0,1)`
+    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+      node === container ? { transform } : node === wrapper && mode === 'ancestor' ? { perspective: '500px' } : {}
+    ) as CSSStyleDeclaration)
+    Object.defineProperties(target, {
+      offsetParent: { value: container },
+      offsetLeft: { value: 250 },
+      offsetTop: { value: 300 },
+      offsetHeight: { value: 20 },
+      offsetWidth: { value: 20 },
+    })
+    container.getBoundingClientRect = () => ({ left: 0, top: 0, width: 500, height: 361 }) as DOMRect
+    target.getBoundingClientRect = () => ({ left: 305.56, top: 240.56, width: 24, height: 22 }) as DOMRect
+    scrollIntoViewWithOffset(container, target, { offset: 10, scrollX: true, scrollY: true, alignment: 'start', behavior: 'auto' })
+    expect(scrollTo).toHaveBeenCalledWith({ left: 260, top: 310, behavior: 'auto' })
+  })
+
+  it.each(['svg', 'perspective', 'scrollport'])('measures %s before projection and releases the temporary effect', mode => {
+    const container = document.createElement('div')
+    const target = container.appendChild(mode === 'svg'
+      ? document.createElementNS('http://www.w3.org/2000/svg', 'circle')
+      : document.createElement('div'))
+    const transform = mode === 'perspective' ? 'matrix3d(1,0,0,0,0,1,0,-0.001,0,0,1,0,0,0,0,1)' : 'matrix(1,0,1,1,0,0)'
+    const perspective = mode === 'scrollport' ? '500px' : 'none'
+    let measuring = false
+    const cancel = jest.fn(() => { measuring = false })
+    const effect = jest.fn()
+    jest.spyOn(document, 'defaultView', 'get').mockReturnValue({
+      HTMLElement,
+      KeyframeEffect: effect,
+      Animation: class {
+        cancel = cancel
+        get currentTime () { return measuring ? 0 : null }
+        set currentTime (time: number) { measuring = time === 0 }
+      },
+      getComputedStyle: (node: Element) => node === container ? { transform: measuring ? 'none' : transform, perspective } : {},
+    } as unknown as typeof window)
+    container.getBoundingClientRect = () => ({ left: 10, top: 20, width: 100, height: 100 }) as DOMRect
+    target.getBoundingClientRect = () => ({
+      left: measuring ? 210 : 510, top: measuring ? 320 : 280, width: 40, height: 20,
+    }) as DOMRect
+    scrollIntoViewWithOffset(container, target, { offset: 10, scrollX: true, scrollY: true, alignment: 'start', behavior: 'auto' })
+    expect(scrollTo).toHaveBeenCalledWith({ left: 210, top: 310, behavior: 'auto' })
+    expect(effect).toHaveBeenCalledTimes(1)
+    expect(effect.mock.calls[0][0]).toBe(container)
+    expect(effect.mock.calls[0][1][0]).not.toHaveProperty('perspective')
+    expect(cancel).toHaveBeenCalledTimes(1)
+    expect(measuring).toBe(false)
+  })
+
+  it('defers an unmeasurable SVG anchor without losing an explicit coordinate', () => {
+    const container = document.createElement('div')
+    const target = container.appendChild(document.createElementNS('http://www.w3.org/2000/svg', 'path'))
+    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+      node === container ? { transform: 'matrix(1,0,1,1,0,0)' } : {}
+    ) as CSSStyleDeclaration)
+    target.getBoundingClientRect = () => ({ left: 500, top: 300, width: 60, height: 20 }) as DOMRect
+    const retry = scrollIntoViewWithOffset(container, target, {
+      offset: 0, scrollX: true, scrollY: true, left: 90, alignment: 'start', behavior: 'auto',
+    })
+    expect(retry).toEqual({ left: false, top: true })
+    expect(scrollTo).toHaveBeenCalledWith({ left: 90, behavior: 'auto' })
   })
 
   it('uses the visible axis after skewing a horizontally collapsed scrollport', () => {
