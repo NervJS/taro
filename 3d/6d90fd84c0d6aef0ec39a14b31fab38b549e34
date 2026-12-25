@@ -1,0 +1,14 @@
+packages/taro-runner-utils/src/bundler/miniPlugin.ts
+  h_9aa72df2b085c9 259-263
+---
+{
+  "schema_version": "authorship/3.0.0",
+  "git_ai_version": "1.7.9",
+  "base_commit_sha": "3d6d90fd84c0d6aef0ec39a14b31fab38b549e34",
+  "prompts": {},
+  "humans": {
+    "h_9aa72df2b085c9": {
+      "author": "sammyfeng <sammyfeng0530@outlook.com>"
+    }
+  }
+}
