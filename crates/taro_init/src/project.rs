@@ -1,15 +1,87 @@
-use std::{collections::HashMap, path::PathBuf};
+use std::{
+  collections::HashMap,
+  path::{Path, PathBuf},
+};
 
 use console::style;
 use napi::threadsafe_function::ThreadsafeFunction;
 use napi_derive::napi;
+use tokio::process::Command;
 
 use crate::{
   constants::{CSSType, CompilerType, FrameworkType, NpmType, PeriodType, FILE_FILTER},
   creator::{CreateOptions, Creator},
   rn::edit::change_default_name_in_template,
-  utils::{get_all_files_in_folder, init_git, install_deps},
+  utils::{get_all_files_in_folder, init_git, install_with_program, package_manager_program},
 };
+
+// pnpm 10.0 reads overrides from package.json. Newer pnpm versions require
+// workspace settings, but a nested workspace would shadow the parent's policy.
+async fn use_pnpm_workspace(
+  project_path: &Path,
+  auto_install: bool,
+  pnpm: &Path,
+) -> anyhow::Result<bool> {
+  let project_path = std::env::current_dir()?.join(project_path);
+  // The project may not exist yet. Resolve links before checking workspace ownership.
+  let existing_dir = project_path
+    .ancestors()
+    .find(|dir| dir.is_dir())
+    .ok_or_else(|| anyhow::anyhow!("找不到项目的父目录: {}", project_path.display()))?;
+  let real_dir = existing_dir.canonicalize()?;
+  if real_dir
+    .ancestors()
+    .any(|dir| dir.join("pnpm-workspace.yaml").is_file())
+  {
+    return Ok(false);
+  }
+  // In-place init replaces package.json with a manifest without packageManager.
+  // Corepack will then select the version from the parent during install.
+  let probe_dir = if existing_dir == project_path && existing_dir.join("package.json").is_file() {
+    real_dir.parent().unwrap_or(&real_dir)
+  } else {
+    existing_dir
+  };
+  match probe_pnpm_version(probe_dir, pnpm).await {
+    Err(error) if !auto_install => {
+      eprintln!("无法检测 pnpm 版本，保留 package.json 中的 pnpm 10 配置: {error}");
+      Ok(false)
+    }
+    result => result,
+  }
+}
+
+async fn probe_pnpm_version(dir: &Path, pnpm: &Path) -> anyhow::Result<bool> {
+  let output = match Command::new(pnpm)
+    // The probe may run outside the project. Never pin a version in the parent manifest.
+    .env("COREPACK_ENABLE_AUTO_PIN", "0")
+    .current_dir(dir)
+    .arg("--version")
+    .output()
+    .await
+  {
+    Ok(output) => output,
+    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+      eprintln!("未找到 pnpm，保留 package.json 中的 pnpm 10 配置");
+      return Ok(false);
+    }
+    Err(error) => return Err(error.into()),
+  };
+  anyhow::ensure!(
+    output.status.success(),
+    "pnpm --version 失败: {} {}",
+    output.status,
+    String::from_utf8_lossy(&output.stderr).trim()
+  );
+  pnpm_uses_workspace_settings(std::str::from_utf8(&output.stdout)?.trim())
+}
+
+fn pnpm_uses_workspace_settings(version: &str) -> anyhow::Result<bool> {
+  let (major, _) = version
+    .split_once('.')
+    .ok_or_else(|| anyhow::anyhow!("无效的 pnpm 版本: {version}"))?;
+  Ok(major.parse::<u32>()? >= 11)
+}
 
 #[derive(Debug)]
 #[napi(object)]
@@ -100,6 +172,12 @@ impl Project {
     let template_path = creator.get_template_path(&[&self.template]);
     let filter = &FILE_FILTER;
     let all_files = get_all_files_in_folder(template_path.clone(), filter, None)?;
+    let auto_install = self.auto_install.unwrap_or(true);
+    // Resolve relative PATH entries before init_git changes the working directory.
+    let program = package_manager_program(&self.npm)?;
+    let pnpm_workspace = self.template == "default"
+      && self.npm == NpmType::Pnpm
+      && use_pnpm_workspace(&project_path, auto_install, &program).await?;
     let mut create_options = CreateOptions {
       css: Some(self.css.clone()),
       css_ext: None,
@@ -121,6 +199,7 @@ impl Project {
       is_custom_template: None,
       plugin_type: None,
       platforms: self.platforms.clone(),
+      pnpm_workspace: Some(pnpm_workspace),
     };
     let all_files = all_files
       .iter()
@@ -155,12 +234,40 @@ impl Project {
     }
     println!();
     init_git(&self.project_name, project_path_str.as_str())?;
-    let auto_install = self.auto_install.unwrap_or(true);
     if auto_install {
-      install_deps(&self.npm, project_path_str.as_str(), || self.call_success()).await?;
+      install_with_program(&program, project_path_str.as_str(), || self.call_success()).await?;
     } else {
       self.call_success();
     }
     Ok(())
+  }
+}
+
+#[cfg(test)]
+mod tests {
+  use super::*;
+  use crate::constants::HANDLEBARS;
+  use serde_json::{json, Value};
+
+  #[test]
+  fn default_template_keeps_legacy_overrides_only_for_older_pnpm() {
+    let template = include_str!("../../../packages/taro-cli/templates/default/package.json.tmpl");
+    for (version, modern) in [("10.0.0", false), ("11.1.1", true), ("12.30.1", true)] {
+      let workspace = pnpm_uses_workspace_settings(version).unwrap();
+      assert_eq!(workspace, modern);
+      let data = json!({
+        "projectName": "demo", "description": "", "template": "default", "version": "4.4.0",
+        "pnpmWorkspace": workspace, "framework": "React", "compiler": "Webpack5",
+        "platforms": ["h5", "weapp"], "typescript": true, "css": "None"
+      });
+      let rendered = HANDLEBARS.render_template(template, &data).unwrap();
+      let manifest: Value = serde_json::from_str(&rendered).unwrap();
+      assert_eq!(manifest["overrides"]["flat-cache@^6.1.13"], "6.1.13");
+      if modern {
+        assert!(manifest.get("pnpm").is_none());
+      } else {
+        assert_eq!(manifest["pnpm"]["overrides"], manifest["overrides"]);
+      }
+    }
   }
 }

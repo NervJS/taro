@@ -1,0 +1,16 @@
+packages:
+  - '.'
+
+# pnpm 12 no longer reads pnpm.overrides from package.json.
+overrides:
+  'flat-cache@^6.1.13': 6.1.13
+
+# Keep the same skipped dependency scripts as pnpm 10 without granting build permissions.
+allowBuilds:
+  '@parcel/watcher': false
+  '@swc/core': false
+  '@tarojs/binding': false
+  '@tarojs/cli': false
+  core-js: false
+  core-js-pure: false
+  esbuild: false
