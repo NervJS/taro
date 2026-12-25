@@ -241,6 +241,7 @@ function ScrollView (props: IProps) {
       if (axes.top) cancelScroll('scrollTop')
       if (axes.left) cancelScroll('scrollLeft')
       const behavior = scrollWithAnimation ? 'smooth' : 'auto'
+      const wasNativeSmooth = nativeSmoothScrollRef.current
       nativeSmoothScrollRef.current = scrollWithAnimation
       // Native scrollIntoView can also move an axis superseded by a newer coordinate.
       const partial = (scrollY && !axes.top) || (scrollX && !axes.left)
@@ -262,6 +263,8 @@ function ScrollView (props: IProps) {
           },
         })
         if (deferred) {
+          // An unmeasurable replacement may not have issued a scroll to interrupt the old one.
+          if (wasNativeSmooth) stopNativeScrollAnchor(root)
           // Keep only unmeasurable axes in this retry's closure.
           nativeSmoothScrollRef.current = false
           Object.assign(axes, deferred)

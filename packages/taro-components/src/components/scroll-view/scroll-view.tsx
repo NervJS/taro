@@ -458,6 +458,7 @@ export class ScrollView implements ComponentInterface {
   ) {
     const { left, top } = coordinates
     let animatedAxes = false
+    const wasNativeSmooth = this.nativeSmoothScroll
     this.nativeSmoothScroll = !!(this.animated || left?.animated || top?.animated)
     const deferred = scrollIntoViewWithOffset(this.el, target, {
       left: scrollX ? left?.value : this.el.scrollLeft,
@@ -485,6 +486,7 @@ export class ScrollView implements ComponentInterface {
       if (scrollX && !deferred?.left) this.horizontalScrollVersion++
     }
     if (deferred) {
+      if (wasNativeSmooth) stopNativeScrollAnchor(this.el)
       this.nativeSmoothScroll = false
       this.deferredAnchor = {
         selector: target.id,

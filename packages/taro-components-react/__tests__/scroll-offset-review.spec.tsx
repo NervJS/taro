@@ -612,6 +612,35 @@ describe('controlled anchor scrolling', () => {
     expect(scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 45, behavior: 'instant' })
   })
 
+  it.each(['smooth', 'auto', 'ended'])('interrupts only an active native anchor while the new axis is collapsed (%s)', mode => {
+    const view = (id: string) => (
+      <ScrollView scrollY scrollWithAnimation={id !== 'next' || mode !== 'auto'}
+        scrollIntoView={id} scrollIntoViewOffset={0} scrollIntoViewAlignment='start'
+      ><div id='anchor' /><div id='next' /></ScrollView>
+    )
+    const { container, rerender } = render(view(''))
+    const root = container.firstElementChild!
+    let scale = 1
+    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+      node === root ? { scale: `1 ${scale}` } : {}
+    ) as CSSStyleDeclaration)
+    root.lastElementChild!.getBoundingClientRect = () => ({ top: (300 - root.scrollTop) * scale, height: 20 * scale }) as DOMRect
+    rerender(view('anchor'))
+    expect(scrollTo).toHaveBeenCalledWith({ top: 150, behavior: 'smooth' })
+    if (mode === 'ended') root.dispatchEvent(new Event('scrollend'))
+    root.scrollTop = 45
+    scale = 0
+    scrollTo.mockClear()
+    rerender(view('next'))
+    if (mode !== 'ended') expect(scrollTo).toHaveBeenCalledWith({ left: 0, top: 45, behavior: 'instant' })
+    jest.advanceTimersByTime(1050)
+    expect(scrollTo).toHaveBeenCalledTimes(mode === 'ended' ? 0 : 1)
+    scale = 1
+    jest.advanceTimersByTime(500)
+    expect(scrollTo).toHaveBeenLastCalledWith({ top: 300, behavior: mode === 'auto' ? 'auto' : 'smooth' })
+    expect(jest.getTimerCount()).toBe(0)
+  })
+
   it('does not correct an equal coordinate after native scrolling has ended', () => {
     const view = (top?: number) => (
       <ScrollView scrollY scrollIntoView='anchor' scrollWithAnimation scrollTop={top}><div id='anchor' /></ScrollView>
@@ -997,6 +1026,40 @@ describe('controlled anchor scrolling', () => {
     target.getBoundingClientRect = () => ({ left: 500, top: 300, width: 71.125, height: 40.75 }) as DOMRect
     scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: true, scrollY: true, alignment, behavior: 'auto' })
     expect(scrollTo).toHaveBeenCalledWith({ left, top, behavior: 'auto' })
+  })
+
+  it('keeps layout zoom but ignores individual transforms on an inline ancestor of the scrollport', () => {
+    const wrapper = document.createElement('span')
+    const container = wrapper.appendChild(document.createElement('div'))
+    const target = container.appendChild(document.createElement('div'))
+    const style = { display: 'inline', scale: '2', rotate: '90deg', getPropertyValue: (name: string) => name === 'zoom' ? '1.5' : '' }
+    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (node === wrapper ? style : {}) as CSSStyleDeclaration)
+    container.getBoundingClientRect = () => ({ left: 0, top: 0, width: 150, height: 150 }) as DOMRect
+    target.getBoundingClientRect = () => ({ left: 300, top: 450, width: 30, height: 30 }) as DOMRect
+    scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: true, scrollY: true, alignment: 'start', behavior: 'auto' })
+    expect(scrollTo).toHaveBeenCalledWith({ left: 200, top: 300, behavior: 'auto' })
+  })
+
+  it.each([
+    ['span', 'inline', 20],
+    ['object', 'inline', 20],
+    ['span', 'inline-block', 40],
+    ['img', 'inline', 40],
+    ['canvas', 'inline', 40],
+  ] as const)('composes only effective transforms on %s with display %s', (tag, display, size) => {
+    const container = document.createElement('div')
+    const node = container.appendChild(document.createElement(tag))
+    const target = tag === 'span' || tag === 'object' ? node.appendChild(document.createElement('span')) : node
+    jest.spyOn(window, 'getComputedStyle').mockImplementation(element => (
+      element === container ? { transform: 'matrix(1,0,1,1,0,0)' }
+        : element === node ? { display, transform: 'matrix(2,0,0,2,0,0)' } : {}
+    ) as CSSStyleDeclaration)
+    Object.defineProperties(container, { offsetWidth: { value: 100 }, offsetHeight: { value: 100 } })
+    Object.defineProperties(target, { offsetWidth: { value: 20 }, offsetHeight: { value: 20 } })
+    container.getBoundingClientRect = () => ({ left: 0, top: 0, width: 200, height: 100 }) as DOMRect
+    target.getBoundingClientRect = () => ({ left: 500, top: 300, width: size * 2, height: size }) as DOMRect
+    scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: true, scrollY: true, alignment: 'start', behavior: 'auto' })
+    expect(scrollTo).toHaveBeenCalledWith({ left: 200, top: 300, behavior: 'auto' })
   })
 
   it('uses the visible axis after skewing a horizontally collapsed scrollport', () => {

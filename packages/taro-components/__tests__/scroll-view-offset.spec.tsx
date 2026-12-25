@@ -248,6 +248,44 @@ it.each([undefined, 0])('stops native scrolling at a hidden replacement anchor (
   }
 })
 
+it.each(['resume', 'replace'])('stops the old native scroll once when the replacement axis collapses (%s)', async mode => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    scrollX: true, scrollY: false, animated: true, mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  const next = root.appendChild(page.doc.createElement('div'))
+  next.id = 'next'
+  let scale = 1
+  next.getClientRects = () => ({ length: 1 } as DOMRectList)
+  next.getBoundingClientRect = () => ({ left: (350 - root.scrollLeft) * scale, width: 20 * scale }) as DOMRect
+  const style = jest.spyOn(page.win, 'getComputedStyle').mockImplementation(node => (
+    node === root ? { scale: `${scale} 1` } : {}
+  ) as CSSStyleDeclaration)
+  jest.useFakeTimers()
+  try {
+    await page.rootInstance.mpScrollIntoViewMethod('anchor')
+    expect(scrollTo).toHaveBeenCalledWith({ left: 250, behavior: 'smooth' })
+    root.scrollLeft = 75
+    scale = 0
+    scrollTo.mockClear()
+    root.setAttribute('scroll-with-animation', 'false')
+    root.setAttribute('scroll-into-view', 'next')
+    await Promise.resolve()
+    expect(scrollTo).toHaveBeenCalledWith({ left: 75, top: 0, behavior: 'instant' })
+    jest.advanceTimersByTime(1050)
+    expect(scrollTo).toHaveBeenCalledTimes(1)
+    if (mode === 'replace') await page.rootInstance.mpScrollToMethod({ left: 400 })
+    scale = 1
+    jest.advanceTimersByTime(500)
+    expect(root.scrollLeft).toBe(mode === 'replace' ? 400 : 350)
+    expect(jest.getTimerCount()).toBe(0)
+  } finally {
+    page.rootInstance.disconnectedCallback()
+    jest.useRealTimers()
+    style.mockRestore()
+    scrollTo.mockRestore()
+  }
+})
+
 it('does not correct a canceled native animation over a newer coordinate', async () => {
   const { page, root, scrollTo } = await createOffsetFixture({ animated: true, mpScrollIntoViewOffset: 0 })
   const frames = mockScrollFrames()

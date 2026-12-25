@@ -17,6 +17,16 @@ export function captureScrollAnchorScope (container: HTMLElement, target?: HTMLE
   return (node: HTMLElement) => container.contains(node) === local && owner(node) === originalOwner
 }
 
+// Computed styles can report transforms even on boxes that do not apply them.
+function hasTransformBox (node: Element, element: HTMLElement, display?: string) {
+  if (display === 'inline' && node.namespaceURI === 'http://www.w3.org/1999/xhtml') {
+    // A replaced inline box can transform, but cannot have a rendered descendant.
+    // An <object> showing its fallback content is an ordinary inline wrapper.
+    return node === element && /^(audio|canvas|embed|iframe|img|input|object|video)$/.test(node.localName)
+  }
+  return display !== 'contents' && display !== 'table-column' && display !== 'table-column-group'
+}
+
 // Computed transforms are serialized as matrix() or matrix3d(), including on
 // WebViews without DOMMatrix. Translation cancels between the two rects.
 function scrollTransform (element: HTMLElement, css?: CSSStyleDeclaration, stopBefore?: HTMLElement) {
@@ -36,7 +46,8 @@ function scrollTransform (element: HTMLElement, css?: CSSStyleDeclaration, stopB
 
   let node: Element | null = element
   while (node && node !== stopBefore) {
-    const style = node === element ? css : view?.getComputedStyle(node)
+    const computed = node === element ? css : view?.getComputedStyle(node)
+    const style = hasTransformBox(node, element, computed?.display) ? computed : undefined
     if (style?.transformStyle !== 'preserve-3d') {
       horizontal[2] = 0
       vertical[2] = 0
@@ -47,7 +58,8 @@ function scrollTransform (element: HTMLElement, css?: CSSStyleDeclaration, stopB
       if (m.length === 16) prepend([m[0], m[1], m[2]], [m[4], m[5], m[6]], [m[8], m[9], m[10]])
       if (m.length === 6) prepend([m[0], m[1], 0], [m[2], m[3], 0])
     }
-    const zoom = Number.parseFloat(style?.getPropertyValue?.('zoom') || '') || 1
+    // Layout zoom also applies to non-replaced inline wrappers.
+    const zoom = Number.parseFloat(computed?.getPropertyValue?.('zoom') || '') || 1
     if (style?.scale && style.scale !== 'none') {
       const [sx, sy = sx, sz = 1] = style.scale.split(' ').map(Number)
       prepend([sx * zoom, 0, 0], [0, sy * zoom, 0], [0, 0, sz])
