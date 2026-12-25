@@ -42,6 +42,24 @@ describe('Class', () => {
       expect(div.classList.value).toBe('test1 test2')
     })
 
+    test('empty and whitespace-only classes have no tokens', () => {
+      const div = document.createElement('div')
+      expect(div.classList.length).toBe(0)
+      div.className = ' \t\n\f\r '
+      expect(div.classList.length).toBe(0)
+    })
+
+    test('preserve non-ASCII whitespace in class tokens', () => {
+      const div = document.createElement('div')
+      div.className = '\u00A0'
+      expect(div.classList.length).toBe(1)
+      expect(div.classList.value).toBe('\u00A0')
+
+      div.className = ' \t中文\u00A0class\r\n\f\u3000 '
+      expect(div.classList.length).toBe(2)
+      expect(div.classList.value).toBe('中文\u00A0class \u3000')
+    })
+
     test('get length', () => {
       const div = document.createElement('div')
       div.classList.add('test1')
