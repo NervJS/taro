@@ -85,6 +85,46 @@ function normalizePackagePath (value: string): string {
   return normalizePathForAsyncSubPackage(value).replace(/^\/+|\/+$/g, '')
 }
 
+function getHostArtifactRoot (combination: any): string | null {
+  if (!combination || typeof combination.appPath !== 'string') return null
+  const appPath = path.resolve(combination.appPath)
+  const outputRoot = typeof combination.outputRoot === 'string' && combination.outputRoot
+    ? combination.outputRoot
+    : typeof combination.outputDir === 'string' && combination.outputDir
+      ? path.relative(appPath, path.resolve(combination.outputDir))
+      : ''
+  if (!outputRoot || path.isAbsolute(outputRoot)) return null
+  const normalizedOutputRoot = path.posix.normalize(outputRoot.replace(/\\/g, '/')).replace(/\/+$/, '')
+  if (!normalizedOutputRoot || path.posix.isAbsolute(normalizedOutputRoot)) return null
+  const segments = normalizedOutputRoot.split('/').filter(Boolean)
+  const firstRealIndex = segments.findIndex(segment => segment !== '.' && segment !== '..')
+  if (firstRealIndex === -1) return null
+  return path.resolve(appPath, ...segments.slice(0, firstRealIndex + 1))
+}
+
+function assertAsyncRootWithinHostArtifactDir (combination: any, asyncRoot: string): void {
+  if (!combination || typeof combination.appPath !== 'string') return
+  const hostArtifactRoot = getHostArtifactRoot(combination)
+  if (!hostArtifactRoot) return
+  const outputRoot = typeof combination.outputRoot === 'string' && combination.outputRoot
+    ? combination.outputRoot
+    : typeof combination.outputDir === 'string'
+      ? path.relative(path.resolve(combination.appPath), path.resolve(combination.outputDir))
+      : 'dist'
+  const outputDir = typeof combination.outputDir === 'string'
+    ? path.resolve(combination.outputDir)
+    : path.resolve(combination.appPath, outputRoot)
+  const target = path.resolve(outputDir, asyncRoot)
+  const relative = path.relative(hostArtifactRoot, target)
+  const normalizedRelative = relative.replace(/\\/g, '/')
+  if (!normalizedRelative || normalizedRelative === '..' || normalizedRelative.startsWith('../') || path.isAbsolute(relative)) {
+    throw new Error(
+      `[${PLUGIN_NAME}] 异步分包 root "${asyncRoot}" 解析到 "${normalizePathForAsyncSubPackage(target)}"，` +
+      `超出宿主制品目录 "${normalizePathForAsyncSubPackage(hostArtifactRoot)}"，请减少前导 "../" 或调整 outputRoot。`
+    )
+  }
+}
+
 function subPackageRootsOverlap (leftRoot: string, rightRoot: string): boolean {
   const left = normalizePackagePath(leftRoot)
   const right = normalizePackagePath(rightRoot)
@@ -527,6 +567,7 @@ export default class AsyncSubPackagePlugin {
   updateAsyncRootMap (asyncRootMap: Map<string, string>) {
     this.asyncRootMap = new Map(asyncRootMap)
     this.asyncRuntimeRoots = Array.from(asyncRootMap.entries()).map(([sourceRoot, asyncRoot]) => ({ sourceRoot, asyncRoot }))
+    this.assertConfiguredAsyncRootsWithinArtifactDir()
   }
 
   updateAsyncRuntimeRoots (asyncRuntimeRoots: AsyncSubPackageRuntimeRoot[]) {
@@ -535,6 +576,15 @@ export default class AsyncSubPackagePlugin {
 
   updateAsyncRules (rules: NormalizedAsyncSubPackageRule[]) {
     this.asyncRules = rules.map(rule => ({ ...rule, roots: [...rule.roots] }))
+    this.assertConfiguredAsyncRootsWithinArtifactDir()
+  }
+
+  private assertConfiguredAsyncRootsWithinArtifactDir () {
+    const combination = this.miniPlugin?.options?.combination
+    if (!combination) return
+    for (const asyncRoot of this.getConfiguredAsyncRoots()) {
+      assertAsyncRootWithinHostArtifactDir(combination, asyncRoot)
+    }
   }
 
   private isEnabled (): boolean {
@@ -561,6 +611,7 @@ export default class AsyncSubPackagePlugin {
   }
 
   apply (compiler?: Compiler) {
+    this.assertConfiguredAsyncRootsWithinArtifactDir()
     if (compiler && !this.appliedCompilers.has(compiler)) {
       this.appliedCompilers.add(compiler)
       compiler.hooks.compilation.tap(PLUGIN_NAME, (compilation: any) => {

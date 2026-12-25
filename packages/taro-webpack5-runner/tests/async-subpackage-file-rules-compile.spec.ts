@@ -1343,6 +1343,7 @@ describe('async subpackage shared rules (minChunks / minSize)', () => {
     preGuardCacheGroups?: boolean
     applyPluginInRun?: boolean
     extraPlugins?: (ctx: { dir: string, sourceDir: string, appConfig: any, miniPlugin: any }) => any[]
+    outputRoot?: string
   }): Promise<{ assets: Record<string, string>, errors: string[], warnings: string[], appJson: any }> {
     const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-async-reg-'))
     tempDirs.push(dir)
@@ -1366,7 +1367,14 @@ describe('async subpackage shared rules (minChunks / minSize)', () => {
       options: {
         sourceDir,
         fileType: { style: '.wxss', templ: '.wxml', config: '.json' },
-        combination: { config: {} },
+        combination: params.outputRoot
+          ? {
+            appPath: dir,
+            outputRoot: params.outputRoot,
+            outputDir: path.join(dir, params.outputRoot),
+            config: {},
+          }
+          : { config: {} },
       },
       hooks: { afterGenerateFiles: new SyncHook(['compilation']) },
       getConfigFilePath: () => path.join(sourceDir, 'app.json'),
@@ -3436,4 +3444,61 @@ describe('async subpackage shared rules (minChunks / minSize)', () => {
     expect(compilation.errors).toEqual([])
     expect(compilation.assets['widgets/index.js'].source()).toBe("require('./async-1006.js')")
   })
+
+  test('validates legacy async root map against host artifact directory', () => {
+    const appPath = path.resolve('/virtual-taro-host')
+    const plugin = new AsyncSubPackagePlugin({
+      options: {
+        combination: {
+          appPath,
+          outputRoot: 'dist/cart',
+          outputDir: path.join(appPath, 'dist/cart'),
+          config: {},
+        },
+        fileType: {},
+      },
+    } as any)
+    expect(() => plugin.updateAsyncRootMap(new Map([['src/a', '../cart-async']]))).not.toThrow()
+    expect(() => plugin.updateAsyncRootMap(new Map([['src/a', '../../outside']]))).toThrow(/超出宿主制品目录/)
+  })
+
+  test.each([
+    { name: 'sibling', outputRoot: 'dist/cart', root: '../cart-async' },
+    { name: 'cross-level', outputRoot: 'dist/pages/cart', root: '../../subpackages/order/cart-async' },
+  ])('allows $name async root within host artifact directory', async ({ outputRoot, root }) => {
+    const result = await compileInlineScenario({
+      files: {
+        'src/pages/home/index.js': "export function load () { return import('../../components/panel') }",
+        'src/components/panel.js': "export const PANEL = 'ARTIFACT_BOUNDS_MARK'",
+      },
+      entries: { 'pages/home/index': 'pages/home/index.js' },
+      appConfig: { pages: ['pages/home/index'] },
+      ruleInputs: [{ test: /^src\/components\/panel/, root }],
+      outputRoot,
+    })
+    expect(result.errors).toEqual([])
+    expect(result.assets[`${root}/index.js`]).toContain('require(')
+  }, 60000)
+
+  test.each([
+    { name: 'too many parents', outputRoot: 'dist/cart', root: '../../outside/cart-async' },
+    { name: 'default outputRoot', outputRoot: 'dist', root: '../outside/cart-async' },
+  ])('rejects $name async root outside host artifact directory', async ({ outputRoot, root }) => {
+    let error: unknown
+    try {
+      await compileInlineScenario({
+        files: {
+          'src/pages/home/index.js': "export function load () { return import('../../components/panel') }",
+          'src/components/panel.js': "export const PANEL = 'ARTIFACT_BOUNDS_MARK'",
+        },
+        entries: { 'pages/home/index': 'pages/home/index.js' },
+        appConfig: { pages: ['pages/home/index'] },
+        ruleInputs: [{ test: /^src\/components\/panel/, root }],
+        outputRoot,
+      })
+    } catch (caught) {
+      error = caught
+    }
+    expect(String(error)).toMatch(/超出宿主制品目录/)
+  }, 60000)
 })
