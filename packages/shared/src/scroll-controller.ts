@@ -50,12 +50,28 @@ function findScrollAnchor (container: HTMLElement, id: string, localOnly: boolea
 }
 
 /** Allow replacement nodes in the original ScrollView, even if the ID is reused elsewhere. */
-function captureScrollAnchorScope (container: HTMLElement, target?: HTMLElement | null) {
+function captureScrollAnchorScope (container: HTMLElement, target: HTMLElement | null | undefined, native: boolean) {
   const owner = (node: HTMLElement) => node.parentElement?.closest('taro-scroll-view-core, .taro-scroll')
   // A target missing at dispatch time may only appear in the requesting view.
   const originalOwner = target ? owner(target) : container
   const local = !target || container.contains(target)
-  return (node: HTMLElement) => container.contains(node) === local && owner(node) === originalOwner
+  // Native scrollIntoView can scroll ordinary overflow boxes between the target
+  // and its owner. A delayed lookup must not pick up another box's copy of the ID.
+  const scrollParents = (node: HTMLElement) => {
+    const parents: HTMLElement[] = []
+    for (let p = node.parentElement; p && p !== container && p.nodeType === 1; p = p.parentElement) {
+      const css = container.ownerDocument.defaultView?.getComputedStyle(p)
+      if (css && [css.overflow, css.overflowX, css.overflowY].some(value => /auto|scroll|hidden|overlay/.test(value))) parents.push(p)
+    }
+    return parents
+  }
+  const original = native && target ? scrollParents(target) : undefined
+  return (node: HTMLElement) => {
+    if (container.contains(node) !== local || owner(node) !== originalOwner) return false
+    if (!original) return true
+    const current = scrollParents(node)
+    return current.length === original.length && current.every((p, i) => p === original[i])
+  }
 }
 
 /** One destination per axis and one layout retry per scrollport. */
@@ -80,7 +96,7 @@ export class ScrollController {
 
   capture (id: string) {
     const find = () => findScrollAnchor(this.el, id, this.options().offset != null)
-    const matches = captureScrollAnchorScope(this.el, find())
+    const matches = captureScrollAnchorScope(this.el, find(), this.options().offset == null)
     return () => {
       const target = find()
       return target && matches(target) ? target : undefined
@@ -148,18 +164,15 @@ export class ScrollController {
       if (!command || !(axis === 'top' ? scrollY : scrollX)) continue
       const key = property[axis]
       const current = this.motions[axis]
-      // A repeated controlled prop takes ownership without restarting its animation.
-      if (controlled && current && current.command.value === command.value) {
-        current.anchor = undefined
-        continue
-      }
-      this.stop(axis)
-      // A visible native mount has already aligned both axes. Its extra layout
-      // check is obsolete after any new command, unlike a still-hidden target.
+      // Claim the axis even if the same animation can continue. A visible
+      // native mount needs no further layout check after a new command.
       if (this.pending?.recheck) this.pending = undefined
       if (this.pending && Number.isFinite(command.value)) this.pending.axes[axis] = false
+      const reuse = controlled && current && current.command.value === command.value
+      if (reuse) current.anchor = undefined
+      else this.stop(axis)
       this.syncRetry()
-      if (!Number.isFinite(command.value)) continue
+      if (reuse || !Number.isFinite(command.value)) continue
       // A visible subpixel difference can be rounding. Equal writes still have
       // to interrupt a native smooth scroll before its first frame.
       const close = controlled && Math.abs(this.el[key] - command.value) < 0.5 && this.el.getClientRects().length
@@ -215,15 +228,15 @@ export class ScrollController {
     const { axes: requested = { left: scrollX, top: scrollY }, coordinates = {}, fallback, initial } = update
     const target = find()
     this.pending = undefined
-    if (!target) {
+    // Only local targets can be aligned on one axis without interrupting the other.
+    const partial = (scrollX && !requested.left) || (scrollY && !requested.top)
+    if (!target || (partial && !this.el.contains(target))) {
       this.syncRetry()
       return false
     }
     const hidden = target.getClientRects?.().length === 0 || this.el.getClientRects?.().length === 0
     const wasSmooth = this.nativeSmooth
-    const partial = (scrollX && !requested.left) || (scrollY && !requested.top)
-    // Native scrollIntoView can move an axis already claimed by a newer command.
-    const native = offset == null && !(partial && this.el.contains(target))
+    const native = offset == null && !partial
     if (hidden && wasSmooth) {
       stopNativeScrollAnchor(this.el)
       this.nativeSmooth = false

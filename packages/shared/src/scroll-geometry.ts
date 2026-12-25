@@ -13,6 +13,48 @@ function composedParent (node: Element): Element | null {
   return node.assignedSlot || node.parentElement || (parent?.nodeType === 11 ? (parent as ShadowRoot).host : null)
 }
 
+// Computed percentages and calc() expressions need a length basis. Resolve
+// mixed values as a CSS inset so negative translations are preserved.
+export function cssLength (doc: Document, value: string | undefined, extent: number) {
+  if (!value || value === 'auto') return 0
+  if (value.endsWith('%')) return extent * parseFloat(value) / 100
+  if (!value.includes('(')) return parseFloat(value) || 0
+  const host = doc.createElement('div')
+  const probe = host.appendChild(doc.createElement('div'))
+  host.style.cssText = `all:initial;position:fixed;visibility:hidden;pointer-events:none;contain:strict;width:${extent}px;height:0;left:0;top:0`
+  probe.style.cssText = 'all:initial;position:absolute'
+  probe.style.left = value
+  if (!probe.style.left) return 0
+  ;(doc.body || doc.documentElement).appendChild(host)
+  try {
+    return parseFloat(doc.defaultView?.getComputedStyle(probe).left || '') || 0
+  } finally {
+    host.remove()
+  }
+}
+
+function translateParts (value?: string) {
+  if (!value || value === 'none') return []
+  // Only spaces outside CSS functions separate translation components.
+  const parts: string[] = []
+  let depth = 0
+  let start = 0
+  for (let i = 0; i < value.length; i++) {
+    if (value[i] === '(') depth++
+    if (value[i] === ')') depth--
+    if (value[i] === ' ' && depth === 0) {
+      parts.push(value.slice(start, i))
+      start = i + 1
+    }
+  }
+  parts.push(value.slice(start))
+  return parts
+}
+
+function layoutZoom (css?: CSSStyleDeclaration) {
+  return parseFloat(css?.getPropertyValue?.('zoom') || '') || 1
+}
+
 function transformMatrix (transform?: string) {
   if (transform?.startsWith('matrix')) return transform.slice(transform.indexOf('(') + 1, -1).split(',').map(Number)
 }
@@ -96,7 +138,7 @@ function scrollTransform (
       vertical[2] = 0
     }
     // Layout zoom also applies to non-replaced inline wrappers.
-    const zoom = Number.parseFloat(computed?.getPropertyValue?.('zoom') || '') || 1
+    const zoom = layoutZoom(computed)
     if (transformVectors([horizontal, vertical], style, zoom)) perspective = true
     node = composedParent(node)
   }
@@ -135,31 +177,31 @@ function projectedRect (container: HTMLElement, target: HTMLElement, style?: CSS
     const css = view?.getComputedStyle(node)
     const parent = node.offsetParent as HTMLElement | null
     if (!parent) return
-    let x = node.offsetLeft + parent.clientLeft
-    let y = node.offsetTop + parent.clientTop
-    // Static scrollports and their children can share an offset parent.
+    // Each intervening scroll offset is in that wrapper's CSS pixels. Subtract
+    // it before applying the wrapper's zoom, even when it is statically positioned.
     const outside = !container.contains(parent)
-    if (outside) {
-      if (parent !== container.offsetParent) return
-      x -= container.offsetLeft + parent.clientLeft
-      y -= container.offsetTop + parent.clientTop
-    }
+    if (outside && parent !== container.offsetParent) return
     const next = outside ? container : parent
+    let zoom = layoutZoom(css)
+    let x = node.offsetLeft * zoom
+    let y = node.offsetTop * zoom
     for (let p = composedParent(node); p && p !== next; p = composedParent(p)) {
-      x -= p.scrollLeft
-      y -= p.scrollTop
+      const scale = layoutZoom(view?.getComputedStyle(p))
+      x = (x - p.scrollLeft) * scale
+      y = (y - p.scrollTop) * scale
+      zoom *= scale
     }
-    x -= next.scrollLeft
-    y -= next.scrollTop
+    x += (outside ? -container.offsetLeft : next.clientLeft) - next.scrollLeft
+    y += (outside ? -container.offsetTop : next.clientTop) - next.scrollTop
     const [ox, oy, oz = 0] = (css?.transformOrigin || '0 0').split(' ').map(parseFloat)
     const projection = view?.getComputedStyle(next)
     const distance = parseFloat(projection?.perspective || '')
     const [px, py] = (projection?.perspectiveOrigin || '0 0').split(' ').map(parseFloat)
-    const [tx, ty, tz = '0'] = css?.translate && css.translate !== 'none' ? css.translate.split(' ') : []
-    const length = (v: string, size: number) => v?.endsWith('%') ? parseFloat(v) * size / 100 : parseFloat(v) || 0
+    const [tx, ty, tz] = translateParts(css?.translate)
     const box = borderBoxSize(node, css)
-    x += ox + length(tx, box.width)
-    y += oy + length(ty, box.height)
+    x += (ox + cssLength(node.ownerDocument, tx, box.width)) * zoom
+    y += (oy + cssLength(node.ownerDocument, ty, box.height)) * zoom
+    const depth = oz + cssLength(node.ownerDocument, tz, 0)
     for (const p of corners) {
       p[0] -= ox
       p[1] -= oy
@@ -168,10 +210,10 @@ function projectedRect (container: HTMLElement, target: HTMLElement, style?: CSS
     transformVectors(corners, css, 1, true)
     for (const point of corners) {
       const [left, top] = point
-      const z = point[2] + oz + parseFloat(tz)
+      const z = (point[2] + depth) * zoom
       const w = distance ? 1 - z / distance : 1
-      point[0] = px + (x + left - px) / w
-      point[1] = py + (y + top - py) / w
+      point[0] = px + (x + left * zoom - px) / w
+      point[1] = py + (y + top * zoom - py) / w
       point[2] = projection?.transformStyle === 'preserve-3d' ? z / w : 0
     }
     node = next

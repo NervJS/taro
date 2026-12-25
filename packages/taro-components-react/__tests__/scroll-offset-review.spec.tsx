@@ -223,6 +223,46 @@ describe('controlled anchor scrolling', () => {
     expect(jest.getTimerCount()).toBe(0)
   })
 
+  it.each(['same', 'sibling', 'moved'])('limits a delayed native lookup to its original scroll ancestors (%s)', change => {
+    mockStyle(node => (node as HTMLElement).style)
+    const view = (active: boolean) => (
+      <ScrollView scrollY scrollIntoView={active ? 'anchor' : undefined} scrollWithAnimation={false}>
+        <div style={{ overflowY: 'auto' }}><div id='anchor' data-hidden='true' /></div>
+        <div style={{ overflow: 'auto' }} />
+      </ScrollView>
+    )
+    const { container, rerender } = render(view(false))
+    const root = container.firstElementChild!
+    rerender(view(true))
+    const parent = root.firstElementChild!
+    const old = parent.firstElementChild!
+    const target = change === 'moved' ? old : document.createElement('div')
+    old.remove()
+    target.id = 'anchor'
+    target.removeAttribute('data-hidden')
+    const destination = change === 'same' ? parent : root.lastElementChild!
+    destination.appendChild(target)
+    jest.advanceTimersByTime(600)
+    expect(nativeScrollIntoView.mock.instances).toEqual(change === 'same' ? [target] : [])
+    expect(jest.getTimerCount()).toBe(0)
+  })
+
+  it.each(['scrollTop', 'scrollLeft'] as const)('keeps a newer %s when a hidden document anchor becomes visible', axis => {
+    const view = (visible: boolean) => (
+      <>
+        <ScrollView scrollX scrollY scrollIntoView='external' scrollWithAnimation={false} {...{ [axis]: visible ? 400 : undefined }} />
+        <div id='external' data-hidden={!visible} />
+      </>
+    )
+    const { container, rerender } = render(view(false))
+    expect(nativeScrollIntoView).toHaveBeenCalledTimes(1)
+    rerender(view(true))
+    jest.advanceTimersByTime(600)
+    expect(container.firstElementChild![axis]).toBe(400)
+    expect(nativeScrollIntoView).toHaveBeenCalledTimes(1)
+    expect(jest.getTimerCount()).toBe(0)
+  })
+
   it.each([
     ['scrollTop', false], ['scrollLeft', false],
     ['scrollTop', true], ['scrollLeft', true],
@@ -585,6 +625,27 @@ describe('controlled anchor scrolling', () => {
     expect(root.scrollTop).toBe(600)
     jest.advanceTimersByTime(300)
     expect(root.scrollLeft).toBe(20)
+  })
+
+  it.each(['scrollTop', 'scrollLeft'] as const)('reclaims %s from a hidden anchor when reusing a running animation', axis => {
+    const view = (active: boolean, value?: number) => (
+      <ScrollView scrollX={axis === 'scrollLeft'} scrollY={axis === 'scrollTop'} scrollWithAnimation
+        scrollIntoView={active ? 'anchor' : undefined} scrollIntoViewOffset={0} {...{ [axis]: value }}>
+        <div id='anchor' data-hidden='true' />
+      </ScrollView>
+    )
+    const { container, rerender } = render(view(false, 400))
+    const root = container.firstElementChild!
+    jest.advanceTimersByTime(120)
+    expect(root[axis]).toBeGreaterThan(0)
+    rerender(view(true))
+    rerender(view(true, 400))
+    root.firstElementChild!.removeAttribute('data-hidden')
+    jest.advanceTimersByTime(420)
+    expect(root[axis]).toBe(400)
+    jest.advanceTimersByTime(600)
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(jest.getTimerCount()).toBe(0)
   })
 
   it('cancels a hidden retry when both coordinates replace the initial visible anchor', () => {
@@ -1157,6 +1218,59 @@ describe('controlled anchor scrolling', () => {
     target.getBoundingClientRect = () => ({ left: 305.56, top: 240.56, width: 24, height: 22 }) as DOMRect
     scrollIntoViewWithOffset(container, target, { offset: 10, scrollX: true, scrollY: true, alignment: 'start', behavior: 'auto' })
     expect(scrollTo).toHaveBeenCalledWith({ left: 260, top: mode === 'transformed child' ? 330 : 310, behavior: 'auto' })
+  })
+
+  it.each([
+    ['calc(50% + 10px) 30px', 230, 330],
+    ['10px calc(50% + 10px)', 210, 320],
+    ['calc(50% - 30px) 25% 0px', 190, 305],
+  ] as const)('resolves the full translate expression under perspective (%s)', (translate, left, top) => {
+    const outer = document.createElement('div')
+    const container = outer.appendChild(document.createElement('div'))
+    const target = container.appendChild(document.createElement('div'))
+    Object.defineProperties(target, {
+      offsetParent: { value: container },
+      offsetLeft: { value: 200 },
+      offsetTop: { value: 300 },
+      offsetWidth: { value: 40 },
+      offsetHeight: { value: 20 },
+    })
+    mockStyle(node => {
+      if (node === outer) return { perspective: '500px' }
+      if (node === target) return { translate }
+      // jsdom has no layout engine. Check the expression and percentage basis passed to CSS.
+      const value = (node as HTMLElement).style.left
+      if (!value) return {}
+      const size = parseFloat(node.parentElement!.style.width)
+      expect(value).toBe(translate.match(/calc\([^)]+\)/)![0])
+      return { left: `${size / 2 + (value.includes('-') ? -30 : 10)}px` }
+    })
+    const before = document.body.childElementCount
+    scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: true, scrollY: true, alignment: 'start', behavior: 'auto' })
+    expect(scrollTo).toHaveBeenCalledWith({ left, top, behavior: 'auto' })
+    expect(document.body.childElementCount).toBe(before)
+  })
+
+  it.each([true, false])('maps zoomed boxes and intervening scrolls into the port under perspective (positioned=%s)', positioned => {
+    const outer = document.createElement('div')
+    const container = outer.appendChild(document.createElement('div'))
+    const wrapper = container.appendChild(document.createElement('div'))
+    const target = wrapper.appendChild(document.createElement('div'))
+    mockStyle(node => node === outer ? { perspective: '500px' } : {
+      getPropertyValue: key => key === 'zoom' ? node === wrapper ? '2' : node === target ? '1.5' : '1' : '',
+    })
+    Object.defineProperties(wrapper, { offsetParent: { value: container }, offsetTop: { value: 60 }, clientTop: { value: 6 } })
+    Object.defineProperties(target, {
+      offsetParent: { value: positioned ? wrapper : container },
+      offsetTop: { value: positioned ? 100 : 144 },
+      offsetHeight: { value: 20 },
+    })
+    Object.defineProperty(container, 'clientHeight', { value: 100 })
+    wrapper.scrollTop = 24
+    container.scrollTop = 50
+    // (100 * 1.5 + 6 - 24 + 60) * 2 = 384. The target is 60px tall in the port.
+    scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: false, scrollY: true, alignment: 'end', behavior: 'auto' })
+    expect(scrollTo).toHaveBeenCalledWith({ top: 344, behavior: 'auto' })
   })
 
   it.each(['svg', 'static', 'perspective', 'scrollport', 'deferred'])('leaves outer scrolling untouched while measuring %s', mode => {
