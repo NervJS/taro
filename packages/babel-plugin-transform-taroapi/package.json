@@ -22,7 +22,7 @@
   },
   "devDependencies": {
     "@babel/core": "^7.24.7",
-    "@babel/types": "^7.24.0",
+    "@babel/types": "^7.27.0",
     "@types/babel__core": "^7.20.5"
   },
   "peerDependencies": {

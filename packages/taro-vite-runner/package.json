@@ -55,7 +55,7 @@
     "vite-plugin-static-copy": "^0.17.1"
   },
   "devDependencies": {
-    "@babel/types": "^7.24.0",
+    "@babel/types": "^7.27.0",
     "@tarojs/taro": "workspace:*",
     "@types/babel__core": "^7.20.5",
     "@types/sax": "^1.2.4",
