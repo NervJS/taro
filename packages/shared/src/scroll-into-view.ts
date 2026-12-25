@@ -17,6 +17,42 @@ export function captureScrollAnchorScope (container: HTMLElement, target?: HTMLE
   return (node: HTMLElement) => container.contains(node) === local && owner(node) === originalOwner
 }
 
+// Rects include ancestor transforms. Using rounded layout dimensions to infer
+// the scale would amplify subpixel rounding over long scroll distances.
+function scrollScale (container: HTMLElement, outer: DOMRect, css?: CSSStyleDeclaration) {
+  const view = container.ownerDocument.defaultView
+  if (!view) return { x: 1, y: 1 }
+  let x = 1
+  let y = 1
+  let node: Element | null = container
+  while (node) {
+    const style = node === container ? css : view.getComputedStyle(node)
+    const zoom = Number.parseFloat(style?.getPropertyValue?.('zoom') || '') || 1
+    x *= zoom
+    y *= zoom
+    if (style?.scale && style.scale !== 'none') {
+      const [sx, sy = sx] = style.scale.split(' ').map(Number)
+      x *= Math.abs(sx)
+      y *= Math.abs(sy)
+    }
+    if (style?.transform && style.transform !== 'none') {
+      if (!view.DOMMatrixReadOnly) {
+        // Only fall back to the size ratio for transformed legacy WebViews.
+        return {
+          x: container.offsetWidth ? outer.width / container.offsetWidth : 1,
+          y: container.offsetHeight ? outer.height / container.offsetHeight : 1,
+        }
+      }
+      const { a, b, c, d } = new view.DOMMatrixReadOnly(style.transform)
+      x *= Math.hypot(a, b)
+      y *= Math.hypot(c, d)
+    }
+    // Follow the rendered tree across slots and shadow boundaries.
+    node = node.assignedSlot || node.parentElement || (node.parentNode as ShadowRoot)?.host
+  }
+  return { x, y }
+}
+
 /** Scroll only the supplied container, applying an offset to the aligned target position. */
 export function scrollIntoViewWithOffset (
   container: HTMLElement,
@@ -36,8 +72,8 @@ export function scrollIntoViewWithOffset (
   const { offset, scrollX, scrollY, alignment, behavior } = options
   const outer = container.getBoundingClientRect()
   const inner = target.getBoundingClientRect()
-  const scaleX = container.offsetWidth ? outer.width / container.offsetWidth : 1
-  const scaleY = container.offsetHeight ? outer.height / container.offsetHeight : 1
+  const css = container.ownerDocument.defaultView?.getComputedStyle(container)
+  const { x: scaleX, y: scaleY } = scrollScale(container, outer, css)
 
   function delta (start: number, size: number, extent: number, align: ScrollLogicalPosition) {
     if (align === 'center') return start - (extent - size) / 2
@@ -49,8 +85,6 @@ export function scrollIntoViewWithOffset (
     }
     return start
   }
-
-  const css = container.ownerDocument.defaultView?.getComputedStyle(container)
 
   function scrollPadding (value: string | undefined, extent: number) {
     if (value?.endsWith('%')) return extent * Number.parseFloat(value) / 100

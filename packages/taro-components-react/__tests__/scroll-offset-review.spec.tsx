@@ -47,6 +47,22 @@ describe('controlled anchor scrolling', () => {
     expect(nativeScrollIntoView).toHaveBeenCalledTimes(1)
   })
 
+  it('treats a null offset from JavaScript as absent and an explicit zero as local', () => {
+    const view = (offset?: number | null) => (
+      <ScrollView scrollY scrollIntoView='anchor' scrollIntoViewOffset={offset as number} scrollIntoViewAlignment='start'>
+        <div id='anchor' />
+      </ScrollView>
+    )
+    const { rerender } = render(view(null))
+    expect(nativeScrollIntoView).toHaveBeenCalledTimes(1)
+    rerender(view(undefined))
+    expect(nativeScrollIntoView).toHaveBeenCalledTimes(1)
+    rerender(view(0))
+    jest.advanceTimersByTime(550)
+    expect(scrollTo).toHaveBeenCalledTimes(1)
+    expect(scrollTo).toHaveBeenCalledWith({ top: 150, behavior: 'smooth' })
+  })
+
   it('keeps the visible native anchor and its initial retry in StrictMode', () => {
     nativeScrollIntoView.mockImplementation(function () { this.parentElement.scrollTop = 150 })
     const { container } = render(
@@ -842,9 +858,34 @@ describe('controlled anchor scrolling', () => {
     expect(scrollTo).toHaveBeenCalledWith({ top: 105, behavior: 'auto' })
   })
 
+  it.each([
+    { scale: 'none', zoom: '1', x: 1, y: 1 },
+    { scale: '1.0025', zoom: '1', x: 1.0025, y: 1.0025 },
+    { scale: '1.2 0.8', zoom: '1.1', x: 1.32, y: 0.88 },
+  ])('keeps distant anchors accurate with fractional layout, scale $scale and zoom $zoom', ({ scale, zoom, x, y }) => {
+    const parent = document.createElement('div')
+    const container = document.createElement('div')
+    const target = document.createElement('div')
+    parent.appendChild(container)
+    container.appendChild(target)
+    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+      node === parent ? { scale } : node === container ? { getPropertyValue: (name: string) => name === 'zoom' ? zoom : '' } : {}
+    ) as CSSStyleDeclaration)
+    Object.defineProperties(container, { offsetWidth: { value: 100 }, offsetHeight: { value: 100 } })
+    container.getBoundingClientRect = () => ({ top: 0, left: 0, width: 100.25 * x, height: 100.25 * y }) as DOMRect
+    target.getBoundingClientRect = () => ({ top: 10000 * y, left: 9000 * x, width: 20, height: 20 }) as DOMRect
+    scrollIntoViewWithOffset(container, target, { offset: 0, scrollX: true, scrollY: true, alignment: 'start', behavior: 'auto' })
+    const [position] = scrollTo.mock.calls[0]
+    expect(position.top).toBeCloseTo(10000)
+    expect(position.left).toBeCloseTo(9000)
+  })
+
   it('converges nearest alignment in scaled containers and bypasses instance overrides', () => {
     const container = document.createElement('div')
     const target = document.createElement('div')
+    jest.spyOn(window, 'getComputedStyle').mockImplementation(node => (
+      node === container ? { transform: 'matrix(2, 0, 0, 2, 0, 0)' } : {}
+    ) as CSSStyleDeclaration)
     Object.defineProperties(container, {
       offsetHeight: { value: 100 }, offsetWidth: { value: 100 }, clientHeight: { value: 100 },
     })

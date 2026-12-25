@@ -120,6 +120,56 @@ it('measures each animated offset frame from the original position', async () =>
   }
 })
 
+it.each(['resume', 'replace', 'disable'])('stops both frames while hidden and respects later writes (%s)', async mode => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    scrollX: true, animated: true, mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  jest.useFakeTimers()
+  const frames = mockScrollFrames()
+  let hidden = false
+  root.getClientRects = () => ({ length: hidden ? 0 : 1 } as DOMRectList)
+  try {
+    await page.rootInstance.mpScrollIntoViewMethod('anchor')
+    frames.advance(1100)
+    expect([root.scrollLeft, root.scrollTop]).toEqual([50, 30])
+    hidden = true
+    if (mode === 'replace') await page.rootInstance.mpScrollToMethod({ top: 0 })
+    frames.advance(1200)
+    expect(frames.frames).toHaveLength(0)
+    expect([root.scrollLeft, root.scrollTop]).toEqual([50, 30])
+    if (mode === 'disable') root.setAttribute('scroll-x', 'false')
+    jest.advanceTimersByTime(1100)
+    hidden = false
+    jest.advanceTimersByTime(500)
+    frames.advance(1800)
+    expect([root.scrollLeft, root.scrollTop]).toEqual([mode === 'disable' ? 50 : 250, mode === 'replace' ? 0 : 150])
+    expect(jest.getTimerCount()).toBe(0)
+  } finally {
+    page.rootInstance.disconnectedCallback()
+    frames.restore()
+    jest.useRealTimers()
+    scrollTo.mockRestore()
+  }
+})
+
+it('invalidates both animated axes even when reconnected before the next frame', async () => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    scrollX: true, animated: true, mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  const frames = mockScrollFrames()
+  try {
+    await page.rootInstance.mpScrollIntoViewMethod('anchor')
+    frames.advance(1100)
+    page.rootInstance.disconnectedCallback()
+    frames.advance(1600)
+    expect([root.scrollLeft, root.scrollTop]).toEqual([50, 30])
+    expect(frames.frames).toHaveLength(0)
+  } finally {
+    frames.restore()
+    scrollTo.mockRestore()
+  }
+})
+
 it.each([
   { axis: 'top', animated: true },
   { axis: 'left', animated: true },
@@ -547,6 +597,45 @@ it.each([false, true])('checks an imperative anchor after the axis renders (visi
     expect([root.scrollLeft, root.scrollTop]).toEqual([visible ? 270 : 120, 350])
   } finally {
     page.rootInstance.disconnectedCallback()
+    scrollTo.mockRestore()
+  }
+})
+
+it('rejects a target moved into a nested view after enabling an axis', async () => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({
+    mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  try {
+    const nested = page.doc.createElement('taro-scroll-view-core')
+    root.appendChild(nested)
+    root.setAttribute('scroll-x', 'true')
+    nested.appendChild(target)
+    root.setAttribute('scroll-top', '400')
+    await page.waitForChanges()
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect([root.scrollLeft, root.scrollTop]).toEqual([0, 400])
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it.each(['', 'missing', 'next'])('retains fallback coordinates unless a replacement anchor resolves (%s)', async selector => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({
+    mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  try {
+    const next = page.doc.createElement('div')
+    next.id = 'next'
+    next.getBoundingClientRect = target.getBoundingClientRect
+    root.appendChild(next)
+    root.setAttribute('scroll-x', 'true')
+    await page.rootInstance.mpScrollToMethod({ left: 120, top: 400 })
+    await page.rootInstance.mpScrollIntoViewMethod('anchor')
+    root.setAttribute('scroll-into-view', selector)
+    root.setAttribute('scroll-left', '0')
+    await page.waitForChanges()
+    expect([root.scrollLeft, root.scrollTop]).toEqual([0, selector === 'next' ? 150 : 400])
+  } finally {
     scrollTo.mockRestore()
   }
 })

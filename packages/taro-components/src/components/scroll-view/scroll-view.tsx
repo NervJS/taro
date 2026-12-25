@@ -18,9 +18,9 @@ interface ScrollCoordinates {
 }
 
 interface PendingAnchor extends ScrollCoordinates {
-  selector?: string
+  selector: string
   beforeAnchor?: ScrollCoordinates
-  matchesScope?: (node: HTMLElement) => boolean
+  matchesScope: (node: HTMLElement) => boolean
 }
 
 interface DeferredAnchor {
@@ -170,7 +170,8 @@ export class ScrollView implements ComponentInterface {
         this.deferredCoordinates[coordinate] = this.renderCoordinates[coordinate]
       }
     } else if (this.mpScrollIntoViewOffset != null) {
-      this.pendingAnchor = { ...this.pendingAnchor, ...this.renderCoordinates }
+      this.pendingAnchor ??= this.createPendingAnchor()
+      if (this.renderCoordinates) Object.assign(this.pendingAnchor, this.renderCoordinates)
       this.renderCoordinates = undefined
     }
     // Only discard a disabled axis, since the other one may be enabled next.
@@ -194,42 +195,43 @@ export class ScrollView implements ComponentInterface {
     if (this.mpScrollIntoViewOffset != null && !this.pendingAnchor && !this.deferredAnchor) this.scheduleAnchorUpdate()
   }
 
+  private createPendingAnchor (selector = this.mpScrollIntoView, target = this.findAnchorTarget(selector)): PendingAnchor {
+    const pending: PendingAnchor = { selector, matchesScope: captureScrollAnchorScope(this.el, target) }
+    // A new anchor takes precedence, but a missing or cleared target must
+    // still honor the latest coordinate on each axis, even across replacements.
+    if (this.pendingAnchor) {
+      const { left, top, beforeAnchor } = this.pendingAnchor
+      pending.beforeAnchor = { left: left ?? beforeAnchor?.left, top: top ?? beforeAnchor?.top }
+    }
+    return pending
+  }
+
   private scheduleAnchorUpdate () {
     this.deferredAnchor = undefined
     this.syncLayoutRetry()
     this.renderCoordinates = undefined
-    const pending: PendingAnchor = {
-      matchesScope: captureScrollAnchorScope(this.el, this.findAnchorTarget(this.mpScrollIntoView)),
-    }
-    if (this.pendingAnchor) {
-      // A newer anchor (or an explicit offset) takes precedence over earlier writes.
-      this.applyScrollCoordinates(this.pendingAnchor)
-      this.pendingAnchor = pending
-      return
-    }
-
-    this.pendingAnchor = pending
-    Promise.resolve().then(() => this.flushAnchorUpdate())
+    if (!this.pendingAnchor) Promise.resolve().then(() => this.flushAnchorUpdate())
+    this.pendingAnchor = this.createPendingAnchor()
   }
 
   private flushAnchorUpdate () {
     // Wait for the new overflow classes before measuring the scrollport.
     if (!this.pendingAnchor || (this.scrollAxesChanged && this.mpScrollIntoViewOffset != null)) return
-    const { selector = this.mpScrollIntoView, beforeAnchor, matchesScope, ...coordinates } = this.pendingAnchor
+    const { selector, beforeAnchor, matchesScope, ...coordinates } = this.pendingAnchor
     this.pendingAnchor = undefined
     if (!this.el.isConnected) return
     const { left, top } = coordinates
     const needsAnchor = (this.scrollX && !left) || (this.scrollY && !top)
     if (this.mpScrollIntoViewOffset != null) {
       const target = needsAnchor && this.findAnchorTarget(selector)
-      if (target && (!matchesScope || matchesScope(target))) {
+      if (target && matchesScope(target)) {
         return this.alignOffsetAnchor(target, this.mpScrollIntoViewOffset, coordinates, beforeAnchor)
       }
       if (beforeAnchor) return this.applyScrollCoordinates({ ...beforeAnchor, ...coordinates })
     } else if (needsAnchor || (!left && !top)) {
       // Native scrollIntoView may move both axes. Apply only changed coordinates last.
       const target = this.findAnchorTarget(selector)
-      if (target && matchesScope?.(target)) this.scrollToNativeAnchor(target)
+      if (target && matchesScope(target)) this.scrollToNativeAnchor(target)
       else if (beforeAnchor) return this.applyScrollCoordinates({ ...beforeAnchor, ...coordinates })
     }
     this.applyScrollCoordinates(coordinates)
@@ -304,6 +306,9 @@ export class ScrollView implements ComponentInterface {
     // Removing the offset cancels the anchor, but not an independent pending write.
     if ((this.mpScrollIntoViewOffset != null || this.deferredCoordinates) &&
         (Number.isFinite(top?.value) || Number.isFinite(left?.value)) && this.el.getClientRects?.().length === 0) {
+      // Supersede queued frames now, before they can replace these destinations.
+      if (top) this.verticalScrollVersion++
+      if (left) this.horizontalScrollVersion++
       this.deferredCoordinates = { top, left }
       this.syncLayoutRetry()
       return
@@ -324,8 +329,18 @@ export class ScrollView implements ComponentInterface {
   private applyScrollCoordinate (axis: 'scrollTop' | 'scrollLeft', coordinate: ScrollCoordinate, isCurrent: () => boolean) {
     const { value, animated = this.animated, duration = 500 } = coordinate
     const from = this.el[axis]
+    const canWriteFrame = () => {
+      if (!isCurrent() || !this.el.isConnected) return false
+      if (this.el.getClientRects?.().length !== 0) return true
+      // Layout disappeared mid-animation. Resume from the actual position
+      // with this axis's destination and options once the scrollport returns.
+      this.deferredCoordinates ??= {}
+      this.deferredCoordinates[axis === 'scrollTop' ? 'top' : 'left'] = coordinate
+      this.syncLayoutRetry()
+      return false
+    }
     if (animated && from !== value && Number.isFinite(from) && Number.isFinite(duration) && duration > 0) {
-      easeOutScroll(from, value, duration, pos => (this.el[axis] = pos), isCurrent)
+      easeOutScroll(from, value, duration, pos => (this.el[axis] = pos), canWriteFrame)
       return
     }
     // Even an equal write must stop a pending native animation. One compositor
@@ -333,7 +348,7 @@ export class ScrollView implements ComponentInterface {
     this.el[axis] = value
     if (this.nativeSmoothScroll) {
       requestAnimationFrame(() => {
-        if (!isCurrent() || !this.el.isConnected) return
+        if (!canWriteFrame()) return
         this.nativeSmoothScroll = false
         if (this.el[axis] !== value) this.el[axis] = value
       })
@@ -355,6 +370,11 @@ export class ScrollView implements ComponentInterface {
   }
 
   disconnectedCallback () {
+    this.verticalScrollVersion++
+    this.horizontalScrollVersion++
+    this.nativeSmoothScroll = false
+    this.renderCoordinates = undefined
+    this.scrollAxesChanged = false
     this.pendingAnchor = undefined
     this.deferredAnchor = undefined
     this.deferredCoordinates = undefined
@@ -440,13 +460,7 @@ export class ScrollView implements ComponentInterface {
     this.syncLayoutRetry()
     this.renderCoordinates = undefined
     if (this.pendingAnchor) {
-      // Keep earlier coordinates only as a fallback if the anchor has no box at render time.
-      const { left, top, beforeAnchor } = this.pendingAnchor
-      this.pendingAnchor = {
-        selector,
-        matchesScope: captureScrollAnchorScope(this.el, target),
-        beforeAnchor: { left: left ?? beforeAnchor?.left, top: top ?? beforeAnchor?.top },
-      }
+      this.pendingAnchor = this.createPendingAnchor(selector, target)
       return
     }
     if (this.mpScrollIntoViewOffset != null) {

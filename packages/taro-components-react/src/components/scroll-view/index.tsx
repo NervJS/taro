@@ -75,6 +75,7 @@ function ScrollView (props: IProps) {
     retry: VoidFunction
   } | null>(null)
   const pendingScrollRef = useRef<Partial<Record<ScrollAxis, PendingScroll>>>({})
+  const offset = props.scrollIntoViewOffset ?? undefined
   const [containerHeight, setContainerHeight] = useState(0)
   const onTouchMove = (e) => {
     if (props.stopTouchMovePropagation !== false) {
@@ -169,7 +170,6 @@ function ScrollView (props: IProps) {
     const initial = !isInitializedRef.current
     isInitializedRef.current = true
     const id = typeof props.scrollIntoView === 'string' ? props.scrollIntoView : ''
-    const offset = props.scrollIntoViewOffset
     // Without an offset, only a new anchor ID should interrupt controlled scrolling.
     const key = offset === undefined ? JSON.stringify([id]) : JSON.stringify([id, offset, props.scrollIntoViewAlignment])
     if (anchorRetryRef.current?.key !== key) cancelAnchorRetry()
@@ -292,7 +292,7 @@ function ScrollView (props: IProps) {
     props.scrollLeft,
     props.scrollIntoView,
     props.scrollIntoViewAlignment,
-    props.scrollIntoViewOffset,
+    offset,
     // Animation changes the next scroll, not the current position.
     props.scrollX,
     props.scrollY
