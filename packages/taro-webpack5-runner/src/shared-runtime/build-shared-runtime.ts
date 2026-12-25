@@ -345,6 +345,36 @@ function getRetainedScriptTarget (request: string, configExt: string, templExt: 
   return `${request}.js`
 }
 
+function walkScriptDependencies (
+  source: string,
+  onDependency: (request: string, uncertain: boolean) => void
+) {
+  const ast = parse(source, { ecmaVersion: 'latest', sourceType: 'module' })
+  const visitSource = (node: any) => {
+    const value = getStaticStringLiteral(node)
+    if (value == null) onDependency('', true)
+    else onDependency(value, false)
+  }
+  simple(ast, {
+    CallExpression (node) {
+      if (!isRequireCall(node) || node.arguments.length === 0) return
+      visitSource(node.arguments[0])
+    },
+    ImportExpression (node) {
+      visitSource(node.source)
+    },
+    ImportDeclaration (node) {
+      visitSource(node.source)
+    },
+    ExportNamedDeclaration (node) {
+      if (node.source) visitSource(node.source)
+    },
+    ExportAllDeclaration (node) {
+      visitSource(node.source)
+    },
+  })
+}
+
 function collectUsingComponentFiles (
   fromFile: string,
   usingComponents: unknown,
@@ -384,7 +414,25 @@ function resolveOutputComponentRequest (fromFile: string, rawRequest: string): s
   return normalized
 }
 
-function collectHostUsingComponentFiles (
+function resolveOutputScriptRequest (fromFile: string, rawRequest: string): string | null {
+  const normalizedFromFile = fromFile.replace(/\\/g, '/')
+  const normalizedRequest = rawRequest.replace(/\\/g, '/')
+  if (!normalizedRequest || normalizedRequest.includes('://')) return null
+  let normalized: string
+  if (normalizedRequest.startsWith('/')) {
+    normalized = path.posix.normalize(normalizedRequest.slice(1))
+  } else if (normalizedRequest.startsWith(`${SHARED_ASYNC_ROOT}/`)) {
+    normalized = path.posix.normalize(normalizedRequest)
+  } else if (/^\.\.?\//.test(normalizedRequest)) {
+    normalized = path.posix.normalize(path.posix.join(path.posix.dirname(normalizedFromFile), normalizedRequest))
+  } else {
+    return null
+  }
+  if (!normalized || normalized === '.' || normalized === '..' || normalized.startsWith('../') || normalized.startsWith('/')) return null
+  return normalized
+}
+
+function collectHostDependencies (
   outputDir: string,
   appConfig: any,
   configExt: string,
@@ -395,16 +443,41 @@ function collectHostUsingComponentFiles (
   const pending = new Set<string>()
   const visited = new Set<string>()
 
-  const enqueueHostConfig = (request: string) => {
+  const enqueueHostFile = (request: string) => {
     if (!request) return
     const normalized = request.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/\/+/g, '/')
     if (!normalized || normalized === SHARED_ASYNC_ROOT || normalized.startsWith(`${SHARED_ASYNC_ROOT}/`)) return
     pending.add(normalized)
   }
 
-  const enqueuePage = (pagePath: unknown) => {
+  const enqueuePageFiles = (pagePath: unknown) => {
     if (typeof pagePath !== 'string' || !pagePath) return
-    enqueueHostConfig(`${pagePath}${configExt}`)
+    const normalized = pagePath.replace(/\\/g, '/').replace(/^(?:\.\/)+/, '').replace(/\/+/g, '/')
+    if (!normalized || normalized === SHARED_ASYNC_ROOT || normalized.startsWith(`${SHARED_ASYNC_ROOT}/`)) return
+    if (/\.(?:js|mjs|cjs)$/.test(normalized) || normalized.endsWith(configExt)) {
+      enqueueHostFile(normalized)
+      return
+    }
+    enqueueHostFile(`${normalized}${configExt}`)
+    enqueueHostFile(`${normalized}.js`)
+  }
+
+  const enqueueComponentFiles = (base: string) => {
+    if (/\.(?:js|mjs|cjs)$/.test(base) || base.endsWith(configExt)) {
+      enqueueHostFile(base)
+      return
+    }
+    enqueueHostFile(`${base}${configExt}`)
+    enqueueHostFile(`${base}.js`)
+  }
+
+  const enqueueScriptTarget = (resolved: string) => {
+    if (/\.(?:js|mjs|cjs)$/.test(resolved) || resolved.endsWith(configExt) || resolved.endsWith(templExt)) {
+      enqueueHostFile(resolved)
+      return
+    }
+    enqueueHostFile(`${resolved}.js`)
+    enqueueHostFile(`${resolved}/index.js`)
   }
 
   const addTarget = (fromFile: string, rawTarget: unknown) => {
@@ -417,7 +490,7 @@ function collectHostUsingComponentFiles (
       for (const ext of ['.js', templExt, configExt]) retainedFiles.add(relative + ext)
       return
     }
-    pending.add(`${base}${configExt}`)
+    enqueueComponentFiles(base)
   }
 
   const collectUsingComponents = (fromFile: string, usingComponents: unknown) => {
@@ -428,31 +501,60 @@ function collectHostUsingComponentFiles (
   }
 
   collectUsingComponents('app.json', appConfig.usingComponents)
-  for (const page of appConfig.pages || []) enqueuePage(page)
-  for (const component of appConfig.components || []) enqueuePage(component)
+  for (const page of appConfig.pages || []) enqueuePageFiles(page)
+  for (const component of appConfig.components || []) enqueuePageFiles(component)
   for (const sub of appConfig.subPackages || appConfig.subpackages || []) {
     if (normalizeSubPackageRoot(sub?.root) === SHARED_ASYNC_ROOT) continue
     const root = typeof sub?.root === 'string' ? sub.root.replace(/\\/g, '/').replace(/^\/+|\/+$/g, '') : ''
     for (const page of sub?.pages || []) {
       if (typeof page !== 'string' || !page) continue
-      enqueuePage([root, page].filter(Boolean).join('/'))
+      enqueuePageFiles([root, page].filter(Boolean).join('/'))
     }
   }
 
   while (pending.size > 0) {
-    const configFile = pending.values().next().value as string
-    pending.delete(configFile)
-    if (visited.has(configFile)) continue
-    visited.add(configFile)
-    if (!isLocalScript(outputDir, configFile)) continue
-    let configJson: any
+    const file = pending.values().next().value as string
+    pending.delete(file)
+    if (visited.has(file)) continue
+    visited.add(file)
+    if (!isLocalScript(outputDir, file)) continue
+    if (file.endsWith(configExt)) {
+      let configJson: any
+      try {
+        configJson = fs.readJSONSync(path.join(outputDir, file))
+      } catch (error) {
+        console.warn(`[taro-shared] 无法确认宿主页面/组件 ${file} 的 usingComponents，已跳过清理。`, error)
+        return false
+      }
+      collectUsingComponents(file, configJson?.usingComponents)
+      continue
+    }
+    if (!/\.(?:js|mjs|cjs)$/.test(file)) continue
+    let hasUncertainDependency = false
     try {
-      configJson = fs.readJSONSync(path.join(outputDir, configFile))
+      walkScriptDependencies(fs.readFileSync(path.join(outputDir, file), 'utf8'), (rawRequest, uncertain) => {
+        if (uncertain) {
+          hasUncertainDependency = true
+          return
+        }
+        const resolved = resolveOutputScriptRequest(file, rawRequest)
+        if (!resolved) return
+        const base = resolved.replace(/\.js$/, '')
+        if (base === SHARED_ASYNC_ROOT || base.startsWith(`${SHARED_ASYNC_ROOT}/`)) {
+          const relative = base.slice(SHARED_ASYNC_ROOT.length + 1)
+          if (relative) retainedFiles.add(getRetainedScriptTarget(relative, configExt, templExt))
+          return
+        }
+        enqueueScriptTarget(resolved)
+      })
     } catch (error) {
-      console.warn(`[taro-shared] 无法确认宿主页面/组件 ${configFile} 的 usingComponents，已跳过清理。`, error)
+      console.warn(`[taro-shared] 无法确认宿主脚本 ${file} 的依赖，已跳过清理。`, error)
       return false
     }
-    collectUsingComponents(configFile, configJson?.usingComponents)
+    if (hasUncertainDependency) {
+      console.warn(`[taro-shared] 无法确认宿主脚本 ${file} 的完整依赖，已跳过清理以避免误删。`)
+      return false
+    }
   }
   return true
 }
@@ -479,41 +581,20 @@ function collectRetainedScripts (
       continue
     }
     if (!file.endsWith('.js') || !isLocalScript(asyncDir, file)) continue
-    let ast: ReturnType<typeof parse>
     try {
-      ast = parse(fs.readFileSync(path.join(asyncDir, file), 'utf8'), { ecmaVersion: 'latest', sourceType: 'module' })
+      walkScriptDependencies(fs.readFileSync(path.join(asyncDir, file), 'utf8'), (rawRequest, uncertain) => {
+        if (uncertain) {
+          hasUncertainDependency = true
+          return
+        }
+        const request = resolveAsyncSubPackageRequest(file, rawRequest)
+        if (!request) return
+        retainedFiles.add(getRetainedScriptTarget(request, configExt, templExt))
+      })
     } catch (error) {
       console.warn(`[taro-shared] 无法确认 ${file} 的依赖，已跳过清理。`, error)
       return false
     }
-    const retainSource = (node: any) => {
-      const value = getStaticStringLiteral(node)
-      if (value == null) {
-        hasUncertainDependency = true
-        return
-      }
-      const request = resolveAsyncSubPackageRequest(file, value)
-      if (!request) return
-      retainedFiles.add(getRetainedScriptTarget(request, configExt, templExt))
-    }
-    simple(ast, {
-      CallExpression (node) {
-        if (!isRequireCall(node) || node.arguments.length === 0) return
-        retainSource(node.arguments[0])
-      },
-      ImportExpression (node) {
-        retainSource(node.source)
-      },
-      ImportDeclaration (node) {
-        retainSource(node.source)
-      },
-      ExportNamedDeclaration (node) {
-        if (node.source) retainSource(node.source)
-      },
-      ExportAllDeclaration (node) {
-        retainSource(node.source)
-      },
-    })
   }
   if (hasUncertainDependency) {
     console.warn(`[taro-shared] 无法确认 ${SHARED_ASYNC_ROOT}/ 保留脚本的完整依赖，已跳过清理以避免误删。`)
@@ -623,7 +704,7 @@ function cleanupGeneratedAsyncProvider (
       return
     }
   }
-  if (!collectHostUsingComponentFiles(outputDir, rootAppConfig, configExt, templExt, retainedFiles)) return
+  if (!collectHostDependencies(outputDir, rootAppConfig, configExt, templExt, retainedFiles)) return
   if (!collectRetainedScripts(asyncDir, retainedFiles, configExt, templExt)) return
   for (const name of ownedFilesToRemove) {
     if (retainedFiles.has(name)) unknownEntries.push(name)

@@ -769,6 +769,36 @@ describe('async provider business output protection', () => {
     expect(fs.existsSync(path.join(dir, 'async-provider.js'))).toBe(true)
   })
 
+  it('preserves runtime when a registered host page requires shared runtime, then cleans once removed', async () => {
+    const combination = setup()
+    const appJsonPath = path.join(combination.outputDir, 'app.json')
+    fs.writeJSONSync(appJsonPath, { pages: ['pages/home/index'] })
+    const dir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)
+    mockProviderAssets(['async-provider.js', 'async-provider.js.map'])
+    await buildSharedRuntime(combination)
+    fs.writeJSONSync(appJsonPath, {
+      pages: ['pages/home/index'],
+      subPackages: [{ root: SHARED_ASYNC_ROOT, pages: ['owned'], independent: false }],
+    })
+    fs.outputFileSync(path.join(dir, 'owned.js'), 'Page({})\n')
+    fs.outputFileSync(path.join(dir, 'owned.json'), '{}\n')
+    fs.outputFileSync(path.join(dir, 'owned.wxml'), '<view/>\n')
+    const hostPageScript = path.join(combination.outputDir, 'pages/home/index.js')
+    fs.outputFileSync(hostPageScript, "Page({ onLoad () { return require.async('../../shared-async-v1/index') } })\n")
+    combination.config.sharedRuntimeAsyncRequest = '../external/index'
+
+    await buildSharedRuntime(combination)
+    expect(fs.existsSync(path.join(dir, 'index.js'))).toBe(true)
+    expect(fs.existsSync(path.join(dir, 'async-provider.js'))).toBe(true)
+    expect(fs.existsSync(path.join(dir, 'owned.js'))).toBe(true)
+
+    fs.writeFileSync(hostPageScript, 'Page({})\n')
+    await buildSharedRuntime(combination)
+    expect(fs.existsSync(path.join(dir, 'index.js'))).toBe(false)
+    expect(fs.existsSync(path.join(dir, 'async-provider.js'))).toBe(false)
+    expect(fs.existsSync(path.join(dir, 'owned.js'))).toBe(true)
+  })
+
   it('does not claim host maps or licenses on a second enabled build', async () => {
     const combination = setup()
     const dir = path.join(combination.outputDir, SHARED_ASYNC_ROOT)

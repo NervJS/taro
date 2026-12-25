@@ -2290,6 +2290,22 @@ export default class AsyncSubPackagePlugin {
     }
   }
 
+  private getAsyncRootJsAssets (compilation: any, asyncRoot: string): string[] {
+    if (!compilation.chunks) return getAsyncRootAssetNames(compilation.assets, asyncRoot)
+    const assets = new Set<string>()
+    for (const chunk of compilation.chunks) {
+      if (chunk?.hasRuntime?.() || chunk?.canBeInitial?.()) continue
+      const chunkName = typeof chunk?.name === 'string' ? chunk.name : ''
+      if (!chunkName || (chunkName !== asyncRoot && !chunkName.startsWith(`${asyncRoot}/`))) continue
+      for (const file of chunk.files || []) {
+        if (file.startsWith(`${asyncRoot}/`) && file.endsWith('.js') && Object.prototype.hasOwnProperty.call(compilation.assets, file)) {
+          assets.add(file)
+        }
+      }
+    }
+    return Array.from(assets).sort()
+  }
+
   private createAsyncRootEntries (compilation: any, RawSource: any) {
     const templateExt = this.miniPlugin.options.fileType.templ || '.wxml'
     const configExt = this.miniPlugin.options.fileType.config || '.json'
@@ -2302,9 +2318,8 @@ export default class AsyncSubPackagePlugin {
       : new Set(this.asyncRootMap.values())
     const entries: { asyncRoot: string, jsAssets: string[] }[] = []
     for (const asyncRoot of uniqueAsyncRoots) {
-      const jsAssets = getAsyncRootAssetNames(compilation.assets, asyncRoot)
+      const jsAssets = this.getAsyncRootJsAssets(compilation, asyncRoot)
         .filter(assetName => assetName !== `${asyncRoot}/${ASYNC_SUBPACKAGE_ENTRY}.js`)
-        .sort()
       // 规则模式会登记已使用的 root，没有 JS 产物时也需校验目录。
       if (jsAssets.length === 0 && this.asyncRules.length === 0) continue
 
@@ -2340,7 +2355,7 @@ export default class AsyncSubPackagePlugin {
       // 因此 asyncRoot 只注册 index 页面，index.js 再同步 require 真实 webpack async chunk，
       // 让 webpack JSONP runtime 完成 chunk 注册。
       const requires = jsAssets
-        .map(assetName => `require('./${path.posix.basename(assetName)}')`)
+        .map(assetName => `require('./${path.posix.relative(asyncRoot, assetName)}')`)
         .join('\n')
       compilation.assets[`${asyncRoot}/${ASYNC_SUBPACKAGE_ENTRY}.js`] = new RawSource(requires)
       compilation.assets[`${asyncRoot}/${ASYNC_SUBPACKAGE_ENTRY}${configExt}`] = new RawSource('{}')
@@ -2517,11 +2532,21 @@ export default class AsyncSubPackagePlugin {
         ? new Set(this.usedAsyncRoots)
         : new Set(this.asyncRootMap.values())
       if (this.asyncRules.length > 0) {
+        const pages = Array.isArray(appConfig.pages) ? appConfig.pages : []
+        const components = Array.isArray(appConfig.components)
+          ? appConfig.components.filter((item: any) => typeof item === 'string' && item)
+          : []
         for (const asyncRoot of asyncRoots) {
           const rootPrefix = `${normalizePackagePath(asyncRoot)}/`
-          const page = appConfig.pages?.find(page => normalizePackagePath(page).startsWith(rootPrefix))
+          const page = pages.find((page: string) => normalizePackagePath(page).startsWith(rootPrefix))
           if (page) {
             compilation.errors.push(new Error(`[${PLUGIN_NAME}] 异步分包目标 root "${asyncRoot}" 包含主包页面 "${page}"，请使用不包含主包页面的分包路径。`))
+            this.blockedAsyncRootCompilations.add(compilation)
+            return
+          }
+          const component = components.find((component: string) => normalizePackagePath(component).startsWith(rootPrefix))
+          if (component) {
+            compilation.errors.push(new Error(`[${PLUGIN_NAME}] 异步分包目标 root "${asyncRoot}" 包含主包组件 "${component}"，请使用不包含主包组件的分包路径。`))
             this.blockedAsyncRootCompilations.add(compilation)
             return
           }

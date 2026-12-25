@@ -3396,4 +3396,44 @@ describe('async subpackage shared rules (minChunks / minSize)', () => {
     expect(toolAssets.every(name => name.startsWith('tools/'))).toBe(true)
     expect(result.appJson.subPackages.some((item: any) => item.root === 'big')).toBe(false)
   }, 60000)
+
+  test('rejects an async subpackage root overlapping a main component entry', async () => {
+    const result = await compileInlineScenario({
+      files: {
+        'src/widgets/cart/card.js': "export function load () { return import('../../panel') }",
+        'src/panel.js': "export const PANEL = 'PANEL_COMPONENT_OVERLAP_MARK'",
+      },
+      entries: { 'widgets/cart/card': 'widgets/cart/card.js' },
+      appConfig: {
+        pages: [],
+        components: ['widgets/cart/card'],
+      },
+      ruleInputs: [{ test: /^src\/panel\.js$/, root: 'widgets' }],
+    })
+
+    expect(result.errors.length).toBeGreaterThan(0)
+    expect(result.errors.join('\n')).toMatch(/主包组件.*widgets\/cart\/card|widgets.*widgets\/cart\/card/)
+    expect(result.assets['widgets/index.js']).toBeUndefined()
+  }, 60000)
+
+  test('placeholder entry only requires non-initial chunks belonging to the async root', () => {
+    const plugin = new AsyncSubPackagePlugin({ appConfig: { pages: [], components: [] }, options: { fileType: {} } } as any)
+    plugin.updateAsyncRules(normalizeAsyncSubPackageRules([{ test: 'panel', root: 'widgets' }]))
+    ;(plugin as any).usedAsyncRoots = new Set(['widgets'])
+    const { RawSource } = webpack.sources
+    const compilation = {
+      assets: {
+        'widgets/async-1006.js': new RawSource('async'),
+        'widgets/cart/card.js': new RawSource('sync component'),
+      } as Record<string, any>,
+      chunks: [
+        { name: 'widgets/async-1006', files: ['widgets/async-1006.js'], canBeInitial: () => false, hasRuntime: () => false },
+        { name: 'widgets/cart/card', files: ['widgets/cart/card.js'], canBeInitial: () => true, hasRuntime: () => false },
+      ],
+      errors: [] as Error[],
+    }
+    ;(plugin as any).createAsyncRootEntries(compilation, RawSource)
+    expect(compilation.errors).toEqual([])
+    expect(compilation.assets['widgets/index.js'].source()).toBe("require('./async-1006.js')")
+  })
 })
