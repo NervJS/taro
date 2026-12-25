@@ -11,7 +11,7 @@ import { cleanScssBugUrl, fixScssBugImportValue, isExternalUrl, requireResolveFr
 import type Less from 'less'
 import type PostCSS from 'postcss'
 import type { ExistingRawSourceMap, RollupError } from 'rollup'
-import type Sass from 'sass' // FIXME update ^1.75.0
+import type Sass from 'sass'
 import type Stylus from 'stylus'
 
 interface CSSAtImportResolvers {
@@ -94,7 +94,7 @@ type StylePreprocessorOptions = {
   enableSourcemap: boolean
 }
 
-type SassStylePreprocessorOptions = StylePreprocessorOptions & Sass.Options
+type SassStylePreprocessorOptions = StylePreprocessorOptions & Sass.LegacyOptions<'async'>
 
 type StylusStylePreprocessorOptions = StylePreprocessorOptions & {
   define?: Record<string, any>
@@ -182,7 +182,7 @@ export const scss: SassStylePreprocessor = async (
   const render = loadPreprocessor(PreprocessLang.sass, root).render
   // NOTE: `sass` always runs it's own importer first, and only falls back to
   // the `importer` option when it can't resolve a path
-  const internalImporter: Sass.Importer = (url, importer, done) => {
+  const internalImporter: Sass.LegacyAsyncImporter = (url, importer, done) => {
     importer = cleanScssBugUrl(importer)
     resolvers.sass(url, importer).then((resolved) => {
       if (resolved) {
@@ -194,7 +194,7 @@ export const scss: SassStylePreprocessor = async (
       }
     })
   }
-  const importer = [internalImporter]
+  const importer: Sass.LegacyImporter<'async'>[] = [internalImporter]
   if (options.importer) {
     Array.isArray(options.importer)
       ? importer.unshift(...options.importer)
@@ -207,7 +207,7 @@ export const scss: SassStylePreprocessor = async (
     options.additionalData,
     options.enableSourcemap,
   )
-  const finalOptions: Sass.Options = {
+  const finalOptions: Sass.LegacyOptions<'async'> = {
     ...options,
     data,
     file: options.filename,
@@ -223,12 +223,12 @@ export const scss: SassStylePreprocessor = async (
   }
 
   try {
-    const result = await new Promise<Sass.Result>((resolve, reject) => {
+    const result = await new Promise<Sass.LegacyResult>((resolve, reject) => {
       render(finalOptions, (err, res) => {
         if (err) {
           reject(err)
         } else {
-          resolve(res)
+          resolve(res!)
         }
       })
     })
@@ -272,7 +272,7 @@ async function rebaseUrls(
   rootFile: string,
   alias: Alias[],
   variablePrefix: string,
-): Promise<Sass.ImporterReturnType> {
+): Promise<Sass.LegacyImporterResult> {
   file = path.resolve(file) // ensure os-specific flashes
   // in the same dir, no need to rebase
   const fileDir = path.dirname(file)
@@ -326,7 +326,7 @@ async function rebaseUrls(
 
   return {
     file,
-    contents: rebased,
+    contents: rebased!,
   }
 }
 
