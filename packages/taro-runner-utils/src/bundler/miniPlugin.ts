@@ -256,9 +256,11 @@ export abstract class BaseMiniPlugin<
       )
     }
 
-    const { config, outputDir } = this.options.combination
-    const request = config.sharedRuntimeAsyncRequest
-    if (config.sharedRuntime && typeof request === 'string' && request) {
+    const combination = this.options?.combination
+    const config = combination?.config
+    const outputDir = combination?.outputDir
+    const request = config?.sharedRuntimeAsyncRequest
+    if (config?.sharedRuntime && outputDir && typeof request === 'string' && request) {
       const entry = path.resolve(outputDir, request.replace(/\\/g, '/').replace(/\.js$/, ''))
       for (const root of asyncRules.flatMap(rule => rule.roots)) {
         if (path.relative(entry, path.resolve(outputDir, root, 'index')) === '') {
