@@ -48,6 +48,7 @@ pub struct CreateOptions {
   pub is_custom_template: Option<bool>,
   pub plugin_type: Option<String>,
   pub platforms: Option<Vec<String>>,
+  pub pnpm_workspace: Option<bool>,
 }
 
 #[derive(Debug)]
@@ -229,6 +230,13 @@ impl Creator {
     let mut files_to_process = Vec::new();
     for file in files {
       let file_relative_path = normalize_path_str(file.replace(template_path, "").as_str());
+      // Binding callers may omit the CLI's template handlers.
+      if options.template == "default"
+        && file_relative_path == "/_pnpm-workspace.yaml"
+        && options.pnpm_workspace != Some(true)
+      {
+        continue;
+      }
       let framework = options.framework;
       let is_vue_framework = framework.is_some_and(|framework| framework == FrameworkType::Vue3);
       if is_vue_framework && file_relative_path.ends_with(".jsx") {
@@ -656,6 +664,7 @@ mod tests {
       is_custom_template: None,
       plugin_type: None,
       platforms: None,
+      pnpm_workspace: None,
     };
     let js_handlers = HashMap::new();
     let template_root = template_root.to_string_lossy().to_string();
@@ -740,6 +749,7 @@ mod tests {
       is_custom_template: None,
       plugin_type: None,
       platforms: None,
+      pnpm_workspace: None,
     };
     let js_handlers = HashMap::new();
     let template_file = template_file.to_string_lossy().to_string();
@@ -887,6 +897,7 @@ mod tests {
       is_custom_template: None,
       plugin_type: None,
       platforms: None,
+      pnpm_workspace: None,
     };
     let js_handlers = HashMap::new();
     let template_path = template_path.to_string_lossy().to_string();
@@ -958,6 +969,7 @@ mod tests {
         is_custom_template: None,
         plugin_type: None,
         platforms: None,
+        pnpm_workspace: None,
       };
       let js_handlers = HashMap::new();
       let template_path = template_root.to_string_lossy().to_string();
