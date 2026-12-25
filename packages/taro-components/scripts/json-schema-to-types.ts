@@ -14,7 +14,8 @@ const OMIT_PROPS = ['generic:simple-component', 'style', 'class']
 const catchStart = 'catch'
 const eventStart = 'on'
 
-type AST = parser.ParseResult<t.File>
+// @babel/parser 与 @types/babel__traverse/@types/babel__generator 在 pnpm 下可能解析到不同小版本的 @babel/types，统一以 t.File 作为 AST 类型
+type AST = t.File
 type PROP_MAP = Partial<Record<typeof MINI_APP_TYPES[number], string[]>>
 type PROP = Record<string, string[]>
 
@@ -270,7 +271,7 @@ class GenerateTypes {
       sourceType: 'module',
       strictMode: false,
       plugins: ['typescript'],
-    })
+    }) as unknown as AST
     const { existProps } = this.updateComment(ast)
     const missingProps = this.getMissingProps(existProps)
     const props = this.convertProps(missingProps)

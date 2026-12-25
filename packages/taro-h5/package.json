@@ -39,6 +39,9 @@
   ],
   "author": "O2Team",
   "license": "MIT",
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "dependencies": {
     "@tarojs/api": "workspace:*",
     "@tarojs/components": "workspace:*",
