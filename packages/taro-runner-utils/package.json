@@ -73,7 +73,7 @@
     "miniprogram-simulate": "^1.6.1",
     "ora": "^5.4.1",
     "picomatch": "^4.0.4",
-    "postcss": "^8.4.38",
+    "postcss": "^8.5.6",
     "postcss-html-transform": "workspace:*",
     "postcss-import": "^16.1.0",
     "postcss-plugin-constparse": "workspace:*",

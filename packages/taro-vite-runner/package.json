@@ -63,7 +63,7 @@
     "rollup": "^3.30.0",
     "sass": "^1.75.0",
     "stylus": "^0.63.0",
-    "terser": "^5.30.4",
+    "terser": "^5.31.1",
     "vite": "^4.2.0"
   },
   "peerDependencies": {
