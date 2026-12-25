@@ -370,7 +370,145 @@ it.each([
   }
 })
 
-it.each([0, 20])('ignores an anchor without a layout box at offset %s but keeps independent coordinates', async offset => {
+describe('hidden offset anchors', () => {
+  let fixture: Awaited<ReturnType<typeof createOffsetFixture>>
+
+  beforeEach(async () => {
+    fixture = await createOffsetFixture({
+      scrollX: true, mpScrollIntoViewOffset: 20, mpScrollIntoViewAlignment: 'start',
+    })
+    const { target } = fixture
+    target.hidden = true
+    target.getClientRects = () => ({ length: target.hidden ? 0 : 1 } as DOMRectList)
+    jest.useFakeTimers()
+  })
+
+  afterEach(() => {
+    fixture.scrollTo.mockRestore()
+    jest.clearAllTimers()
+    jest.useRealTimers()
+  })
+
+  it.each(['prop', 'method'])('resumes a hidden %s anchor on the axis without a newer coordinate', async entry => {
+    const { page, root, target, scrollTo } = fixture
+    if (entry === 'prop') root.setAttribute('scroll-into-view', 'anchor')
+    else await page.rootInstance.mpScrollIntoViewMethod('anchor')
+    await Promise.resolve()
+    jest.advanceTimersByTime(1100)
+    expect(scrollTo).not.toHaveBeenCalled()
+
+    if (entry === 'prop') root.setAttribute('scroll-top', '400')
+    else await page.rootInstance.mpScrollToMethod({ left: 120 })
+    await Promise.resolve()
+    target.hidden = false
+    jest.advanceTimersByTime(1100)
+    expect([root.scrollLeft, root.scrollTop]).toEqual(entry === 'prop' ? [270, 400] : [120, 170])
+    expect(scrollTo).toHaveBeenCalledTimes(1)
+  })
+
+  it.each([0, 400])('keeps scroll-top=%s written in the same batch as a hidden anchor', async top => {
+    const { root, target } = fixture
+    root.scrollTop = 300
+    root.setAttribute('scroll-into-view', 'anchor')
+    root.setAttribute('scroll-top', String(top))
+    await Promise.resolve()
+    expect([root.scrollLeft, root.scrollTop]).toEqual([0, top])
+    target.hidden = false
+    jest.advanceTimersByTime(500)
+    expect([root.scrollLeft, root.scrollTop]).toEqual([270, top])
+  })
+
+  it('replaces only the fallback coordinate when a queued imperative anchor appears', async () => {
+    const { page, root, target } = fixture
+    root.setAttribute('scroll-into-view', 'previous')
+    const fallback = page.rootInstance.mpScrollToMethod({ left: 120, top: 400 })
+    const anchor = page.rootInstance.mpScrollIntoViewMethod('anchor')
+    root.setAttribute('scroll-top', '350')
+    await Promise.all([fallback, anchor])
+    expect([root.scrollLeft, root.scrollTop]).toEqual([120, 350])
+    target.hidden = false
+    jest.advanceTimersByTime(500)
+    expect([root.scrollLeft, root.scrollTop]).toEqual([270, 350])
+  })
+
+  it.each(['same batch', 'removed target', 'cleared request', 'removed offset'])('retains coordinates while the scrollport is hidden (%s)', async mode => {
+    const { root, target, scrollTo } = fixture
+    let hidden = true
+    root.getClientRects = () => ({ length: hidden ? 0 : 1 } as DOMRectList)
+    let position = 0
+    Object.defineProperty(root, 'scrollTop', {
+      get: () => hidden ? 0 : position,
+      set: value => { if (!hidden) position = value },
+    })
+    root.setAttribute('scroll-into-view-offset', '20')
+    root.setAttribute('scroll-into-view', 'anchor')
+    if (mode !== 'same batch') await Promise.resolve()
+    root.setAttribute('scroll-top', '400')
+    if (mode === 'same batch') root.setAttribute('scroll-left', '120')
+    if (mode === 'removed target') target.remove()
+    if (mode === 'cleared request') root.setAttribute('scroll-into-view', '')
+    if (mode === 'removed offset') root.removeAttribute('scroll-into-view-offset')
+    await Promise.resolve()
+    jest.advanceTimersByTime(650)
+    hidden = false
+    target.hidden = false
+    jest.advanceTimersByTime(550)
+    expect(root.scrollTop).toBe(400)
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(jest.getTimerCount()).toBe(0)
+  })
+
+  it('rejects an imperative target moved into a nested view before the batch runs', async () => {
+    const { page, root, target, scrollTo } = fixture
+    const nested = page.doc.createElement('taro-scroll-view-core')
+    root.appendChild(nested)
+    root.setAttribute('scroll-into-view', 'previous')
+    const coordinate = page.rootInstance.mpScrollToMethod({ top: 400 })
+    const anchor = page.rootInstance.mpScrollIntoViewMethod('anchor')
+    nested.appendChild(target)
+    target.hidden = false
+    await Promise.all([coordinate, anchor])
+    expect(root.scrollTop).toBe(400)
+    expect(scrollTo).not.toHaveBeenCalled()
+  })
+
+  it('rechecks a hidden zero-offset anchor by ID when its node is replaced', async () => {
+    const { page, root, target, scrollTo } = fixture
+    root.setAttribute('scroll-into-view-offset', '0')
+    root.setAttribute('scroll-into-view', 'anchor')
+    await Promise.resolve()
+    jest.advanceTimersByTime(1100)
+    const replacement = page.doc.createElement('div')
+    replacement.id = target.id
+    replacement.getClientRects = () => ({ length: 1 } as DOMRectList)
+    replacement.getBoundingClientRect = target.getBoundingClientRect
+    root.replaceChild(replacement, target)
+    jest.advanceTimersByTime(500)
+    expect(scrollTo).toHaveBeenCalledWith({ left: 250, top: 150, behavior: 'auto' })
+  })
+
+  it.each(['clear', 'scrollTo', 'disconnect'])('cancels a hidden anchor on %s', async change => {
+    const { page, root, target, scrollTo } = fixture
+    root.setAttribute('scroll-into-view', 'anchor')
+    await Promise.resolve()
+    jest.advanceTimersByTime(600)
+    expect(jest.getTimerCount()).toBe(1)
+    if (change === 'clear') root.setAttribute('scroll-into-view', '')
+    else if (change === 'scrollTo') await page.rootInstance.mpScrollToMethod({ left: 100, top: 200 })
+    else {
+      root.remove()
+      // newSpecPage does not deliver native disconnection callbacks.
+      page.rootInstance.disconnectedCallback()
+    }
+    await Promise.resolve()
+    expect(jest.getTimerCount()).toBe(0)
+    target.hidden = false
+    jest.advanceTimersByTime(1100)
+    expect(scrollTo).not.toHaveBeenCalled()
+  })
+})
+
+it.each([0, 20])('defers an anchor without a layout box at offset %s but keeps independent coordinates', async offset => {
   const { page, root, target, scrollTo } = await createOffsetFixture({
     mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: offset,
   })
@@ -387,6 +525,7 @@ it.each([0, 20])('ignores an anchor without a layout box at offset %s but keeps 
     expect(target.getBoundingClientRect).not.toHaveBeenCalled()
     expect(scrollTo).not.toHaveBeenCalled()
   } finally {
+    page.rootInstance.disconnectedCallback()
     scrollTo.mockRestore()
   }
 })
@@ -407,6 +546,7 @@ it.each([false, true])('checks an imperative anchor after the axis renders (visi
     await page.waitForChanges()
     expect([root.scrollLeft, root.scrollTop]).toEqual([visible ? 270 : 120, 350])
   } finally {
+    page.rootInstance.disconnectedCallback()
     scrollTo.mockRestore()
   }
 })
@@ -590,6 +730,22 @@ it.each([false, true])('uses the final offset and alignment together (%s)', asyn
     }
     await page.waitForChanges()
     expect(scrollTo).toHaveBeenCalledTimes(1)
+    expect(root.scrollTop).toBe(170)
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it('ignores a repeated numeric coordinate after an offset change', async () => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  try {
+    root.setAttribute('scroll-top', '400')
+    await page.waitForChanges()
+    root.setAttribute('scroll-into-view-offset', '20')
+    root.setAttribute('scroll-top', '400.0')
+    await page.waitForChanges()
     expect(root.scrollTop).toBe(170)
   } finally {
     scrollTo.mockRestore()

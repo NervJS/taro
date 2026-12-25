@@ -170,6 +170,63 @@ describe('controlled anchor scrolling', () => {
     expect(jest.getTimerCount()).toBe(0)
   })
 
+  it.each([
+    ['scrollTop', false], ['scrollLeft', false],
+    ['scrollTop', true], ['scrollLeft', true],
+  ] as const)('keeps %s controlled after a native anchor leaves its ScrollView (timer first=%s)', (axis, timerFirst) => {
+    const other = axis === 'scrollTop' ? 'scrollLeft' : 'scrollTop'
+    const view = (value?: number) => (
+      <>
+        <ScrollView scrollX scrollY scrollIntoView='anchor' scrollWithAnimation={false} {...{ [axis]: value, [other]: 200 }}>
+          <div id='anchor' data-hidden='true' />
+        </ScrollView>
+        <ScrollView scrollX scrollY />
+      </>
+    )
+    const { container, rerender } = render(view())
+    const root = container.firstElementChild!
+    const target = root.firstElementChild!
+    nativeScrollIntoView.mockClear()
+    container.lastElementChild!.appendChild(target)
+    target.removeAttribute('data-hidden')
+    root[other] = 300
+    if (timerFirst) jest.advanceTimersByTime(500)
+    rerender(view(400))
+    jest.advanceTimersByTime(10)
+    expect(root[axis]).toBe(400)
+    rerender(view(500))
+    jest.advanceTimersByTime(550)
+    expect(root[axis]).toBe(500)
+    expect(root[other]).toBe(300)
+    expect(nativeScrollIntoView).not.toHaveBeenCalled()
+    expect(jest.getTimerCount()).toBe(0)
+  })
+
+  it('allows an external native target again only after the anchor request changes', () => {
+    const view = (top?: number, id = 'anchor') => (
+      <ScrollView scrollY scrollIntoView={id} scrollTop={top} scrollWithAnimation={false}>
+        <div id='anchor' data-hidden='true' />
+      </ScrollView>
+    )
+    const { container, rerender } = render(view())
+    const root = container.firstElementChild!
+    const target = root.firstElementChild!
+    nativeScrollIntoView.mockClear()
+    target.remove()
+    rerender(view(400))
+    jest.advanceTimersByTime(10)
+    container.appendChild(target)
+    target.removeAttribute('data-hidden')
+    rerender(view(500))
+    jest.advanceTimersByTime(550)
+    expect(root.scrollTop).toBe(500)
+    expect(nativeScrollIntoView).not.toHaveBeenCalled()
+    rerender(view(500, ''))
+    rerender(view(500))
+    expect(nativeScrollIntoView).toHaveBeenCalledTimes(1)
+    expect(nativeScrollIntoView.mock.instances[0]).toBe(target)
+  })
+
   it('cancels a long-hidden anchor retry on target change and unmount', () => {
     const view = (id: string) => (
       <ScrollView scrollY scrollIntoView={id} scrollIntoViewOffset={20} scrollIntoViewAlignment='start' scrollWithAnimation={false}>

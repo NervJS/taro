@@ -174,18 +174,10 @@ function ScrollView (props: IProps) {
     const key = offset === undefined ? JSON.stringify([id]) : JSON.stringify([id, offset, props.scrollIntoViewAlignment])
     if (anchorRetryRef.current?.key !== key) cancelAnchorRetry()
     const pending = anchorRetryRef.current
-    const findTarget = () => findScrollAnchor(root, id, offset !== undefined)
-    const target = findTarget()
-    if (!target || (pending && !pending.matchesScope(target))) {
-      cancelAnchorRetry()
-      lastAnchorRef.current = null
-      if (props.scrollY) scheduleScroll('scrollTop', props.scrollTop, props.scrollWithAnimation)
-      if (props.scrollX) scheduleScroll('scrollLeft', props.scrollLeft, props.scrollWithAnimation)
-      return
-    }
+    const previous = lastAnchorRef.current?.key === key ? lastAnchorRef.current : null
 
     // Preserve the initial anchor when an unmeasured scrollport reports its default zero.
-    const mountedHidden = initial && !root.getClientRects().length
+    const mountedHidden = initial && !!id && !root.getClientRects().length
     // Keep raw coordinates even on disabled axes to distinguish a new write from a re-enable.
     const anchor = {
       key,
@@ -194,9 +186,14 @@ function ScrollView (props: IProps) {
       top: props.scrollTop ?? (mountedHidden && props.scrollY ? 0 : undefined),
       left: props.scrollLeft ?? (mountedHidden && props.scrollX ? 0 : undefined),
     }
-    const previous = lastAnchorRef.current
+    // Remember the request without deferred axes. A later coordinate must not
+    // start a fresh document lookup for a native anchor that left its scope.
+    const finishAnchor = () => {
+      cancelAnchorRetry()
+      lastAnchorRef.current = anchor
+    }
     const axes = { top: anchor.scrollY, left: anchor.scrollX }
-    if (previous?.key === key) {
+    if (previous) {
       // Adding a second axis interrupts the first axis's native smooth scroll.
       // Carry its destination into the two-axis animation unless a coordinate took over.
       const resumeNative = offset !== undefined && nativeSmoothScrollRef.current &&
@@ -216,11 +213,17 @@ function ScrollView (props: IProps) {
       }
       axes.top = anchor.scrollY && needsAnchor('top', previous.scrollY)
       axes.left = anchor.scrollX && needsAnchor('left', previous.scrollX)
-      if (!axes.top && !axes.left) {
-        cancelAnchorRetry()
-        lastAnchorRef.current = anchor
-        return
-      }
+      if (!axes.top && !axes.left) return finishAnchor()
+    }
+
+    const findTarget = () => findScrollAnchor(root, id, offset !== undefined)
+    const target = findTarget()
+    if (!target || (pending && !pending.matchesScope(target))) {
+      if (previous) return finishAnchor()
+      lastAnchorRef.current = null
+      if (axes.top) scheduleScroll('scrollTop', props.scrollTop, props.scrollWithAnimation)
+      if (axes.left) scheduleScroll('scrollLeft', props.scrollLeft, props.scrollWithAnimation)
+      return
     }
 
     const applyAnchor = (element: HTMLElement) => {
@@ -273,10 +276,7 @@ function ScrollView (props: IProps) {
     const matchesScope = pending?.matchesScope ?? captureScrollAnchorScope(root, target)
     const retry = () => {
       const current = findTarget()
-      if (!root.isConnected || !current?.isConnected || !matchesScope(current)) {
-        cancelAnchorRetry()
-        return
-      }
+      if (!root.isConnected || !current?.isConnected || !matchesScope(current)) return finishAnchor()
       if (!current.getClientRects().length) return
       cancelAnchorRetry()
       applyAnchor(current)
