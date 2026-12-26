@@ -198,3 +198,28 @@ it.each([[false, false], [false, true], [true, false], [true, true]])('keeps no-
     scrollTo.mockRestore()
   }
 })
+
+it.each([
+  { x: false, y: true, prop: 'scroll-left', left: 0, top: 150 },
+  { x: true, y: false, prop: 'scroll-top', value: 0, left: 250, top: 0 },
+  { x: true, y: true, prop: 'scroll-top', left: 250, top: 400 },
+  { x: true, y: true, prop: 'scroll-top', value: 0, left: 250, top: 0 },
+  { x: true, y: true, prop: 'scroll-left', left: 400, top: 150 },
+])('preserves the other anchor axis after $prop (x=$x, y=$y)', async ({ x, y, prop, value = 400, left, top }) => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({
+    scrollX: x, scrollY: y, mpScrollIntoViewAlignment: 'start',
+  })
+  root.scrollLeft = 0
+  target.scrollIntoView = jest.fn(() => {
+    if (x) root.scrollLeft = 250
+    if (y) root.scrollTop = 150
+  })
+  try {
+    root.setAttribute('scroll-into-view', 'anchor')
+    root.setAttribute(prop, String(value))
+    await page.waitForChanges()
+    expect([root.scrollLeft, root.scrollTop]).toEqual([left, top])
+  } finally {
+    scrollTo.mockRestore()
+  }
+})

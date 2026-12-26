@@ -41,7 +41,7 @@ export class ScrollView implements ComponentInterface {
   private _scrollLeft = 0
   private _scrollTop = 0
   private anchorUpdatePending = false
-  private coordinateAfterAnchor = false
+  private coordinatesAfterAnchor: { top?: number, left?: number } = {}
   private verticalAnchorVersion = 0
   private horizontalAnchorVersion = 0
 
@@ -81,8 +81,11 @@ export class ScrollView implements ComponentInterface {
 
   @Watch('mpScrollLeft')
   watchScrollLeft (newVal) {
-    if (this.anchorUpdatePending) this.coordinateAfterAnchor = true
     const left = Number(newVal)
+    if (this.anchorUpdatePending && this.scrollX && !isNaN(left)) {
+      this.coordinatesAfterAnchor.left = left
+      return
+    }
     const { animated } = this
 
     this.mpScrollToMethod({
@@ -92,8 +95,11 @@ export class ScrollView implements ComponentInterface {
 
   @Watch('mpScrollTop')
   watchScrollTop (newVal) {
-    if (this.anchorUpdatePending) this.coordinateAfterAnchor = true
     const top = Number(newVal)
+    if (this.anchorUpdatePending && this.scrollY && !isNaN(top)) {
+      this.coordinatesAfterAnchor.top = top
+      return
+    }
     const { animated } = this
 
     this.mpScrollToMethod({
@@ -121,15 +127,42 @@ export class ScrollView implements ComponentInterface {
   }
 
   private scheduleAnchorUpdate () {
-    this.coordinateAfterAnchor = false
-    if (this.anchorUpdatePending) return
+    // Flush earlier coordinates before a newer anchor takes precedence.
+    if (this.anchorUpdatePending) {
+      this.applyPendingCoordinates()
+      return
+    }
     this.anchorUpdatePending = true
     // React wrappers can set the anchor, offset and controlled coordinates in any order.
     Promise.resolve().then(() => {
       this.anchorUpdatePending = false
-      if (this.coordinateAfterAnchor && this.mpScrollIntoViewOffset == null) return
-      if (this.el.isConnected) this.mpScrollIntoViewMethod(this.mpScrollIntoView)
+      if (!this.el.isConnected) {
+        this.coordinatesAfterAnchor = {}
+        return
+      }
+      // An explicit offset takes precedence over controlled coordinates. Without
+      // one, run the native anchor first for any axis still needing alignment.
+      const { top, left } = this.coordinatesAfterAnchor
+      if (this.mpScrollIntoViewOffset != null) {
+        this.applyPendingCoordinates()
+        this.mpScrollIntoViewMethod(this.mpScrollIntoView)
+        return
+      }
+      if ((top == null && left == null) || (this.scrollY && top == null) || (this.scrollX && left == null)) {
+        this.mpScrollIntoViewMethod(this.mpScrollIntoView)
+        // Native scrolling may have changed even a previously cached coordinate.
+        if (top != null) this._scrollTop = this.el.scrollTop
+        if (left != null) this._scrollLeft = this.el.scrollLeft
+      }
+      this.applyPendingCoordinates()
     })
+  }
+
+  private applyPendingCoordinates () {
+    const { top, left } = this.coordinatesAfterAnchor
+    if (top == null && left == null) return
+    this.coordinatesAfterAnchor = {}
+    this.mpScrollToMethod({ top, left, animated: this.animated })
   }
 
   @Listen('scroll')
