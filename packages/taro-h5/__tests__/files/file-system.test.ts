@@ -380,3 +380,29 @@ it('rejects Brotli output above the file limit in both APIs', async () => {
   expect(() => fs.readCompressedFileSync(options)).toThrow()
   await expect(fs.readCompressedFile(options)).rejects.toMatchObject({ errMsg: expect.stringContaining('fail') })
 })
+
+it('reads a classic ZIP with a locator signature inside its last extra field', async () => {
+  const extra = new Uint8Array(20)
+  extra.set([0x50, 0x4b, 0x06, 0x07])
+  const archive = zipSync({ 'hello.txt': [text('hello world'), { extra: { 0xabcd: extra } }] })
+  fs.writeFileSync('test.zip', buffer(archive))
+  const result = await fs.readZipEntry({ filePath: 'test.zip', entries: 'all', encoding: 'utf8' }) as any
+  expect(result.entries['hello.txt'].data).toBe('hello world')
+  fs.mkdirSync('out')
+  await call(fs, 'unzip', { zipFilePath: 'test.zip', targetPath: 'out' })
+  expect(fs.readFileSync('out/hello.txt', 'utf8')).toBe('hello world')
+})
+
+it('rejects a ZIP64 archive with a real locator', async () => {
+  // Python zipfile with ZIP64_LIMIT = 0, containing a single file named a.
+  fs.writeFileSync('test.zip', buffer(Buffer.from('504b03042d00000000000000210043beb7e8ffffffffffffffff0100140061010010000100000000000000010000000000000061504b01022d032d00000000000000210043beb7e8ffffffffffffffff010014000000000000000000800100000000610100100001000000000000000100000000000000504b06062c000000000000002d002d0000000000000000000100000000000000010000000000000043000000000000003400000000000000504b060700000000770000000000000001000000504b0506000000000100010043000000340000000000', 'hex')))
+  await expect(fs.readZipEntry({ filePath: 'test.zip', entries: 'all' })).rejects.toMatchObject({ errMsg: expect.stringContaining('ZIP64') })
+  await expect(call(fs, 'unzip', { zipFilePath: 'test.zip', targetPath: 'out' })).rejects.toMatchObject({ errMsg: expect.stringContaining('ZIP64') })
+})
+
+it('does not count Brotli metadata against the exact output limit', async () => {
+  fs.writeFileSync('limit.br', buffer(Buffer.from('cbffff1ff82700e2b14020f7fec70016004103', 'hex')))
+  const options = { filePath: 'limit.br', compressionAlgorithm: 'br' as const }
+  expect(fs.readCompressedFileSync(options).byteLength).toBe(MAX_FILE_SIZE)
+  expect((await fs.readCompressedFile(options) as any).data.byteLength).toBe(MAX_FILE_SIZE)
+})

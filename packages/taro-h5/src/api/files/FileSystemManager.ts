@@ -47,12 +47,13 @@ function mkdir (table: FileTable, path: string, recursive = false) {
 }
 
 function decompress (data: Uint8Array, limit: number) {
-  // BrotliDecompressBuffer treats its size argument as an initial allocation.
-  // Keep the output stream fixed so the decoder cannot replace it on growth.
+  // The decoder requests growth even for metadata blocks it will skip.
+  // Keep the fixed buffer. BrotliOutput.write checks pos + count against its
+  // capacity on each actual write, including the final partial block.
   const buffer = new Uint8Array(limit)
   const output = new BrotliOutput(buffer)
   Object.defineProperty(output, 'buffer', {
-    set () { throw new Error('Brotli exceeds H5 size limit (4 MiB)') },
+    set () { /* Ignore speculative growth. */ },
     get: () => buffer
   })
   BrotliDecompress(new BrotliInput(data), output)
@@ -69,7 +70,9 @@ function zipEntries (data: Uint8Array) {
   let end = data.length - 22
   while (end >= 0 && data.length - end <= 65558 && u32(end) !== 0x06054b50) end--
   if (end < 0 || data.length - end > 65558) throw new Error('invalid ZIP directory')
-  if (end >= 20 && u32(end - 20) === 0x07064b50) throw new Error('ZIP64 is unsupported on H5')
+  // A locator cannot overlap the classic central directory's extra fields.
+  const directoryEnd = u32(end + 16) + u32(end + 12)
+  if (directoryEnd !== end && end >= 20 && u32(end - 20) === 0x07064b50) throw new Error('ZIP64 is unsupported on H5')
   let cursor = u32(end + 16)
   const files: Record<string, Uint8Array> = Object.create(null)
   unzipSync(data, {
