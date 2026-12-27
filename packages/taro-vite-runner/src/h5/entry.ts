@@ -1,6 +1,6 @@
 import path from 'node:path'
 
-import { fs, isEmptyObject, normalizePath } from '@tarojs/helper'
+import { fs, normalizePath } from '@tarojs/helper'
 
 import { getDefaultPostcssConfig } from '../postcss/postcss.h5'
 import { appendVirtualModulePrefix, generateQueryString, getMode, getQueryParams } from '../utils'
@@ -10,7 +10,6 @@ import type { ViteH5CompilerContext } from '@tarojs/taro/types/compile/viteCompi
 import type { PluginOption } from 'vite'
 
 export default function (viteCompilerContext: ViteH5CompilerContext): PluginOption {
-  const tabbarAssetsCache = new Map<string, string>()
   const { taroConfig, app } = viteCompilerContext
   const routerConfig = taroConfig.router || {}
   const isProd = getMode(taroConfig) === 'production'
@@ -55,29 +54,26 @@ export default function (viteCompilerContext: ViteH5CompilerContext): PluginOpti
           }
         }, '')
 
-        const getTabbarIconPath = (iconPath) => {
-          return isProd
-            ? path.posix.join('/', taroConfig.staticDirectory as string, 'images', path.basename(iconPath))
-            : iconPath.replace(/^\//, '')
-        }
-
-        const emitTabbarIcon = async (sourceDir, iconPath) => {
-          const filePath = path.resolve(sourceDir, iconPath)
-          const fileName = path.posix.join(taroConfig.staticDirectory as string, 'images', path.basename(iconPath))
-          if (!tabbarAssetsCache.get(fileName)) {
-            tabbarAssetsCache.set(fileName, filePath)
-            this.emitFile({
-              type: 'asset',
-              fileName,
-              source: Uint8Array.from(fs.readFileSync(filePath))
-            })
-            this.addWatchFile(filePath)
-          }
-        }
-
         // tabbar
+        let tabBarImport = ''
         let tabBarCode = ''
         if (appConfig.tabBar) {
+          // 图标地址交由 Vite 生成，使 publicPath 生效，并避免不同目录下的同名图标互相覆盖
+          const getTabbarIcon = (name: string, iconPath: string) => {
+            const filePath = normalizePath(path.join(viteCompilerContext.sourceDir, iconPath))
+            if (isProd) {
+              // 按配置顺序输出，保证每次构建的文件名一致
+              const referenceId = this.emitFile({
+                type: 'asset',
+                name: path.basename(filePath),
+                source: Uint8Array.from(fs.readFileSync(filePath))
+              })
+              this.addWatchFile(filePath)
+              return `"__VITE_ASSET__${referenceId}__"`
+            }
+            tabBarImport += `import ${name} from ${JSON.stringify(`${filePath}?url`)}\n`
+            return name
+          }
           tabBarCode = [
             'var tabbarIconPath = []',
             'var tabbarSelectedIconPath = []\n',
@@ -85,10 +81,10 @@ export default function (viteCompilerContext: ViteH5CompilerContext): PluginOpti
           const tabbarList = appConfig.tabBar.list
           tabBarCode = tabbarList.reduce((prev, current, index) => {
             if (current.iconPath) {
-              prev += `tabbarIconPath[${index}] = '${getTabbarIconPath(current.iconPath)}'\n`
+              prev += `tabbarIconPath[${index}] = ${getTabbarIcon(`tabbarIcon${index}`, current.iconPath)}\n`
             }
             if (current.selectedIconPath) {
-              prev += `tabbarSelectedIconPath[${index}] = '${getTabbarIconPath(current.selectedIconPath)}'\n`
+              prev += `tabbarSelectedIconPath[${index}] = ${getTabbarIcon(`tabbarSelectedIcon${index}`, current.selectedIconPath)}\n`
             }
             return prev
           }, tabBarCode)
@@ -104,21 +100,6 @@ export default function (viteCompilerContext: ViteH5CompilerContext): PluginOpti
             '  }',
             '}',
           ].join('\n')
-        }
-
-        // tabbar && pro
-        if (appConfig.tabBar && !isEmptyObject(appConfig.tabBar) && isProd) {
-          const list = appConfig.tabBar.list || []
-          const { sourceDir } = viteCompilerContext
-          list.forEach(async item => {
-            const { iconPath, selectedIconPath } = item
-            if (iconPath) {
-              await emitTabbarIcon.bind(this)(sourceDir, iconPath)
-            }
-            if (selectedIconPath) {
-              await emitTabbarIcon.bind(this)(sourceDir, selectedIconPath)
-            }
-          })
         }
 
         const { getRoutesConfig, routerCreator } = viteCompilerContext.routerMeta
@@ -157,6 +138,7 @@ export default function (viteCompilerContext: ViteH5CompilerContext): PluginOpti
           `import { ${creator} } from "${creatorLocation}"`,
           importFrameworkStatement,
           extraImportForWeb,
+          tabBarImport,
           setReconcilerPost,
           `var config = window.__taroAppConfig = ${JSON.stringify(appConfig)}`,
           tabBarCode,
