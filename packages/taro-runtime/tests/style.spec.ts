@@ -52,4 +52,42 @@ describe('style', () => {
     style.cssText = 'color: red;'
     expect(style.cssText).toBe('color: red;')
   })
+
+  test.each([
+    ['base64 url', 'url(data:image/png;base64,AAAA)'],
+    ['quoted url with parentheses', `url("data:image/svg+xml;utf8,<svg><g transform='rotate(45)'/></svg>")`],
+    ['url with escaped quotes', `url(${JSON.stringify('data:image/svg+xml;utf8,<svg style="fill:red;stroke:blue"/>')})`],
+    ['quoted string', '";"'],
+  ])('cssText keeps semicolons inside a value: %s', (_, value) => {
+    const style = new Style(document.createElement('root'))
+    style.cssText = `background: ${value}; --icon: ${value}; color: red`
+    expect(style.background).toBe(value)
+    expect(style.getPropertyValue('--icon')).toBe(value)
+    expect(style.cssText).toBe(`background: ${value}; --icon: ${value}; color: red;`)
+  })
+
+  test.each([
+    'content: "\\""; color: red; font-family: "A";',
+    'background: url( "a)" ); color: red; font-family: "A";',
+  ])('cssText does not merge declarations that contain quotes: %s', (cssText) => {
+    const style = new Style(document.createElement('root'))
+    style.cssText = cssText
+    expect(style._usedStyleProp.size).toBe(3)
+    expect(style.color).toBe('red')
+    expect(style.cssText).toBe(cssText)
+  })
+
+  test('cssText ignores a quote inside a comment', () => {
+    const style = new Style(document.createElement('root'))
+    style.cssText = `/* don't */ width: 1px; font-family: 'A'; height: 2px`
+    expect(style.fontFamily).toBe(`'A'`)
+    expect(style.height).toBe('2px')
+  })
+
+  test('cssText still splits on semicolons after an unclosed url or quote', () => {
+    const style = new Style(document.createElement('root'))
+    style.cssText = 'background: url(foo; color: red; content: "; width: 1px'
+    expect(style.cssText).toBe('background: url(foo; color: red; content: "; width: 1px;')
+    expect(style._usedStyleProp.size).toBe(4)
+  })
 })

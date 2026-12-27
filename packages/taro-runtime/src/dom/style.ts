@@ -5,6 +5,9 @@ import { MutationObserver, MutationRecordType } from '../dom-external/mutation-o
 import { TaroElement } from './element'
 import { styleProperties } from './style_properties'
 
+// 保持注释、引号内的字符串、转义字符和不带引号的 url(...) 完整，其中的分号不是声明的分隔符
+const CSS_DECLARATION_REG = /(?:\\[\s\S]|\/\*[\s\S]*?(?:\*\/|$)|"[^"\\]*(?:\\[\s\S][^"\\]*)*"|'[^'\\]*(?:\\[\s\S][^'\\]*)*'|url\((?!\s*["'])[^()]*\)|[^;])+/gi
+
 function recordCss (obj: Style) {
   MutationObserver.record({
     type: MutationRecordType.ATTRIBUTES,
@@ -131,7 +134,7 @@ export class Style {
       return
     }
 
-    const rules = str.split(';')
+    const rules = str.match(CSS_DECLARATION_REG) || []
 
     for (let i = 0; i < rules.length; i++) {
       const rule = rules[i].trim()
