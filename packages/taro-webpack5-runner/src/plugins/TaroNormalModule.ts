@@ -1,8 +1,7 @@
 import { META_TYPE } from '@tarojs/helper'
-import { isEmpty } from 'lodash'
 import webpack from 'webpack'
 
-import { componentConfig, componentNameSet, elementNameSet } from '../utils/component'
+import { componentNameSet, elementNameSet } from '../utils/component'
 
 type ImportBindingKind = 'named' | 'namespace' | 'default'
 type ExportBindingKind = 'reexport' | 'local'
@@ -92,19 +91,6 @@ export class TaroBaseNormalModule extends webpack.NormalModule {
     this.exportBindings = read()
     this.exportAllSources = read()
     this.usedComponentRefs = read()
-
-    if (!isEmpty(this.collectProps)) {
-      for (const key in this.collectProps) {
-        const attrs = componentConfig.thirdPartyComponents.get(key)
-        const value = this.collectProps[key]
-
-        if (!attrs) continue
-
-        value.split('|').forEach(item => {
-          attrs.add(item)
-        })
-      }
-    }
 
     for (const elementName of this.elementNameSet) {
       elementNameSet.add(elementName)
