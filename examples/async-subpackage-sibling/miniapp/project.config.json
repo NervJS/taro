@@ -1,0 +1,12 @@
+{
+  "miniprogramRoot": "./",
+  "projectname": "async-subpackage-sibling-host",
+  "description": "宿主小程序：同步分包 pages/cart 与异步分包 pages/cart-async 并列，主包零侵入",
+  "appid": "touristappid",
+  "setting": {
+    "es6": false,
+    "postcss": false,
+    "minified": false
+  },
+  "compileType": "miniprogram"
+}
