@@ -1,0 +1,85 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+
+import { delta } from './delta.mjs'
+import { failures, symbols } from './source.mjs'
+
+const payment = 'packages/taro-h5/src/api/payment/index.ts'
+const utils = 'packages/taro-h5/src/utils/index.ts'
+const testFile = 'packages/taro-h5/__tests__/base/index.test.ts'
+
+test('incremental context retains only applicable fingerprints and reports changed scope', () => {
+  const first = delta({ task: 'api', files: [payment, payment] })
+  assert.deepEqual(first.added, [payment])
+  assert.ok(first.rules.length && first.notes.length)
+  const previous = first.snapshot
+  const again = delta({ task: 'api', files: [payment], previous })
+  assert.deepEqual(again.rules, [])
+  assert.deepEqual(again.notes, [])
+  assert.deepEqual(again.changed, [])
+  const next = delta({ files: [payment, utils, 'README.md'], previous })
+  assert.deepEqual(next.unverified, ['README.md'])
+  assert.ok(next.matched.some(item => item.paths.includes(utils)))
+  previous.files[0].id = '0'.repeat(64)
+  previous.notes[0] = '0'.repeat(64)
+  const modified = delta({ files: [payment], previous })
+  assert.deepEqual(modified.changed, [payment])
+  assert.ok(modified.notes.length)
+  const empty = delta({ files: [], previous })
+  assert.deepEqual(empty.removed, [payment])
+  assert.deepEqual(empty.snapshot, { files: [], rules: [], notes: [] })
+  assert.throws(() => delta({ files: ['../other'] }))
+})
+
+test('resolve actual TS imports to definitions and report downstream package consumers', () => {
+  const query = { files: [payment, utils], symbol: 'temporarilyNotSupport' }
+  const graph = symbols(query)
+  const call = graph.references.find(ref => ref.file === payment && ref.line > 1)
+  assert.equal(call.definition.file, utils)
+  assert.ok(call.definition.line > 0)
+  assert.ok(graph.directConsumers.includes('@tarojs/plugin-platform-h5'))
+  const limited = symbols({ ...query, limit: 1 })
+  assert.ok(limited.truncated)
+  assert.equal(limited.references.length, 1)
+  assert.equal(limited.total, graph.total)
+  assert.throws(() => symbols({ ...query, files: ['../outside.ts'] }))
+  assert.throws(() => symbols({ ...query, files: ['packages/not-a-package/secrets.ts'] }))
+  assert.throws(() => symbols({ ...query, symbol: '.*' }))
+})
+
+test('map assertion and suite failures to tracked stack frames without disclosing paths or messages', () => {
+  const data = {
+    success: false,
+    numTotalTests: 1,
+    numFailedTestSuites: 2,
+    numFailedTests: 1,
+    numPendingTests: 0,
+    numPassedTests: 0,
+    numTodoTests: 0,
+    testResults: [{
+      name: '/private/checkout/' + testFile,
+      status: 'failed',
+      assertionResults: [{
+        status: 'failed',
+        failureMessages: ['AssertionError: private\n at /private/unknown.ts:8:2\n at pay (/private/checkout/' + payment + ':4:11)']
+      }]
+    }, { status: 'failed', message: 'private setup', assertionResults: [] }]
+  }
+  for (const runner of ['vitest', 'jest']) {
+    const result = failures({ runner, data, exitCode: 1 })
+    assert.deepEqual(result.failures[0].location, { file: payment, line: 4, column: 11 })
+    assert.equal(result.failures[0].testFile, testFile)
+    assert.equal(result.failures[1].location, null)
+    assert.ok(!JSON.stringify(result).includes('private'))
+  }
+})
+
+test('Rust failures use frames from their own suite and retain summary line pointers', () => {
+  const file = 'crates/native_binding/src/lib.rs'
+  const summary = 'test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out'
+  const data = ['panic at ' + file + ':5:9', summary, 'private', summary].join('\n')
+  const result = failures({ runner: 'rust', data, exitCode: 101 })
+  assert.deepEqual(result.failures[0].location, { file, line: 5, column: 9 })
+  assert.equal(result.failures[1].location, null)
+  assert.equal(result.failures[1].line, 4)
+})
