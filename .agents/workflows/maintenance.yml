@@ -1,0 +1,146 @@
+issue:
+  input: Redacted bug report with versions, framework, target and symptom.
+  steps:
+    - id: triage
+      role: issue-triage
+      access: read
+      reports: [issue, history]
+      evidence: Identify the owner and the difference between expected and observed behavior. Request missing inputs privately.
+    - id: reproduce
+      requires: [triage]
+      access: test
+      skill: taro-issue-reproduction
+      reports: [repro, artifacts]
+      evidence: Capture the first failure and a working control on a trusted fixture before proposing a fix.
+    - id: fix
+      requires: [reproduce]
+      access: edit
+      skill: taro-regression-test
+      reports: [plan, impact, symbols]
+      evidence: Link the failing assertion to the cause and the smallest authorized source change.
+    - id: verify
+      requires: [reproduce, fix]
+      access: test
+      reports: [test-summary, failures, evidence]
+      evidence: Rebuild affected packages and repeat the same case and control. Record any untested hosts.
+
+review:
+  input: Base and head revisions, supplied patch, changed paths including both sides of renames and test evidence.
+  steps:
+    - id: scope
+      role: regression-reviewer
+      access: read
+      reports: [route, context, delta, plan]
+      evidence: Account for every affected layer, unmatched path and shared consumer against the base revision.
+    - id: inspect
+      requires: [scope]
+      role: regression-reviewer
+      access: read
+      skill: taro-regression-test
+      reports: [review, tests, test-summary]
+      evidence: Trace the trigger and changed line to an observable consequence and inspect the supplied assertions.
+    - id: findings
+      requires: [inspect]
+      role: regression-reviewer
+      access: read
+      reports: [evidence]
+      evidence: Return introduced failures, unverified risks and coverage gaps separately, without posting or approving.
+
+api:
+  input: Public API identifiers and affected platforms, with a known supported control.
+  steps:
+    - id: trace
+      access: read
+      skill: taro-platform-api-audit
+      reports: [api]
+      evidence: Compare public declarations, named exports, implementation and host dispatch for each identifier.
+    - id: exercise
+      requires: [trace]
+      access: test
+      reports: [artifacts, plan]
+      evidence: On local doubles check static and dynamic capability queries, callback order and Promise behavior.
+    - id: classify
+      requires: [exercise]
+      access: read
+      reports: [test-summary, failures, evidence]
+      evidence: Record verified support, reproducible gaps and unknown host behavior separately per platform.
+
+compiler:
+  input: One trusted fixture with target, framework, mode and the runners under comparison.
+  steps:
+    - id: resolve
+      role: compiler-expert
+      access: read
+      skill: taro-runner-compatibility
+      reports: [platforms, artifacts]
+      evidence: Identify configured compiler, actual runner, overrides and missing build inputs.
+    - id: compare
+      requires: [resolve]
+      role: compiler-expert
+      access: test
+      reports: [runners, compatibility]
+      evidence: Collect matching builds in isolated outputs and compare the same observable property for each runner.
+    - id: interpret
+      requires: [compare]
+      access: read
+      reports: [test-summary, failures]
+      evidence: Separate intentional restrictions and blocked cells from observed regressions. Keep device checks distinct.
+
+performance:
+  input: Baseline and candidate revisions, workload, target, measurement unit and budget.
+  steps:
+    - id: control
+      access: read
+      skill: taro-performance
+      reports: [platforms, artifacts]
+      evidence: Fix the toolchain, workload, cache policy, sample count and comparison threshold before measuring.
+    - id: measure
+      requires: [control]
+      access: test
+      reports: [performance, budgets]
+      evidence: Retain repeated comparable samples for both revisions, marking failures and missing runs.
+    - id: assess
+      requires: [measure]
+      access: read
+      evidence: Compare medians and the chosen threshold. State the measured scope and leave incomparable runs inconclusive.
+
+build:
+  input: Redacted failing log, command, revision, target and framework.
+  steps:
+    - id: classify
+      role: compiler-expert
+      access: read
+      reports: [diagnose]
+      evidence: Identify the first relevant signal and distinguish dependency, build, collection and runtime failures.
+    - id: prerequisites
+      requires: [classify]
+      role: compiler-expert
+      access: read
+      reports: [artifacts, platforms]
+      evidence: Trace the producer and resolved consumer path, including stale binaries and toolchain mismatches.
+    - id: confirm
+      requires: [prerequisites]
+      role: compiler-expert
+      access: test
+      reports: [test-summary, failures]
+      evidence: Compare a focused local reproduction with a working control. Report any missing prerequisites.
+
+release:
+  input: Previous and candidate revisions, branch, changed paths, merged PR list and inclusion evidence.
+  steps:
+    - id: range
+      role: release-notes
+      access: read
+      reports: [release]
+      evidence: Check the range, merge status, reverts and duplicate backports. Identify uncertain inclusions.
+    - id: compatibility
+      requires: [range]
+      role: release-notes
+      access: read
+      reports: [migration, impact]
+      evidence: Identify public contract changes, affected targets and required migration steps from supplied evidence.
+    - id: draft
+      requires: [compatibility]
+      role: release-notes
+      access: read
+      evidence: Return a local draft with PR references and a separate list of gaps. Do not publish or tag.
