@@ -1,0 +1,106 @@
+A-PreBundle:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-webpack5-prebundle/**
+A-api:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-api/**
+          - packages/taro/types/api/**
+A-babel:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/babel-*/**
+A-cli:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-cli/**
+          - crates/taro_init/**
+A-components:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-components*/**
+A-loader:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-loader/**
+A-plugin:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-plugin-*/**
+A-router:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-router*/**
+A-runner:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-webpack5-runner/**
+          - packages/taro-vite-runner/**
+          - packages/taro-rspack-runner/**
+          - packages/taro-runner-utils/**
+A-runtime:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-runtime/**
+A-taroize:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taroize/**
+A-typings:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro/types/**
+F-react:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-framework-react/**
+F-solid:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-framework-solid/**
+F-vue3:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-framework-vue3/**
+T-alipay:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-platform-alipay/**
+T-h5:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-h5/**
+          - packages/taro-platform-h5/**
+T-harmony:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-platform-harmony*/**
+T-jd:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-platform-jd/**
+T-qq:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-platform-qq/**
+T-rn:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-rn*/**
+T-swan:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-platform-swan/**
+T-tt:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-platform-tt/**
+T-weapp:
+  - changed-files:
+      - any-glob-to-any-file:
+          - packages/taro-platform-weapp/**
+github_actions:
+  - changed-files:
+      - any-glob-to-any-file:
+          - .github/**
