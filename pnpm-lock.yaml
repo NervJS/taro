@@ -363,7 +363,7 @@ importers:
     devDependencies:
       '@babel/core':
         specifier: ^7.8.0
-        version: 7.26.10
+        version: 7.26.10(supports-color@9.4.0)
       '@types/react':
         specifier: ^18
         version: 18.3.20
