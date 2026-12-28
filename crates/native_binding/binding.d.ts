@@ -35,6 +35,7 @@ export interface CreateOptions {
   isCustomTemplate?: boolean
   pluginType?: string
   platforms?: Array<string>
+  pnpmWorkspace?: boolean
 }
 
 export function createPage(conf: Page, handlers: Record<string, (err: Error | null, arg: CreateOptions) => any>): Promise<void>

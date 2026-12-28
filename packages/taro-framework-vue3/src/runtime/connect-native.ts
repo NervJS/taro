@@ -1,5 +1,6 @@
 import {
   addLeadingSlash,
+  bumpNearestCtxEpochForRoot,
   Current,
   eventHandler,
   incrementId,
@@ -8,7 +9,7 @@ import {
   safeExecute
 } from '@tarojs/runtime'
 import { isArray } from '@tarojs/shared'
-import { createApp, defineComponent, onMounted, provide, ref, shallowReactive, toRaw } from 'vue'
+import { createApp, defineComponent, onBeforeUnmount, onMounted, provide, ref, shallowReactive, toRaw } from 'vue'
 
 import { isClassComponent, setReconciler } from './connect'
 
@@ -38,7 +39,16 @@ function initNativeComponentEntry (h: typeof createElement) {
       onMounted(() => {
         const rootElement = toRaw(root.value)!
         rootElement.ctx = ctx
+        bumpNearestCtxEpochForRoot(rootElement)
         rootElement.performUpdate(true)
+      })
+
+      onBeforeUnmount(() => {
+        const rootElement = toRaw(root.value)
+        if (rootElement && rootElement.ctx === ctx) {
+          rootElement.ctx = null
+          bumpNearestCtxEpochForRoot(rootElement)
+        }
       })
 
       return { root }

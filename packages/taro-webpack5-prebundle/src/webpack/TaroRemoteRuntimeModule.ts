@@ -35,6 +35,17 @@ export default class TaroRemoteRuntimeModule extends RuntimeModule {
         idToExternalAndNameMapping[id] = [shareScope, name, externalModuleId]
       }
     }
+    // 增量编译时遍历顺序可能变化，固定依赖表顺序，避免纯样式修改重写小程序运行时。
+    if (this.platformType === 'mini' && compilation.compiler.watchMode) {
+      return {
+        chunkToRemotesMapping: Object.fromEntries(
+          Object.keys(chunkToRemotesMapping).sort().map(id => [id, chunkToRemotesMapping[id].sort()])
+        ),
+        idToExternalAndNameMapping: Object.fromEntries(
+          Object.keys(idToExternalAndNameMapping).sort().map(id => [id, idToExternalAndNameMapping[id]])
+        )
+      }
+    }
     return {
       chunkToRemotesMapping,
       idToExternalAndNameMapping
