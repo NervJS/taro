@@ -9,7 +9,7 @@ describe('getVideoInfo', () => {
     jest.spyOn(document, 'createElement').mockReturnValue(video)
     fetchMock = jest.spyOn(globalThis, 'fetch').mockResolvedValue({
       ok: true,
-      blob: async () => new Blob(['video'], { type: 'video/mp4' })
+      blob: async () => new Blob([new Uint8Array(1500)], { type: 'video/mp4' })
     } as Response)
   })
 
@@ -50,7 +50,7 @@ describe('getVideoInfo', () => {
     expect(fetchMock).not.toHaveBeenCalled()
   })
 
-  test('returns video metadata and invokes success and complete once', async () => {
+  test('returns size in kB and bitrate in kbps to the promise and callbacks', async () => {
     Object.defineProperties(video, {
       duration: { value: 2 },
       videoWidth: { value: 640 },
@@ -70,17 +70,27 @@ describe('getVideoInfo', () => {
       orientation: 'up',
       type: 'video/mp4',
       duration: 2,
-      size: 5,
+      size: 1.5,
       height: 360,
       width: 640,
       fps: 30,
-      bitrate: 2.5
+      bitrate: 6
     })
     expect(fetchMock).toHaveBeenCalledTimes(1)
     expect(fetchMock).toHaveBeenCalledWith('/video.mp4')
     expect(success).toHaveBeenCalledTimes(1)
     expect(success).toHaveBeenCalledWith(response)
     expect(complete).toHaveBeenCalledTimes(1)
+    expect(complete).toHaveBeenCalledWith(response)
+  })
+
+  test.each([0, NaN, Infinity])('returns zero bitrate for duration %s', async duration => {
+    Object.defineProperty(video, 'duration', { value: duration })
+    const result = getVideoInfo({ src: '/video.mp4' })
+
+    video.dispatchEvent(new Event('loadedmetadata'))
+
+    await expect(result).resolves.toMatchObject({ size: 1.5, bitrate: 0 })
   })
 
   test.each([404, 503])('fails when the metadata fetch returns HTTP %s', async status => {

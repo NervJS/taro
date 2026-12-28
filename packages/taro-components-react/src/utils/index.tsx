@@ -104,6 +104,14 @@ export function compareTime (t1: string, t2: string) {
  */
 export function verifyDate (dateStr: string) {
   if (!dateStr) return false
+  const yearMonth = /^(\d{4})[-/](0?[1-9]|1[0-2])$/.exec(dateStr)
+  if (yearMonth) {
+    // JavaScriptCore rejects YYYY/MM. Interpret a month as its first local day.
+    const date = new Date(0)
+    date.setFullYear(Number(yearMonth[1]), Number(yearMonth[2]) - 1, 1)
+    date.setHours(0, 0, 0, 0)
+    return date
+  }
   const date = new Date(dateStr.replace(/-/g, '/'))
   return isNaN(date.getMonth()) ? false : date
 }

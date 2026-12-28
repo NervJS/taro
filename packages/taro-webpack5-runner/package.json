@@ -13,7 +13,8 @@
     "dev": "pnpm run mv:comp && tsc -w",
     "mv:comp": "node ./mv-comp.js",
     "clean": "rimraf dist",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:ci": "vitest run"
   },
   "repository": {
     "type": "git",
@@ -31,7 +32,7 @@
   },
   "homepage": "https://github.com/NervJS/taro#readme",
   "engines": {
-    "node": ">= 18"
+    "node": "^20.19.0 || >=22.12.0"
   },
   "dependencies": {
     "@tarojs/helper": "workspace:*",

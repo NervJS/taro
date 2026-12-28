@@ -1,9 +1,11 @@
 import type { Shortcuts } from '@tarojs/shared'
+import type { PageInstance } from '../dsl/instance'
 import type { PageConfig } from './utils'
 
 export interface MpInstance {
   config: PageConfig
   setData: (data: unknown, cb: () => void) => void
+  renderer?: PageInstance['renderer']
   route?: string
   __route__: string
   $taroParams?: Record<string, unknown>

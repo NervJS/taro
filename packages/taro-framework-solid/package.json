@@ -29,6 +29,9 @@
   "bugs": {
     "url": "https://github.com/NervJS/taro/issues"
   },
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "dependencies": {
     "@tarojs/helper": "workspace:*",
     "@tarojs/service": "workspace:*",

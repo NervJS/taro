@@ -30,7 +30,7 @@
     "url": "https://github.com/NervJS/taro/tree/master/packages/taro-runtime"
   },
   "engines": {
-    "node": ">= 18"
+    "node": "^20.19.0 || >=22.12.0"
   },
   "dependencies": {
     "@tarojs/shared": "workspace:*",

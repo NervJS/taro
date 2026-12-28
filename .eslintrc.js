@@ -92,6 +92,20 @@ module.exports = {
     'standard/no-callback-literal': 0,
     'taro/max-ternary-depth': [2, 3],
   },
+  overrides: [
+    {
+      // runner-utils 是 webpack5 / rspack runner 的共享层，bundler 差异只能通过 IBundlerAdapter 注入
+      files: ['packages/taro-runner-utils/src/**/*.ts'],
+      rules: {
+        'no-restricted-imports': [2, {
+          patterns: [{
+            group: ['webpack', 'webpack/*', '@rspack/*'],
+            message: 'runner-utils 不能依赖具体 bundler，请通过 src/bundler/adapter.ts 的 IBundlerAdapter 注入',
+          }],
+        }],
+      },
+    },
+  ],
   env: {
     'jest/globals': true,
     browser: true,

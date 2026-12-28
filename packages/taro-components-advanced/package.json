@@ -11,6 +11,8 @@
     "typings"
   ],
   "sideEffects": [
+    "./dist/components/**/loader.js",
+    "**/style/*.js",
     "*.scss",
     "*.css"
   ],
@@ -21,9 +23,13 @@
     "clean": "rimraf ./dist",
     "dev": "pnpm run build -w",
     "test": "jest",
+    "test:build": "pnpm run build && node --test __tests__/water-flow-build.test.mjs",
     "test:ci": "jest --ci --runInBand"
   },
   "keywords": [],
+  "engines": {
+    "node": "^20.19.0 || >=22.12.0"
+  },
   "dependencies": {
     "@tarojs/components": "workspace:*",
     "@tarojs/components-react": "workspace:*",
@@ -36,6 +42,7 @@
     "@tarojs/runtime": "workspace:*",
     "@tarojs/shared": "workspace:*",
     "@tarojs/taro": "workspace:*",
+    "identity-obj-proxy": "^3.0.0",
     "vue": "3.2.47"
   },
   "peerDependencies": {
