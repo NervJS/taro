@@ -65,6 +65,7 @@ module.exports = {
           'warn',
           {
             args: 'none',
+            caughtErrors: 'none',
             ignoreRestSiblings: true,
             varsIgnorePattern: '^Nerv|^React'
           }

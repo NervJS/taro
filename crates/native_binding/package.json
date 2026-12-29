@@ -43,7 +43,7 @@
   "author": "luckyadam",
   "license": "MIT",
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": "^20.19.0 || >=22.13.0"
   },
   "devDependencies": {
     "@napi-rs/cli": "3.0.0-alpha.5",
