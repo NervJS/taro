@@ -26,7 +26,7 @@
 
 ## 升级顺序建议
 
-1. **先升级 Node.js（本地与 CI/Docker 同步）**：将 `.nvmrc` / CI `node-version` / Dockerfile 镜像升级至 **Node.js 24 LTS**（存量项目最低 `20.19.0` 或 `22.12.0`）。
+1. **先升级 Node.js（本地与 CI/Docker 同步）**：推荐 **Node.js 24 LTS**。默认模板使用的 [eslint-config-taro](./migration-guide.md#eslint-config-taro) 升级至 typescript-eslint 8 后要求 `^20.19.0 || ^22.13.0 || >=24`，Node.js 22.12 和 23 下严格安装会失败。
 2. **再同步升级与 Taro 主版本配套的依赖**：将与 Taro 主版本同步发布的核心包、平台插件、Runner 和配套工具统一升级至目标版本（包括 `babel-preset-taro`、`eslint-config-taro` 等），并更新锁文件；独立发版的扩展包（如 `@tarojs/test-utils-vue3`）按各自兼容范围选择版本。
 
 ## 暂缓升级：停留在 Taro 4.3.x 的方法
