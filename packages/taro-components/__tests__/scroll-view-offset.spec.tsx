@@ -51,12 +51,19 @@ it('aligns a zero-offset stencil anchor to the RTL inline start', async () => {
   }
 })
 
+// newSpecPage does not disconnect the component when it discards the mock DOM.
+const mountedViews: ScrollView[] = []
+afterEach(() => {
+  for (const view of mountedViews.splice(0)) view.disconnectedCallback()
+})
+
 async function createOffsetFixture (props = {}) {
   const page = await newSpecPage({
     components: [ScrollView],
     template: () => h('taro-scroll-view-core', { scrollY: true, ...props },
       h('div', { id: 'anchor' }, 'target')),
   })
+  mountedViews.push(page.rootInstance)
   const root = page.root!
   const target = root.querySelector<HTMLElement>('#anchor')!
   root.scrollTop = 0
@@ -68,7 +75,7 @@ async function createOffsetFixture (props = {}) {
   }) as DOMRect
   Object.defineProperties(root, {
     clientTop: { value: 0 },
-    clientHeight: { value: 100 },
+    clientHeight: { value: 100, configurable: true },
     clientLeft: { value: 0 },
     clientWidth: { value: 100 },
   })
@@ -223,6 +230,24 @@ it.each([
     expect(root[position]).toBe(0)
   } finally {
     frames.restore()
+    scrollTo.mockRestore()
+  }
+})
+
+it.each(['prop', 'method'])('stops a smooth offset scroll when the %s anchor is cleared', async entry => {
+  const { page, root, scrollTo } = await createOffsetFixture({ animated: true, mpScrollIntoViewOffset: 0 })
+  try {
+    if (entry === 'prop') root.setAttribute('scroll-into-view', 'anchor')
+    else await page.rootInstance.mpScrollIntoViewMethod('anchor')
+    await Promise.resolve()
+    expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }))
+    root.scrollTop = 45
+    if (entry === 'prop') root.setAttribute('scroll-into-view', '')
+    else await page.rootInstance.mpScrollIntoViewMethod('')
+    await Promise.resolve()
+    expect(scrollTo).toHaveBeenLastCalledWith({ left: 0, top: 45, behavior: 'instant' })
+  } finally {
+    page.rootInstance.disconnectedCallback()
     scrollTo.mockRestore()
   }
 })
@@ -471,15 +496,13 @@ it('expires a standalone scrollTo even when it causes no render', async () => {
     mpScrollIntoViewAlignment: 'start',
   })
   try {
-    jest.useFakeTimers()
     await page.rootInstance.mpScrollToMethod({ top: 400 })
-    jest.advanceTimersByTime(1)
-    jest.useRealTimers()
+    await new Promise(resolve => setTimeout(resolve, 0))
     root.setAttribute('scroll-x', 'true')
     await page.waitForChanges()
     expect([root.scrollLeft, root.scrollTop]).toEqual([250, 150])
   } finally {
-    jest.useRealTimers()
+    page.rootInstance.disconnectedCallback()
     scrollTo.mockRestore()
   }
 })
@@ -615,6 +638,71 @@ it.each(['prop', 'method', 'replace', 'clear', 'disconnect', 'half scale'])('ret
     page.rootInstance.disconnectedCallback()
     jest.useRealTimers()
     style.mockRestore()
+    scrollTo.mockRestore()
+  }
+})
+
+it.each(['resize', 'enable X', 'hidden', 'input', 'coordinate', 'clear', 'disconnect'])('rechecks a clamped offset mount after %s', async mode => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({
+    mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  // Start the mount with the fixture's measured geometry and a controlled clock.
+  page.rootInstance.disconnectedCallback()
+  target.getClientRects = () => ({ length: target.hidden ? 0 : 1 } as DOMRectList)
+  scrollTo.mockImplementation((options: ScrollToOptions | number, y?: number) => {
+    const { top, left } = typeof options === 'number' ? { left: options, top: y } : options
+    if (top !== undefined) root.scrollTop = Math.min(top, 220 - root.clientHeight)
+    if (left !== undefined) root.scrollLeft = left
+  })
+  jest.useFakeTimers()
+  try {
+    page.rootInstance.componentDidLoad()
+    page.rootInstance.componentDidRender()
+    expect(root.scrollTop).toBe(120)
+    if (mode === 'enable X') {
+      root.setAttribute('scroll-x', 'true')
+      root.setAttribute('scroll-left', '80')
+      page.rootInstance.componentDidRender()
+    }
+    Object.defineProperty(root, 'clientHeight', { value: 40 })
+    if (mode !== 'resize' && mode !== 'enable X') {
+      target.hidden = true
+      jest.advanceTimersByTime(550)
+      expect(root.scrollTop).toBe(120)
+      if (mode === 'input') root.dispatchEvent(new Event('wheel'))
+      if (mode === 'coordinate') await page.rootInstance.mpScrollToMethod({ top: 80 })
+      if (mode === 'clear') root.setAttribute('scroll-into-view', '')
+      if (mode === 'disconnect') page.rootInstance.disconnectedCallback()
+      await Promise.resolve()
+      target.hidden = false
+    }
+    jest.advanceTimersByTime(1100)
+    const resume = mode === 'resize' || mode === 'hidden' || mode === 'enable X'
+    if (mode === 'enable X') expect(root.scrollLeft).toBe(80)
+    expect(root.scrollTop).toBe(resume ? 150 : mode === 'coordinate' ? 80 : 120)
+    expect(scrollTo).toHaveBeenCalledTimes(mode === 'enable X' ? 3 : resume ? 2 : 1)
+    expect(jest.getTimerCount()).toBe(0)
+  } finally {
+    page.rootInstance.disconnectedCallback()
+    jest.useRealTimers()
+    scrollTo.mockRestore()
+  }
+})
+
+it.each(['enable', 'coordinate', 'new anchor'])('respects input before an offset mount axis change (%s)', async mode => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  try {
+    root.dispatchEvent(new Event('wheel'))
+    root.scrollTop = 70
+    root.setAttribute('scroll-x', 'true')
+    if (mode === 'coordinate') root.setAttribute('scroll-top', '80')
+    if (mode === 'new anchor') root.setAttribute('scroll-into-view-offset', '20')
+    await page.waitForChanges()
+    const expected = mode === 'new anchor' ? [270, 170] : [250, mode === 'coordinate' ? 80 : 70]
+    expect([root.scrollLeft, root.scrollTop]).toEqual(expected)
+  } finally {
     scrollTo.mockRestore()
   }
 })

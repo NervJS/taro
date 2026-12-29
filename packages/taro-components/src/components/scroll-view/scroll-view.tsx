@@ -272,7 +272,7 @@ export class ScrollView implements ComponentInterface {
     const find = this.scroll.capture(this.mpScrollIntoView)
     // Preserve native timing on visible mounts, but keep hidden requests alive.
     if (this.mpScrollIntoViewOffset != null || this.el.getClientRects?.().length === 0 || find()?.getClientRects?.().length === 0) {
-      this.scroll.align(find)
+      this.scroll.align(find, { initial: this.mpScrollIntoViewOffset != null })
     }
   }
 

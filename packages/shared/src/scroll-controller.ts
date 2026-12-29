@@ -40,6 +40,10 @@ const axes = ['top', 'left'] as const
 const property = { top: 'scrollTop', left: 'scrollLeft' } as const
 const inputEvents = ['wheel', 'touchstart', 'pointerdown', 'keydown'] as const
 
+function hiddenAnchor (el: HTMLElement, target: HTMLElement) {
+  return target.getClientRects?.().length === 0 || el.getClientRects?.().length === 0
+}
+
 // Measure in content coordinates so scrolling itself doesn't count as layout.
 function anchorLayout (el: HTMLElement, target: HTMLElement) {
   const view = el.ownerDocument.defaultView
@@ -114,10 +118,17 @@ export class ScrollController {
   private el: HTMLElement
   private options: () => ScrollOptions
   private motions: Partial<Record<Axis, Motion>> = {}
-  private pending?: { find: Anchor, axes: Axes, recheck?: 'native' | ReturnType<typeof captureLayout> }
+  private userAxes?: Axes
+  private pending?: {
+    find: Anchor
+    axes: Axes
+    recheck?: 'native' | ReturnType<typeof captureLayout>
+    wasHidden?: boolean
+  }
+
   private timer?: ReturnType<typeof setInterval>
-  private nativeSmooth = false
-  private onScrollEnd = () => { this.nativeSmooth = false }
+  private nativeSmooth?: 'scrollIntoView' | 'scrollTo'
+  private onScrollEnd = () => { this.nativeSmooth = undefined }
 
   constructor (el: HTMLElement, options: () => ScrollOptions) {
     this.el = el
@@ -139,7 +150,7 @@ export class ScrollController {
   }
 
   needsNativeDestination (axis: Axis) {
-    return this.nativeSmooth && !this.motions[axis]
+    return !!this.nativeSmooth && !this.motions[axis]
   }
 
   private stop (axis: Axis) {
@@ -152,23 +163,32 @@ export class ScrollController {
   // Inspect the final axes after rendering. During a swap both may briefly be off.
   setAxis (axis: Axis, enabled: boolean) {
     if (!enabled) this.stop(axis)
+    if (this.userAxes) this.userAxes[axis] = false
     if (this.pending) this.pending.axes[axis] = enabled
   }
 
   private clearPending () {
-    if (typeof this.pending?.recheck === 'function') {
+    if (this.pending?.recheck) {
       for (const event of inputEvents) this.el.removeEventListener(event, this.onInput)
     }
     this.pending = undefined
   }
 
   private onInput = () => {
+    // Enabling another axis must not replay the interrupted mount on this one.
+    if (typeof this.pending?.recheck === 'function') this.userAxes = this.pending.axes
     this.clearPending()
     this.syncRetry()
   }
 
   cancelAnchor () {
     this.clearPending()
+    this.userAxes = undefined
+    // Single-axis offsets use the browser's scrollTo animation.
+    if (this.nativeSmooth === 'scrollTo' && this.el.isConnected) {
+      stopNativeScrollAnchor(this.el)
+      this.nativeSmooth = undefined
+    }
     for (const axis of axes) {
       if (this.motions[axis]?.anchor) this.stop(axis)
     }
@@ -179,17 +199,23 @@ export class ScrollController {
     this.el.removeEventListener('scrollend', this.onScrollEnd)
     for (const axis of axes) this.stop(axis)
     this.cancelAnchor()
-    this.nativeSmooth = false
+    this.nativeSmooth = undefined
   }
 
   private retryAnchor () {
     if (!this.pending) return
-    const { find, axes, recheck } = this.pending
-    if (typeof recheck !== 'function') return this.align(find, { axes })
+    const { find, axes, recheck, wasHidden } = this.pending
+    if (!recheck) return this.align(find, { axes })
     const target = find()
+    // Restoring layout can move the viewport via browser scroll anchoring.
+    // Keep listening for input and remeasure only axes still owned by the anchor.
+    if (target && hiddenAnchor(this.el, target)) {
+      this.pending.wasHidden = true
+      return
+    }
     this.clearPending()
-    if (target?.getClientRects().length && this.el.getClientRects().length) {
-      const changed = recheck(target, axes)
+    if (target) {
+      const changed = recheck === 'native' || wasHidden ? axes : recheck(target, axes)
       if (changed.top || changed.left) return this.align(find, { axes: changed })
     }
     this.syncRetry()
@@ -222,6 +248,7 @@ export class ScrollController {
     for (const axis of axes) {
       const command = coordinates[axis]
       if (!command || !(axis === 'top' ? scrollY : scrollX)) continue
+      if (this.userAxes) this.userAxes[axis] = false
       const key = property[axis]
       const current = this.motions[axis]
       // Claim the axis even if the same animation can continue. A visible
@@ -278,36 +305,52 @@ export class ScrollController {
         motion.frame = requestAnimationFrame(step)
         return
       }
-      this.nativeSmooth = false
+      this.nativeSmooth = undefined
       delete this.motions[axis]
     }
     step()
   }
 
+  private anchorAxes (requested: Axes, coordinates: ScrollCoordinates) {
+    const user = this.userAxes
+    this.userAxes = undefined
+    if (!user) return requested
+    return {
+      top: requested.top && (!user.top || !!coordinates.top),
+      left: requested.left && (!user.left || !!coordinates.left),
+    }
+  }
+
+  private takeMountRecheck (find: Anchor, target?: HTMLElement) {
+    const pending = this.pending
+    this.clearPending()
+    // Stencil captures a fresh lookup when another axis is enabled.
+    if (typeof pending?.recheck === 'function' && (pending.find === find || pending.find() === target)) return pending
+  }
+
   align (find: Anchor, update: AnchorUpdate = {}) {
     const { scrollX, scrollY, animated, alignment, offset } = this.options()
-    const { axes: requested = { left: scrollX, top: scrollY }, coordinates = {}, fallback, initial } = update
+    const { coordinates = {}, fallback, initial } = update
+    const requested = this.anchorAxes(update.axes ?? { left: scrollX, top: scrollY }, coordinates)
     const target = find()
-    // Enabling another axis on the same anchor must keep the first axis's recheck.
-    const mount = this.pending?.find === find && typeof this.pending.recheck === 'function' ? this.pending : undefined
-    this.clearPending()
+    const mount = this.takeMountRecheck(find, target)
     // Only local targets can be aligned on one axis without interrupting the other.
     const partial = (scrollX && !requested.left) || (scrollY && !requested.top)
     if (!target || (partial && !this.el.contains(target))) {
       this.syncRetry()
       return false
     }
-    const hidden = target.getClientRects?.().length === 0 || this.el.getClientRects?.().length === 0
+    const hidden = hiddenAnchor(this.el, target)
     const wasSmooth = this.nativeSmooth
     const native = offset == null && !partial
     if (hidden && wasSmooth) {
       stopNativeScrollAnchor(this.el)
-      this.nativeSmooth = false
+      this.nativeSmooth = undefined
     }
     if (native && (!hidden || initial)) {
       // A hidden native target cannot replace a pending coordinate.
       if (!hidden) for (const axis of axes) this.stop(axis)
-      this.nativeSmooth = animated && !hidden
+      this.nativeSmooth = animated && !hidden ? 'scrollIntoView' : undefined
       target.scrollIntoView({
         behavior: animated ? 'smooth' : 'auto',
         block: scrollY ? (alignment || 'center') : 'nearest',
@@ -319,8 +362,12 @@ export class ScrollController {
       this.write({ ...fallback, ...coordinates })
       this.pending = {
         find,
-        recheck: hidden ? undefined : 'native',
-        axes: { top: requested.top && !coordinates.top, left: requested.left && !coordinates.left },
+        recheck: hidden ? mount?.recheck : 'native',
+        wasHidden: hidden,
+        axes: {
+          top: (requested.top || !!mount?.axes.top) && !coordinates.top,
+          left: (requested.left || !!mount?.axes.left) && !coordinates.left,
+        },
       }
     } else if (!native) {
       const deferred = this.alignOffset(target, find, requested, coordinates)
@@ -331,8 +378,13 @@ export class ScrollController {
         this.pending = { find, axes: deferred }
       } else if (mount || (initial && (requested.top || requested.left))) {
         this.pending = mount ?? { find, axes: requested, recheck: captureLayout(this.el, target, animated) }
-        for (const event of inputEvents) this.el.addEventListener(event, this.onInput, { passive: true })
+        for (const axis of axes) {
+          if (coordinates[axis]) this.pending.axes[axis] = false
+        }
       }
+    }
+    if (this.pending?.recheck) {
+      for (const event of inputEvents) this.el.addEventListener(event, this.onInput, { passive: true })
     }
     this.syncRetry()
     return true
@@ -352,7 +404,7 @@ export class ScrollController {
       behavior: smooth ? 'smooth' : 'auto',
       animateAxes: (left, top) => {
         custom = true
-        this.nativeSmooth = false
+        this.nativeSmooth = undefined
         const values = { left, top }
         for (const axis of axes) {
           const value = values[axis]
@@ -368,7 +420,7 @@ export class ScrollController {
       for (const axis of axes) {
         if (requested[axis] && !deferred?.[axis]) this.stop(axis)
       }
-      this.nativeSmooth = !!smooth && !deferred
+      this.nativeSmooth = smooth && !deferred ? 'scrollTo' : undefined
     }
     return deferred
   }

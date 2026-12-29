@@ -40,6 +40,8 @@ describe('controlled anchor scrolling', () => {
   it.each([
     { offset: 0, change: 'resize' }, { offset: 20, change: 'resize' },
     { offset: 0, change: 'enable X and resize' }, { offset: 0, change: 'move target' },
+    { offset: 0, change: 'hide container' }, { offset: 20, change: 'hide target' },
+    { offset: 0, change: 'hide and reflow' }, { offset: 0, change: 'hide and enable X' },
   ])('corrects a clamped mount after $change (offset=$offset)', ({ offset, change }) => {
     const height = jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(1440)
     let anchorY = 1200
@@ -64,8 +66,52 @@ describe('controlled anchor scrolling', () => {
     if (change === 'enable X and resize') rerender(view(true))
     if (change === 'move target') anchorY = 800
     else height.mockReturnValue(180)
+    if (change.startsWith('hide')) {
+      const hidden = change === 'hide container' ? root : root.firstElementChild!
+      hidden.setAttribute('data-hidden', 'true')
+      if (change === 'hide and enable X') rerender(view(true))
+      jest.advanceTimersByTime(1000)
+      expect(root.scrollTop).toBe(960)
+      hidden.removeAttribute('data-hidden')
+      // Scroll anchoring can move the viewport when the hidden layout returns.
+      if (change === 'hide and reflow') root.scrollTop = 2030
+    }
     jest.advanceTimersByTime(550)
     expect(root.scrollTop).toBe(anchorY + offset)
+    expect(jest.getTimerCount()).toBe(0)
+  })
+
+  it.each([undefined, 0])('lets user input cancel a mount recheck even while hidden (offset=%s)', offset => {
+    const height = jest.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(300)
+    const { container } = render(
+      <ScrollView scrollY scrollIntoView='anchor' scrollIntoViewOffset={offset} scrollWithAnimation={false}>
+        <div id='anchor' />
+      </ScrollView>
+    )
+    const target = container.querySelector('#anchor')!
+    target.setAttribute('data-hidden', 'true')
+    jest.advanceTimersByTime(550)
+    expect(jest.getTimerCount()).toBe(1)
+    fireEvent.pointerDown(container.firstElementChild!)
+    expect(jest.getTimerCount()).toBe(0)
+    target.removeAttribute('data-hidden')
+    height.mockReturnValue(100)
+    jest.advanceTimersByTime(550)
+    expect(offset == null ? nativeScrollIntoView : scrollTo).toHaveBeenCalledTimes(1)
+  })
+
+  it.each(['wheel', 'touchstart', 'pointerdown', 'keydown'])('cancels the native mount recheck on %s', event => {
+    nativeScrollIntoView.mockImplementation(function () { this.parentElement.scrollTop = 150 })
+    const { container } = render(
+      <ScrollView scrollY scrollIntoView='anchor' scrollWithAnimation={false}><div id='anchor' /></ScrollView>
+    )
+    const root = container.firstElementChild!
+    expect(root.scrollTop).toBe(150)
+    fireEvent(root.firstElementChild!, new Event(event, { bubbles: true }))
+    root.scrollTop = 70
+    jest.advanceTimersByTime(550)
+    expect(root.scrollTop).toBe(70)
+    expect(nativeScrollIntoView).toHaveBeenCalledTimes(1)
     expect(jest.getTimerCount()).toBe(0)
   })
 
@@ -806,6 +852,24 @@ describe('controlled anchor scrolling', () => {
     if (both) root.scrollLeft = 2
     jest.advanceTimersByTime(32)
     expect([root.scrollTop, root.scrollLeft]).toEqual([0, 0])
+  })
+
+  it.each(['clear', 'ended', 'missing'])('stops only a running smooth offset anchor on cancellation (%s)', mode => {
+    const view = (id: string) => (
+      <ScrollView scrollY scrollWithAnimation scrollIntoView={id} scrollIntoViewOffset={0}>
+        <div id='anchor' />
+      </ScrollView>
+    )
+    const { container, rerender } = render(view('anchor'))
+    const root = container.firstElementChild!
+    expect(scrollTo).toHaveBeenCalledWith(expect.objectContaining({ behavior: 'smooth' }))
+    root.scrollTop = 45
+    if (mode === 'ended') root.dispatchEvent(new Event('scrollend'))
+    scrollTo.mockClear()
+    rerender(view(mode === 'missing' ? 'missing' : ''))
+    if (mode !== 'ended') expect(scrollTo).toHaveBeenCalledWith({ left: 0, top: 45, behavior: 'instant' })
+    jest.advanceTimersByTime(550)
+    expect(scrollTo).toHaveBeenCalledTimes(mode === 'ended' ? 0 : 1)
   })
 
   it.each([undefined, 0])('stops native scrolling at a hidden replacement anchor (offset=%s)', offset => {
