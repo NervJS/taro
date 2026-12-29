@@ -16,13 +16,13 @@
   "license": "MIT",
   "dependencies": {
     "@tarojs/components": "workspace:*",
-    "tslib": "^2.6.2"
+    "tslib": "^2.6.3"
   },
   "devDependencies": {
     "babel-preset-taro": "workspace:*",
     "@tarojs/shared": "workspace:*",
     "@tarojs/helper": "workspace:*",
-    "solid-js": "^1.8.16"
+    "solid-js": "^1.8.17"
   },
   "peerDependencies": {
     "@tarojs/helper": "workspace:*"

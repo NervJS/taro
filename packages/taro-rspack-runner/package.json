@@ -54,10 +54,10 @@
     "jsdom": "^24.0.0",
     "less-loader": "^12.2.0",
     "loader-utils": "^3.2.1",
-    "lodash": "^4.17.21",
+    "lodash": "^4.18.0",
     "miniprogram-simulate": "^1.6.1",
     "ora": "^5.4.1",
-    "picomatch": "^4.0.2",
+    "picomatch": "^4.0.4",
     "postcss-html-transform": "workspace:*",
     "postcss-import": "^16.1.0",
     "postcss-loader": "^8.1.1",
@@ -76,7 +76,7 @@
     "webpack-format-messages": "^3.0.1"
   },
   "devDependencies": {
-    "@babel/core": "^7.24.4",
+    "@babel/core": "^7.24.7",
     "@tarojs/plugin-platform-weapp": "workspace:*",
     "@tarojs/runtime": "workspace:*",
     "@tarojs/taro": "workspace:*",
