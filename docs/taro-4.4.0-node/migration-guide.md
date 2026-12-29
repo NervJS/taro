@@ -11,7 +11,7 @@ Taro 4.4.0 将“核心支持范围”“包管理器安装限制”与“CLI �
 | 层次 | Taro 4.4.0 规则 | 用户可观察到的行为 |
 | --- | --- | --- |
 | **1. 核心支持范围** | `^20.19.0 \|\| >=22.12.0`（推荐 **Node.js 24 LTS**） | 重点验证 Node 20.19.0、22.x、24.x，并覆盖 26.x 冒烟；`>=22.12.0` 不按奇偶版本号额外拦截，但放行不代表每个非常规版本均已全量实测 |
-| **2. 包安装限制（`engines.node`）** | 根目录及各发布包默认声明 `^20.19.0 \|\| >=22.12.0`（当前 0 项更窄的包级例外） | 严格安装模式（如 `npm --engine-strict`、`pnpm` 严格引擎校验）会在 CLI 启动前直接检查各包及传递依赖的 `engines.node`；过渡版本**不保证**严格安装通过 |
+| **2. 包安装限制（`engines.node`）** | 根目录及各发布包默认声明 `^20.19.0 \|\| >=22.12.0`，另见 [eslint-config-taro 的安装要求](#eslint-config-taro) | 严格安装模式（如 `npm --engine-strict`、`pnpm` 严格引擎校验）会在 CLI 启动前直接检查各包及传递依赖的 `engines.node`；过渡版本**不保证**严格安装通过 |
 | **3. CLI 运行期过渡** | `<20` 拒绝工作命令；`20.0–20.18`、`21.x`、`22.0–22.11` 强警告后继续；核心范围内静默放行 | 仅适用于**已安装且能启动入口**的 CLI；不提供 `TARO_SKIP_NODE_VERSION_CHECK` 等绕过开关；特定 Runner（如 Rspack）在选中时仍按自身硬要求校验 |
 
 ### CLI 入口与程序化调用明细
@@ -34,13 +34,22 @@ Taro 4.4.0 将“核心支持范围”“包管理器安装限制”与“CLI �
 - **`npm` 默认模式（未开启 `engine-strict`）**：可能仅打印 `EBADENGINE` 警告并继续安装；安装完成后，运行时由 CLI 入口按上文规则执行拒绝或强警告。
 - **不要以关闭严格模式或忽略脚本来规避版本门槛**：生产环境与 CI 应直接升级到核心支持范围内的 Node 版本。
 
+### eslint-config-taro
+
+默认模板包含 `eslint-config-taro`。升级到 typescript-eslint 8 后，该包随传递依赖 `eslint-visitor-keys@5` 要求 Node.js `^20.19.0 || ^22.13.0 || >=24`。此例外只适用于该工具包，Taro 核心与 CLI 的范围保持不变。
+
+- 使用 Node.js 22.12 或 23 的项目在严格模式下会安装失败。请将本地和 CI 同步升级至 22.13 及以上的 22.x，或使用 Node.js 24 LTS。
+- 使用 ESLint `^8.57.0` 和原有的 `.eslintrc` 配置。TypeScript 项目需使用 `>=4.8.4 <6.1.0`，包括 6.0.x。
+- 如果项目直接依赖 `@typescript-eslint/parser` 或 `@typescript-eslint/eslint-plugin`，请将直接依赖的版本同步到 `^8.58.0`，避免解析器和插件混用不同主版本。
+- pnpm 10 使用隔离安装时，如果 ESLint 8 提示找不到 `@typescript-eslint/eslint-plugin`，可在项目的 `.npmrc` 中添加 `public-hoist-pattern[]=*eslint*` 并重新安装，让 ESLint 从项目根目录解析插件。
+
 ## 三、推荐升级步骤（本地与 CI）
 
 建议严格遵循 **“先升级 Node.js，再统一升级 Taro 依赖”** 的顺序：
 
 ### 1. 升级本地与 CI/Docker 的 Node.js 版本
 
-- 优先升级至 **Node.js 24 LTS**（推荐）；存量项目若暂无法升至 24，最低需满足 **`Node.js 20.19.0`** 或 **`Node.js 22.12.0`**。
+- 优先升级至 **Node.js 24 LTS**。保留 20.x 时至少使用 20.19.0。保留 22.x 时核心包至少使用 22.12.0，包含 `eslint-config-taro` 的项目至少使用 22.13.0。
 - 同步更新以下位置中的 Node 版本声明：
   - `.nvmrc` / `.node-version` / `volta` / `mise` 配置
   - GitHub Actions / GitLab CI / Jenkins 等流水线中的 `node-version`（例如将 `18.x` 改为 `24.x` 或 `20.19.0`）
@@ -72,4 +81,4 @@ pnpm -v # 若使用 pnpm，Taro 仓库自身固定为 pnpm 10.0.0
 - **项目中 `@types/node` 是否需要同时升级？**
   本轮 4.4.0 不强制修改根目录与模板的 `@types/node` 依赖版本；业务项目可按自身 TypeScript 配置择机将 `@types/node` 升级至 20+。
 - **Node 23 / 25 / 26 是否会被拦截？**
-  不会。核心范围 `^20.19.0 || >=22.12.0` 对 `>=22.12.0` 不做奇偶拦截；生产环境仍推荐使用 **Node 24 LTS**。
+  CLI 不按奇偶版本号拦截。Node 23 不满足 [eslint-config-taro](#eslint-config-taro) 的安装要求，生产环境仍推荐使用 **Node 24 LTS**。
