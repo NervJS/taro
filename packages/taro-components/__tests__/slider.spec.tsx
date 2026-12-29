@@ -254,7 +254,7 @@ describe('Slider', () => {
       })
       expect(page.root?.value).toEqual(1.3)
     } finally {
-      ;(global as any).BigInt = savedBigInt
+      (global as any).BigInt = savedBigInt
     }
   })
 
@@ -295,7 +295,7 @@ describe('Slider', () => {
     try {
       await fn()
     } finally {
-      ;(global as any).BigInt = savedBigInt
+      (global as any).BigInt = savedBigInt
     }
   }
 
@@ -330,6 +330,42 @@ describe('Slider', () => {
       expect(await drag(0, 2.8, 0.7, 0.875)).toEqual(2.8)
     })
   })
+
+  const checkDrag = async (max: number, value: number, width: number, origin: number,
+    delta: number, update: (slider: HTMLElement) => void, expected: number) => {
+    const page = await newSpecPage({
+      components: [Slider],
+      template: () => <taro-slider-core max={max} value={value} />
+    })
+    const slider = page.root!
+    const inner = slider.querySelector('.weui-slider__inner')!
+    const handle = slider.querySelector('.weui-slider__handler')!
+    Object.defineProperty(inner, 'clientWidth', { value: width })
+    update(slider)
+    await page.waitForChanges()
+    const events: unknown[] = []
+    for (const name of ['changing', 'change']) {
+      slider.addEventListener(name, event => events.push([name, (event as CustomEvent).detail.value]))
+    }
+    const touch = (type: string, pageX: number) => handle.dispatchEvent(Object.assign(new Event(type), {
+      targetTouches: [{ identifier: 0, target: handle, pageX }]
+    }))
+    touch('touchstart', origin)
+    touch('touchmove', origin + delta)
+    touch('touchend', origin + delta)
+    await page.waitForChanges()
+    expect(slider.value).toBe(expected)
+    expect(events).toEqual([['changing', expected], ['change', expected]])
+  }
+
+  it('keeps the drag origin after value is removed', () =>
+    checkDrag(100, 50, 200, 128, 20, el => el.removeAttribute('value'), 60))
+
+  it('drags from the visible thumb after max changes', () =>
+    checkDrag(100, 50, 200, 128, 20, el => el.setAttribute('max', '200'), 120))
+
+  it('rounds a midpoint up from a fractional origin without BigInt', () =>
+    withoutBigInt(() => checkDrag(45, 0, 100, 128.3333282470703, 70, () => {}, 32)))
 
   it('events', async () => {
     const onChange = jest.fn()

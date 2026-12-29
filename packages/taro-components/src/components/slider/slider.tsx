@@ -15,6 +15,26 @@ function alignDecimals (values: number[]) {
   return { units, scale }
 }
 
+// Only the integer part of the pixel product matters once all step midpoints are
+// integers. Carry from right to left instead of scaling pageX by a huge power of ten.
+function pixelDelta (drag: Drag, range: number) {
+  const whole = (Math.trunc(drag.x) - Math.trunc(drag.origin)) * range
+  if (!Number.isSafeInteger(whole)) return NaN
+  if (Number.isInteger(drag.x) && Number.isInteger(drag.origin)) return whole
+  const { units, scale } = alignDecimals([drag.x, drag.origin])
+  const [end, start] = units.map(unit => unit.replace('-', ''))
+  let carry = 0
+  for (let i = 1; i <= scale; i++) {
+    const to = Number(end[end.length - i] || 0) * Math.sign(drag.x)
+    const from = Number(start[start.length - i] || 0) * Math.sign(drag.origin)
+    const product = (to - from) * range
+    const sum = product + carry
+    if (!Number.isSafeInteger(product) || !Number.isSafeInteger(sum)) return NaN
+    carry = Math.floor(sum / 10)
+  }
+  return whole + carry
+}
+
 // Allowed values are min, min + step, min + 2 * step, ... up to max, counted in the decimals the
 // numbers are written in, so 3 * 0.1 is 0.3 and not 0.30000000000000004. Returns the nearest step,
 // ties up. During a drag the position is start + (x - origin) / width * (max - min), and it is
@@ -25,17 +45,19 @@ function snapToStep (value: number, min: number, max: number, step: number, drag
   // Only min is reachable
   if (step === Infinity) return min
   const { units, scale } = alignDecimals([drag ? drag.start : value, min, max, step])
-  const pixels = drag ? alignDecimals([drag.x, drag.origin, drag.width]).units : ['0', '0', '1']
 
   if (typeof BigInt === 'undefined') {
     const [start, lo, hi, size] = units.map(Number)
-    const [x, origin, width] = pixels.map(Number)
     const range = hi - lo
-    const offset = (start - lo) * width
-    const delta = (x - origin) * range
+    // clientWidth is integral. Double odd strides so every midpoint is integral too.
+    const width = drag ? drag.width : 1
+    const fractional = drag && (!Number.isInteger(drag.x) || !Number.isInteger(drag.origin))
+    const factor = fractional && (size * width) % 2 ? 2 : 1
+    const offset = (start - lo) * width * factor
+    const delta = drag ? pixelDelta(drag, range * factor) : 0
     const distance = Math.max(0, offset + delta)
-    const stride = size * width
-    const exact = [start, lo, hi, size, x, origin, width, range, offset, delta, distance, stride]
+    const stride = size * width * factor
+    const exact = [start, lo, hi, size, width, range, offset, delta, distance, stride]
     // Integers above 2 ** 53 are not exact as numbers, so fall back to plain float rounding
     if (!exact.every(Number.isSafeInteger)) {
       const index = Math.min(Math.round((value - min) / step), Math.floor((max - min) / step))
@@ -47,6 +69,7 @@ function snapToStep (value: number, min: number, max: number, step: number, drag
     return Number(`${lo + Math.min(nearest, last) * size}e-${scale}`)
   }
 
+  const pixels = drag ? alignDecimals([drag.x, drag.origin, drag.width]).units : ['0', '0', '1']
   const [start, lo, hi, size] = units.map(unit => BigInt(unit))
   const [x, origin, width] = pixels.map(unit => BigInt(unit))
   const distance = (start - lo) * width + (x - origin) * (hi - lo)
@@ -66,6 +89,7 @@ function snapToStep (value: number, min: number, max: number, step: number, drag
 export class Slider implements ComponentInterface {
   private sliderInsRef: HTMLDivElement
   private handler: HTMLDivElement
+  private positionValue = 0
   private dragStartValue = 0
 
   @Element() el: HTMLElement
@@ -135,7 +159,7 @@ export class Slider implements ComponentInterface {
     this.totalWidth = this.sliderInsRef.clientWidth || 1
     this.ogX = e.targetTouches[0].pageX
     this.ogPercent = this.percent
-    this.dragStartValue = this.value
+    this.dragStartValue = this.positionValue
   }
 
   handleTouchMove = (e: TouchEvent) => {
@@ -162,7 +186,14 @@ export class Slider implements ComponentInterface {
     percent = this.handleValueUpdate(percent, 0, 100)
     const val = min + (percent / 100) * (max - min)
 
-    this.updateByStep(val, { start: this.dragStartValue, origin: ogX, x: pageX, width: totalWidth })
+    // A changed range can leave the thumb at its previous position.
+    // Keep the original decimal value only while it still represents that position.
+    const initial = this.dragStartValue
+    const start = Number.isFinite(initial) && (initial - min) / (max - min) * 100 === ogPercent
+      ? initial
+      : min + (ogPercent / 100) * (max - min)
+    const drag = Number.isFinite(start) ? { start, origin: ogX, x: pageX, width: totalWidth } : undefined
+    this.updateByStep(val, drag)
 
     this.onChanging.emit({
       detail: e.detail,
@@ -202,6 +233,8 @@ export class Slider implements ComponentInterface {
     const percent = (value - min) / (max - min) * 100
 
     this.value = value
+    // Removing the reflected value attribute leaves the last rendered position intact.
+    this.positionValue = value
     this.percent = percent
   }
 
