@@ -61,6 +61,7 @@ export function releaseDraft ({ branch, previous, candidate, prs }: Range) {
   assert.ok([branch, previous, candidate].every(value => typeof value === 'string' && /^[\w][\w./-]{0,127}$/.test(value)) &&
     previous !== candidate && Array.isArray(prs), 'Expected branch, distinct revisions and a PR list')
   const seen = new Set<number>()
+  const inRange = new Set<number>()
   const review: Finding[] = []
   const excluded: Finding[] = []
   const active: PullRequest[] = []
@@ -71,6 +72,7 @@ export function releaseDraft ({ branch, previous, candidate, prs }: Range) {
     assert.ok([pr.reverts, pr.backportOf].every(id => id === undefined || (Number.isSafeInteger(id) && id > 0 && id !== number)) &&
       !(pr.reverts && pr.backportOf), 'Invalid PR relationship')
     assert.ok(pr.labels === undefined || (Array.isArray(pr.labels) && pr.labels.every(label => typeof label === 'string')), 'Expected label names')
+    if (pr.merged === true && pr.base === branch && pr.inRange === true) inRange.add(number)
     const reason = exclusion(pr, branch)
     if (reason) excluded.push({ number, reason })
     else if (pr.merged !== true || pr.base !== branch || pr.inRange !== true || pr.reverted !== false) review.push({ number, reason: 'inclusion' })
@@ -83,6 +85,10 @@ export function releaseDraft ({ branch, previous, candidate, prs }: Range) {
   const conflicts = new Set<number>()
   for (const pr of active.sort((a, b) => a.number - b.number)) {
     const { number, reverts, backportOf } = pr
+    if (reverts && !inRange.has(reverts)) {
+      review.push({ number, reason: 'unresolved-revert' })
+      continue
+    }
     if (reverts || reverted.has(number)) {
       excluded.push({ number, reason: reverts ? 'revert' : 'reverted' })
       continue

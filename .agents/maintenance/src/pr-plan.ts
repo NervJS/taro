@@ -35,7 +35,7 @@ function ownersByPath (files: string[], rules: string) {
     const [pattern, ...names] = line.split('#', 1)[0].trim().split(/\s+/)
     if (!/^[\w.*/?-]+$/.test(pattern) || pattern.length > 1024) continue
     const path = pattern.includes('/') ? pattern.replace(/^\//, '') : '**/' + pattern
-    const matches = glob(path.endsWith('/') ? path + '**' : path, { dot: true })
+    const matches = glob(path.endsWith('/') ? path + '**' : [path, path + '/**'], { dot: true })
     const aliases = names.filter(name => handle.test(name))
     for (const file of files) if (matches(file)) owners.set(file, aliases)
   }
@@ -69,6 +69,15 @@ function reviewers (files: string[], rules: string, contributions: Contribution[
     .sort((a, b) => b.owned - a.owned || b.contributed - a.contributed || a.handle.localeCompare(b.handle)).slice(0, 5)
 }
 
+function availableTest (file: string) {
+  const path = join(root, file)
+  try {
+    return lstatSync(path).isFile() && realpathSync(path) === path
+  } catch {
+    return false
+  }
+}
+
 function testPlan (paths: string[], removed: Set<string>) {
   const files = paths.filter(path => !/\.md$/i.test(path))
   if (!files.length || files.length > 50) return { selected: [], requiredGaps: [], split: files.length > 50 }
@@ -81,9 +90,14 @@ export function prPlan ({ pr, related, codeowners = '', contributions = [] }: an
   const { renames = [] } = pr
   assert.ok(Array.isArray(pr.files) && pr.files.every(safePath) && Array.isArray(renames) &&
     renames.every(pair => safePath(pair?.from) && safePath(pair.to) && pair.from !== pair.to), 'Invalid PR paths')
-  const removed = new Set<string>(renames.map(pair => pair.from))
-  const current = [...new Set<string>([...pr.files.filter(path => !removed.has(path)), ...renames.map(pair => pair.to)])]
-  const files = [...new Set([...current, ...removed])]
+  const targets = new Set<string>(renames.map(pair => pair.to))
+  const removed = new Set<string>(renames.map(pair => pair.from).filter(path => !targets.has(path)))
+  const files = [...new Set<string>([...pr.files, ...targets, ...removed])]
+  // Keep deleted paths for review, but exclude unavailable tests even if history recommends them.
+  for (const file of files) {
+    if (!removed.has(file) && testFile.test(file) && !availableTest(file)) removed.add(file)
+  }
+  const current = files.filter(path => !removed.has(path))
   const { number, missing, overlaps, validation, evidence } = review({ pr: { ...pr, files }, related })
   const { risks, downstream, inspect } = releaseReport({ files })
   const suggested = reviewers(files, repositoryOwners ?? codeowners, contributions, pr.author)

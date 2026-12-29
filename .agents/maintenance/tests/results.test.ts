@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { testSummary } from '../src/results.ts'
@@ -107,8 +108,12 @@ test('Rust suite summaries retain skipped and filtered counts and flag incomplet
 })
 
 test('only Jest accepts focused suites with consistent completed assertions', () => {
-  const data = { ...pass, testResults: [{ ...pass.testResults[0], status: 'focused' }] }
-  assert.equal(testSummary({ runner: 'jest', data, exitCode: 0 }).status, 'passed')
+  // Jest 29.7.0 --json --runInBand with one passing test and one test.skip, stripped of timings and absolute paths.
+  const data = JSON.parse(readFileSync(new URL('./fixtures/jest-29-focused.json', import.meta.url), 'utf8'))
+  assert.equal(data.testResults[0].status, 'focused')
+  const result = testSummary({ runner: 'jest', data, exitCode: 0 })
+  assert.deepEqual([result.status, result.passed, result.skipped], ['passed', 1, 1])
   assert.equal(testSummary({ runner: 'vitest', data, exitCode: 0 }).status, 'inconclusive')
   assert.equal(testSummary({ runner: 'jest', data: { ...data, wasInterrupted: true }, exitCode: 0 }).status, 'inconclusive')
+  assert.equal(testSummary({ runner: 'jest', data: { ...data, numPendingTests: 0 }, exitCode: 0 }).status, 'inconclusive')
 })

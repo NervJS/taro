@@ -14,11 +14,14 @@ const decisions = [
   ['Runner selection', /packages\/(taro-(?:webpack5|vite|rspack)-runner|taro-runner-utils|taro-service\/src\/platform-plugin-base|taro\/types\/compile)/]
 ]
 
-const notes = new Map(readFileSync(new URL('../docs/decisions.md', import.meta.url), 'utf8')
-  .split('\n## ').slice(1).map(section => {
+export function decisionNotes (source: string) {
+  return new Map(source.replaceAll('\r\n', '\n').split('\n## ').slice(1).map(section => {
     const [heading, ...body] = section.split('\n')
     return [heading, body.join('\n').trim()]
   }))
+}
+
+const notes = decisionNotes(readFileSync(new URL('../docs/decisions.md', import.meta.url), 'utf8'))
 
 function validate (files) {
   assert.ok(Array.isArray(files) && files.length && files.every(path => typeof path === 'string' && path.trim()),

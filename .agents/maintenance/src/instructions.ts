@@ -60,7 +60,7 @@ const checks = {
   shared: 'Trace the exported value to two consumers and rebuild compiled dependencies.',
   testing: 'Run the changed case and a neighboring control. Check for mock and snapshot drift.',
   transforms: 'Check transformed output and an unchanged control with the same plugin options.',
-  types: 'pnpm exec tsc -p tests/types'
+  types: 'pnpm exec tsc -p .agents/maintenance/tsconfig.types.json'
 }
 
 // Only suggest known, non-watch commands. Never interpolate PR paths into commands.

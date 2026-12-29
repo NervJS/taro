@@ -26,7 +26,7 @@ Inspect `git status --short` before and after the build.
 Start with the [local validation plan](maintenance/README.md#plan) for a
 mixed diff. Run focused checks before broad suites and record any gaps.
 
-- **Public declarations** — Run `pnpm exec tsc -p tests/types` to check
+- **Public declarations** — Run `pnpm exec tsc -p .agents/maintenance/tsconfig.types.json` to check
   [consumer fixtures](../tests/types) without emitting JS. Add a rejected
   input alongside accepted calls. This skips declaration internals.
 - **Agent configuration** — Run `node --test .agents/maintenance/tests/*.test.ts` and `pnpm exec tsc -p .agents/maintenance/tsconfig.json --noEmit`

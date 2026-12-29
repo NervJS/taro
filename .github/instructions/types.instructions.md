@@ -11,7 +11,7 @@ applyTo: 'packages/*/types/**/*.d.ts,packages/*/src/types/**/*.d.ts,tests/types/
   to the implementation. Verify target-specific availability through the
   [API audit](../../.agents/skills/taro-platform-api-audit/SKILL.md).
 - Add a consumer in [tests/types](../../tests/types) and run
-  `pnpm exec tsc -p tests/types`. This checks consumer calls with strict
+  `pnpm exec tsc -p .agents/maintenance/tsconfig.types.json`. This checks consumer calls with strict
   types and skips declaration internals. Check the owning package separately.
   Include a previously valid call and the new case. Use `@ts-expect-error`
   for a rejected input and verify that the directive guards the intended error.

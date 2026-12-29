@@ -149,7 +149,9 @@ test('failure detail limits never hide another failed suite from required checks
       }))
     }
   }
-  const result = selectTests({ files: ['packages/taro-runtime/src/dom/class-list.ts'], failure, limit: 1 })
+  const files = ['packages/taro-runtime/src/dom/class-list.ts', ...Array.from({ length: 49 }, (_, i) => `docs/${i}.md`)]
+  const result = selectTests({ files, failure, limit: 1 })
   assert.equal(result.selected[0].value, tests[0])
   assert.ok(result.requiredGaps.some(row => row.value === tests[1] && row.reasons.includes('failed-suite')))
+  assert.throws(() => selectTests({ files: [...files, 'other.md'], failure }), /1–50 relative file paths/)
 })

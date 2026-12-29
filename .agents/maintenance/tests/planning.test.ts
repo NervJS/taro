@@ -5,7 +5,7 @@ import { test } from 'node:test'
 
 import { rankTests } from '../src/history.ts'
 import { migrationReport } from '../src/migration.ts'
-import { contextReport, releaseReport } from '../src/planning.ts'
+import { contextReport, decisionNotes, releaseReport } from '../src/planning.ts'
 import { qualityReport } from '../src/quality.ts'
 
 const root = new URL('../../../', import.meta.url)
@@ -37,6 +37,13 @@ test('keep all applicable instructions when trimming decision context', () => {
   assert.deepEqual(small.unmatched, ['README.md'])
   assert.throws(() => contextReport({ files, limit: 0 }))
   assert.throws(() => contextReport({ files: ['../outside'] }))
+})
+
+test('decision headings and bodies are stable across checkout line endings', () => {
+  const lf = readFileSync(new URL('../docs/decisions.md', import.meta.url), 'utf8').replaceAll('\r\n', '\n')
+  const notes = decisionNotes(lf.replaceAll('\n', '\r\n'))
+  assert.ok(notes.get('Watch dependencies'))
+  assert.deepEqual(notes, decisionNotes(lf))
 })
 
 test('release risk distinguishes shared packages, concrete targets, tests and unmatched edits', () => {

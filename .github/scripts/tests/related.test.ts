@@ -86,6 +86,18 @@ test('common diagnostics and template boilerplate are not duplicate fingerprints
   }
 })
 
+test('property access errors leave only the distinctive words around the diagnostic', () => {
+  for (const diagnostic of [
+    "TypeError: Cannot read properties of undefined (reading 'map')",
+    'Cannot read properties of null (reading "length")',
+    "Cannot read property 'map' of undefined"
+  ]) {
+    assert.deepEqual(rankRelated({ ...issue, title: diagnostic }, [candidate(1, diagnostic)], repo), [])
+    const [match] = rankRelated({ ...issue, title: issue.title + ' ' + diagnostic }, [candidate(1, issue.title)], repo)
+    assert.ok(match?.highConfidence && match.possibleDuplicate)
+  }
+})
+
 test('a target change matters even when the remaining title is identical', () => {
   const title = 'useDidShow callback fires twice'
   const rows = rankRelated({ ...issue, title: 'weapp ' + title }, [candidate(1, 'h5 ' + title)], repo)

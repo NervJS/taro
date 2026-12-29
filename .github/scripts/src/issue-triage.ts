@@ -132,7 +132,13 @@ export async function main (env: NodeJS.ProcessEnv, request: typeof fetch) {
   const { search, items } = await searchIssues(read, buildSearchQuery(repo, issue.title))
   const { candidates, related, missingInfo } = triagePlan({ repo, issue, search, candidates: searchCandidates(items) })
   const decision = { related, missingInfo }
-  const previous = related.length || missingInfo.length ? await findComment(read, issuePath) : undefined
+  let previous: PreviousComment | undefined
+  if (related.length || missingInfo.length) {
+    previous = await findComment(read, issuePath)
+  } else if (dryRun) {
+    // Only empty previews can safely return a missing digest if the scan fails.
+    previous = await findComment(read, issuePath).catch(() => undefined)
+  }
   let publication = planComment(number, decision, previous, search)
   let ranking: Ranking | undefined
   if (!dryRun && publication.writes.length) {

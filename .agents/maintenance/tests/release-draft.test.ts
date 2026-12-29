@@ -41,6 +41,15 @@ test('only an effective revert in the same range can cancel a change', () => {
   assert.doesNotMatch(result.draft, /Features|Breaking changes|Performance/)
 })
 
+test('a revert of a previously released change remains visible for review', () => {
+  const revert = { ...change, number: 2, title: 'revert: restore scrolling', reverts: 1 }
+  for (const prs of [[revert], [{ ...change, number: 1, inRange: false }, revert]]) {
+    const result = releaseDraft({ ...range, prs })
+    assert.deepEqual(result.review, [{ number: 2, reason: 'unresolved-revert' }])
+    assert.ok(!result.excluded.some(row => row.number === 2))
+  }
+})
+
 test('backports appear once with all supporting PRs, even if the original is outside the range', () => {
   const prs = [
     { ...change, number: 1, base: 'main' },

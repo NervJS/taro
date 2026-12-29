@@ -12,12 +12,15 @@ export type RelatedMatch = Pick<RelatedCandidate, 'number' | 'type'> & {
 
 const common = new Set('the and for with from when after not in at of bug fix feat issue error typeerror build failed fails taro tarojs project'.split(' '))
 const errorCodes = /\b(?:TS\d{3,6}|ERR_[A-Z0-9_]+|MODULE_NOT_FOUND|ENOENT|EACCES|ECONNRESET)\b/gi
+// Engines put the property name either before "of undefined" or in a trailing "(reading ...)".
+const propertyError = /cannot read propert(?:y|ies)(?:\s+['"][^'"]+['"])?(?:\s+of\s+(?:undefined|null)\b(?:\s*\(reading\s+[^)]*\))?)?/g
 
 // Han bigrams avoid requiring whitespace or a locale-specific segmenter.
 function titleTerms (title: string) {
   const text = title.normalize('NFKC').toLowerCase()
     .replace(errorCodes, ' ')
-    .replace(/cannot read propert(?:y|ies)|cannot find module|unexpected token.*?in json at position|\btaro\d+\b/g, ' ')
+    .replace(propertyError, ' ')
+    .replace(/cannot find module|unexpected token.*?in json at position|\btaro\d+\b/g, ' ')
     .replace(/微信小程序|小程序|编译|打包|失败|报错|错误|异常|问题|修复|出现/g, ' ')
   const terms = new Set<string>()
   for (const [word] of text.matchAll(/\p{Script=Han}+|[a-z][a-z0-9_]+/gu)) {

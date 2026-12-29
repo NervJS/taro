@@ -57,7 +57,7 @@ After an authorized [handoff](sessions.md), export the running session from the
 sending checkout. Replace the ID with the local ID and keep all evidence redacted.
 
 ```sh
-printf '%s\n' '{"id":"payment-1"}' | node .agents/maintenance/src/run.ts packet
+printf '%s\n' '{"id":"payment-1"}' | node .agents/maintenance/src/run.ts packet > "$inputs/packet.json"
 node .agents/maintenance/src/run.ts inspect < "$inputs/packet.json"
 ```
 
@@ -78,7 +78,8 @@ printf '%s\n' '{"files":["packages/taro-runner-utils/src/bundler/miniPlugin.ts"]
 ```
 
 Optionally add `failure` with the [failure input](sessions.md#failure-locations)
-and `project` with a [graph query](graph.md). Keep combined paths within 50.
+and `project` with a [graph query](graph.md). Supply up to 50 changed paths.
+Locations inferred from the failure report do not count toward this limit.
 Inspect failed suites and changed tests first, then recommended files, package
 suites, reverse dependencies and matching app pages. File reasons include
 literal relative imports, same-package names and prefixes, directory suites

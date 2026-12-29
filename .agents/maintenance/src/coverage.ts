@@ -88,8 +88,9 @@ export function selectTests ({ files, failure, project, limit = defaultTestLimit
   assert.ok(Array.isArray(files) && files.length && Number.isInteger(limit) && limit > 0 && limit <= 50)
   const failed = failure ? failures(failure) : null
   const frames = failed?.failures ?? []
-  const paths = [...new Set([...files, ...frames.flatMap(row => [row.location?.file, row.testFile]).filter(Boolean)])]
-  const history = historyAt({ files: paths }, 'HEAD', { recommend: true })
+  const failurePaths = frames.flatMap(row => [row.location?.file, row.testFile]).filter(Boolean)
+  const history = historyAt({ files }, 'HEAD', { recommend: true, failurePaths })
+  const paths = [...new Set([...files, ...failurePaths])]
   const plan = validationPlan(paths)
   const impact = downstreamPlan(paths)
   const checks = new Map()

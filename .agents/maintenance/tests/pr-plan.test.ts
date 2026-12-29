@@ -102,6 +102,24 @@ test('both sides of a rename guide review, only the current test is suggested', 
   assert.doesNotMatch(JSON.stringify(result), /private/)
 })
 
+test('a test that is both a rename source and destination remains required', () => {
+  const from = 'packages/taro-runtime/tests/previous.spec.ts'
+  const to = 'packages/taro-runtime/tests/dom.spec.ts'
+  const renames = [{ from, to: suite }, { from: suite, to }]
+  const { tests } = prPlan({ pr: { ...pr, files: [from, suite, to], renames } })
+  const required = [...tests.selected, ...tests.requiredGaps].filter(row => row.reasons.includes('changed-test'))
+  assert.deepEqual(required.map(row => row.value).sort(), [suite, to])
+})
+
+test('a deleted suite still counts for ownership but cannot cover the package', () => {
+  const deleted = ['packages/taro-runtime/tests/deleted.spec.ts', suite + '/previous.spec.ts']
+  const plan = prPlan({ pr: { ...pr, files: [source, ...deleted] } }, '/packages/taro-runtime/tests/ @owner')
+  assert.deepEqual(plan.reviewers, [{ handle: '@owner', owned: 2, contributed: 0 }])
+  assert.ok(![...plan.tests.selected, ...plan.tests.requiredGaps].some(row => deleted.includes(row.value)))
+  assert.deepEqual(plan.untested, ['packages/taro-runtime/'])
+  assert.ok(plan.risk.reasons.includes('no-test-change'))
+})
+
 test('documentation stays low risk and an ownerless rule clears earlier matches', () => {
   const report = prPlan({
     pr: { ...pr, title: 'docs: update', files: ['docs/topic.md'] },
@@ -111,6 +129,14 @@ test('documentation stays low risk and an ownerless rule clears earlier matches'
   assert.deepEqual(report.reviewers, [])
   assert.deepEqual(report.tests.selected, [])
   assert.equal(report.evidence, null)
+})
+
+test('plain directory rules cover descendants and respect anchored path boundaries', () => {
+  const files = ['docs', 'docs/deep/guide.md', 'docs-other/file.md', 'other/docs/guide.md']
+  const reviewers = rule => prPlan({ pr: { ...pr, files } }, '* @all\n' + rule).reviewers
+  const fallback = { handle: '@all', owned: 2, contributed: 0 }
+  assert.deepEqual(reviewers('/docs @team'), [fallback, { handle: '@team', owned: 2, contributed: 0 }])
+  assert.deepEqual(reviewers('/docs'), [fallback])
 })
 
 test('local rules override supplied ownership and team aliases are deduplicated', () => {

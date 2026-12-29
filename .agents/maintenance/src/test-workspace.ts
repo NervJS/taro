@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { posix } from 'node:path'
 
 import { testFile } from './benchmark.ts'
@@ -15,6 +16,7 @@ function * records (lines, trim = true) {
 
 const stem = path => path.replace(/\.[cm]?[jt]sx?$/, '')
 const literals = values => values.flatMap(value => ['-e', value])
+const require = createRequire(import.meta.url)
 
 function subpaths (sources, tracked, grep) {
   const packages = new Set(sources.map(owner))
@@ -44,7 +46,7 @@ function subpaths (sources, tracked, grep) {
   for (const [source, code] of records(imports)) {
     const match = /^import\s*\{([^}]+)\}\s*from\s*['"]\./.exec(code)
     if (!match) continue
-    const bindings = match[1].split(',').map(name => name.trim()).filter(name => /^[a-zA-Z_]\w{4,79}$/.test(name))
+    const bindings = [...aliases(match[1]).keys()].filter(name => /^[a-zA-Z_]\w{4,79}$/.test(name))
     if (bindings.length < 2) continue
     const [helper] = directImports(source + '\0' + code, local).get(source) ?? []
     if (!helper || owner(helper) !== owner(source)) continue
@@ -202,6 +204,51 @@ function called (code, names) {
   return false
 }
 
+// Bind only this file from the selected Git tree. A call must resolve to a
+// named import, even when a parameter or nested declaration shadows it.
+function importedCalls (file, code, targets, entry?: { member?: string }) {
+  const ts = require('typescript')
+  const tree = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true)
+  const options = { noLib: true, noResolve: true, types: [], allowJs: true }
+  const host = {
+    ...ts.createCompilerHost(options),
+    getCurrentDirectory: () => '',
+    fileExists: path => path === file,
+    readFile: () => undefined,
+    getSourceFile: path => path === file ? tree : undefined,
+    directoryExists: () => true,
+    realpath: path => path
+  }
+  const checker = ts.createProgram([file], options, host).getTypeChecker()
+  const bindings = new Set<import('typescript').ImportSpecifier>()
+  function visit (node) {
+    if (entry && ts.isFunctionLike(node)) return
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+      const binding = checker.getSymbolAtLocation(node.expression)?.declarations?.[0]
+      if (binding && ts.isImportSpecifier(binding) && !binding.isTypeOnly && !binding.parent.parent.isTypeOnly) bindings.add(binding)
+    }
+    ts.forEachChild(node, visit)
+  }
+  if (entry) {
+    for (const node of tree.statements) {
+      if (!ts.isFunctionDeclaration(node) || !node.body) continue
+      const flags = ts.getCombinedModifierFlags(node)
+      if (!(flags & ts.ModifierFlags.Export)) continue
+      if (flags & ts.ModifierFlags.Default || node.name?.text === entry.member) visit(node.body)
+    }
+  } else visit(tree)
+  const calls = new Map<string, Set<string>>()
+  for (const binding of bindings) {
+    const ref = binding.parent.parent.parent.moduleSpecifier
+    if (!ts.isStringLiteral(ref)) continue
+    const [path] = directImports(file + '\0from ' + ref.getText(), targets).get(file) ?? []
+    if (!path) continue
+    if (!calls.has(path)) calls.set(path, new Set())
+    calls.get(path).add((binding.propertyName ?? binding.name).text)
+  }
+  return calls
+}
+
 // Follow one explicit re-export, or a callable entry using a named import.
 // Older packages sometimes expose a named function via a CommonJS shim.
 function publicNames (entry, source, tracked, grep) {
@@ -209,24 +256,18 @@ function publicNames (entry, source, tracked, grep) {
   const files = tracked.has(shim) ? [entry, shim] : [entry]
   const lines = [...records(grep(files, '-E', '-e', '^'), false)]
   const names = new Set()
-  const imports = new Set()
+  let importsSource = false
   const body = lines.filter(([path]) => path === entry).map(([, code]) => code)
   const code = body.join('\n')
   for (const match of code.matchAll(/^(export|import)\s*\{([\w,\s]+)\}\s*from\s*['"](\.[^'"]+)['"]/gm)) {
     if (!directImports(entry + "\0from '" + match[3] + "'", [source]).has(entry)) continue
-    const target = match[1] === 'export' ? names : imports
-    for (const alias of aliases(match[2]).values()) target.add(alias)
+    if (match[1] === 'import') importsSource = true
+    else for (const alias of aliases(match[2]).values()) names.add(alias)
   }
-  if (!imports.size) return names
+  if (!importsSource) return names
   const wrapper = lines.find(([file, line]) => file === shim && line.startsWith('module.exports'))
   const member = /^module\.exports\s*=\s*require\(['"]\.\/(?:lib|dist)\/(?:src\/)?index(?:\.js)?['"]\)\.(\w+)\s*;?$/.exec(wrapper?.[1])?.[1]
-  let active = false
-  for (const line of body) {
-    const declaration = /^export (default )?(?:async )?function\s+(\w+)\s*\(/.exec(line)
-    if (declaration) active = !!declaration[1] || declaration[2] === member
-    if (/^}/.test(line)) active = false
-    if (active && called(line.trim(), imports)) names.add('default')
-  }
+  if (importedCalls(entry, code, [source], { member }).has(source)) names.add('default')
   return names
 }
 
@@ -404,7 +445,8 @@ export function workspaceLinks (files, tracked, grep) {
     if (testFile.test(path) && !target.helper) {
       recordLink(links, path, 'workspace-import', [target.source])
     } else if (/^export\s*(?:\*|\{)/.test(code) && path.includes('/src/') && !testFile.test(path)) {
-      wrappers.set(path, target)
+      if (!wrappers.has(path)) wrappers.set(path, new Set())
+      wrappers.get(path).add(target)
     }
   }
   if (!wrappers.size) return links
@@ -416,24 +458,28 @@ export function workspaceLinks (files, tracked, grep) {
   const helpers = new Map()
   for (const [test, paths] of routes) {
     for (const path of paths) {
-      const target = wrappers.get(path)
-      if (target.helper) {
-        if (!helpers.has(test)) helpers.set(test, [])
-        helpers.get(test).push({ path, ...target, calls: new Set() })
-      } else recordLink(links, test, 'workspace-reexport', [path, target.source])
+      for (const target of wrappers.get(path)) {
+        if (target.helper) {
+          if (!helpers.has(test)) helpers.set(test, [])
+          helpers.get(test).push({ path, ...target })
+        } else recordLink(links, test, 'workspace-reexport', [path, target.source])
+      }
     }
   }
-  if (!helpers.size) return links
-  const content = grep([...helpers.keys()], '-E', '-e', '[a-zA-Z_][a-zA-Z0-9_]*[[:space:]]*[(]')
-  for (const [test, code] of records(content)) {
-    if (links.has(test) || !runtimeLine(code)) continue
-    for (const target of helpers.get(test) ?? []) {
-      for (const [, name] of code.matchAll(/\b(\w+)\s*\(/g)) {
-        if (target.bindings.includes(name)) target.calls.add(name)
+  const clients = [...helpers.keys()].filter(test => !links.has(test))
+  for (let i = 0; i < clients.length; i += 16) {
+    const bodies = new Map()
+    for (const [test, line] of records(grep(clients.slice(i, i + 16), '-E', '-e', '^'), false)) {
+      if (!bodies.has(test)) bodies.set(test, [])
+      bodies.get(test).push(line)
+    }
+    for (const [test, body] of bodies) {
+      const calls = importedCalls(test, body.join('\n'), [...routes.get(test)])
+      for (const { path, bindings, helper, source } of helpers.get(test)) {
+        const names = calls.get(path)
+        if (!names || bindings.filter(name => names.has(name)).length < 2) continue
+        recordLink(links, test, 'workspace-helper', [path, helper, source])
       }
-      if (target.calls.size < 2) continue
-      links.set(test, { reason: 'workspace-helper', via: [target.path, target.helper, target.source] })
-      break
     }
   }
   return links

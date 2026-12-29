@@ -108,6 +108,27 @@ test('helper coverage requires two distinct named calls through the matching wra
   assert.equal(links.get(indirect).reason, 'workspace-helper')
 })
 
+test('helper calls must resolve to named imports from the same wrapper', () => {
+  const bindings = "import { chooseMode, mergeOptions } from '../src/adapter'\n"
+  const unrelated = "import { unrelated } from '../src/adapter'\n"
+  const files = {
+    [source]: "import { chooseMode, mergeOptions } from './options'",
+    [helper]: '',
+    [barrel]: "export * from '@scope/core/build/options'",
+    [direct]: unrelated + 'other.chooseMode()\nother.mergeOptions()',
+    [control]: bindings + 'other.chooseMode()\nmergeOptions()',
+    [testPath('declarations')]: unrelated + 'function chooseMode () {}\nfunction mergeOptions () {}',
+    [testPath('shadowed')]: bindings + 'function run (chooseMode) { chooseMode(); mergeOptions() }',
+    [testPath('type')]: "import { type chooseMode, mergeOptions } from '../src/adapter'\nchooseMode(); mergeOptions()",
+    [testPath('other')]: unrelated + "import { chooseMode, mergeOptions } from './other'\nchooseMode(); mergeOptions()",
+    [indirect]: "import { chooseMode as choose, mergeOptions as merge } from '../src/adapter'\nchoose(); merge()"
+  }
+  const expected = [[indirect, { reason: 'workspace-helper', via: [barrel, helper, source] }]]
+  assert.deepEqual([...fixture(files)], expected)
+  files[source] = "import { chooseMode as pickMode, mergeOptions } from './options'"
+  assert.deepEqual([...fixture(files)], expected)
+})
+
 test('a negative assertion on the same export survives pruning alongside its normal caller', () => {
   const imports = new Map([[direct, [source]], [indirect, [source]], [control, [source]]])
   const symbols = new Map([...imports.keys()].map(path => [path, ['compileBundle']]))
@@ -219,6 +240,21 @@ test('a consumer of two changed modules survives separate single-module checks',
   assert.ok(firstPass(files, ranked).includes(combined))
   assert.equal(firstPass(files, ranked).length, 3)
   assert.equal(ranked.find(row => row.path === testPath('duplicate')).via.length, 1)
+})
+
+test('a single wrapper preserves both changed modules in the focused pass', () => {
+  const files = [source, helper]
+  const links = fixture({
+    [helper]: '',
+    [barrel]: "export * from '@scope/core/build/compiler'\nexport * from '@scope/core/build/options'",
+    [direct]: "import { compile } from '@scope/core/build/compiler'",
+    [control]: "import { chooseMode } from '@scope/core/build/options'",
+    [indirect]: "import { compile, chooseMode } from '../src/adapter'"
+  }, files)
+  const ranked = rankRecommendations(files, [], new Map(), [], new Map(), new Map(), new Map(), links)
+  const combined = ranked.find(row => row.path === indirect)
+  assert.deepEqual(combined.via, [[barrel, source], [barrel, helper]])
+  assert.ok(firstPass(files, ranked).includes(combined))
 })
 
 test('a leading rejection check keeps another direct caller of that export', () => {
@@ -415,6 +451,16 @@ test('a helper called only outside the exported function does not establish dele
     [direct]: "import run from '@scope/core'\nrun()"
   })
   assert.equal(links.size, 0)
+})
+
+test('a one-line callable entry stops at its own closing brace', () => {
+  const entry = 'packages/core/src/index.ts'
+  const calls = code => fixture({
+    [entry]: "import { compile } from './build/compiler'\nexport default function run () { " + code + ' }\nfunction internal () { compile() }',
+    [direct]: "import run from '@scope/core'\nrun()"
+  })
+  assert.equal(calls('return compile()').get(direct).reason, 'workspace-call')
+  assert.equal(calls('return {}').size, 0)
 })
 
 test('pixel conversion and PostCSS registration identify one tracked plugin suite', () => {

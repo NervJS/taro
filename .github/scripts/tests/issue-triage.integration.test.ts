@@ -20,6 +20,10 @@ const ai = {
 const completion = (content: unknown) => Response.json({ choices: [{ message: { content } }] })
 const attack = '@team\n## injected\n[link](https://evil.invalid)'
 const bot = { login: 'github-actions[bot]', type: 'Bot' }
+const completeForm = [
+  '### Taro 版本', '4.3.3', '### 相关平台', '- [x] Web 端（H5）',
+  '### 复现步骤', 'Open the page', '### 复现链接', 'https://example.invalid/repro'
+].join('\n')
 const items = [
   { number: 42, repository_url: repoUrl, title: 'self' },
   { number: 9, repository_url: repoUrl, title: 'related', body: 'Fixes #42 private-log', pull_request: {} },
@@ -161,6 +165,18 @@ test('dry run, no matches, one match, closed reports and pull requests avoid inf
   assert.ok(!one.requests.some(r => r.url === modelUrl))
 })
 
+test('a common TypeError on different paths cannot trigger a comment or a comment scan', async () => {
+  const title = "TypeError: Cannot read properties of undefined (reading 'map')"
+  const { run, requests } = scenario({
+    issue: { title, body: completeForm + '\npackages/taro-runtime/src/dom/element.ts:12' },
+    candidates: [{ number: 8, repository_url: repoUrl, title, body: 'packages/taro-runtime/src/dom/node.ts:20' }]
+  })
+  const result = await run()
+  assert.deepEqual(result.related, [])
+  assert.deepEqual(result.publication, { reason: 'empty', digest: null, writes: [] })
+  assert.deepEqual(requests.map(r => r.url.split('?')[0]), [issueUrl, searchUrl])
+})
+
 test('search outages preserve prompts and never overwrite existing suggestions', async t => {
   t.mock.method(console, 'warn', () => {})
   const first = scenario({ failAt: searchUrl })
@@ -233,6 +249,24 @@ test('read-only previews predict create, update and skip without inference or a 
   assert.equal(update?.publication.writes[0].commentId, 75)
   assert.ok(changed.requests.every(r => r.method === 'GET'))
   assert.doesNotMatch(JSON.stringify(update), /reader|independent|private|injected|@team/)
+})
+
+test('empty previews retain the last bot digest when the optional comment scan succeeds', async () => {
+  const live = scenario()
+  const { publication } = await live.run()
+  const options = { issue: { body: completeForm }, candidates: [] }
+  const preview = { TRIAGE_DRY_RUN: 'true' }
+  const found = scenario({ ...options, comments: () => [{ id: 75, user: bot, body: live.posted() }] })
+  const result = await found.run(preview)
+  assert.ok(publication.digest)
+  assert.deepEqual(result.publication, { reason: 'empty', digest: publication.digest, writes: [] })
+  assert.ok(found.requests.every(r => r.method === 'GET'))
+  for (const failure of [{ failAt: commentsUrl }, { comments: () => Array(100).fill({}) }]) {
+    const empty = scenario({ ...options, ...failure })
+    assert.deepEqual((await empty.run(preview)).publication, { reason: 'empty', digest: null, writes: [] })
+    assert.ok(empty.requests.every(r => r.method === 'GET'))
+    await assert.rejects(scenario(failure).run(preview), /comment/)
+  }
 })
 
 test('read, infer and publish use distinct capabilities and invalid dry-run values fail closed', async () => {

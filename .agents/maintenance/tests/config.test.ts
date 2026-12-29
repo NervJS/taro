@@ -90,6 +90,23 @@ test('plans keep overlapping rules, group shared cases and surface unmatched pat
   assert.throws(() => validationPlan(['../outside']))
 })
 
+test('the recommended type check includes the public consumer without emitting files', () => {
+  const file = 'tests/types/setStorage-result.ts'
+  const { check } = validationPlan([file]).steps.find(step => step.area === 'types')
+  const [, project] = /^pnpm exec tsc -p (\S+)$/.exec(check)
+  const ts = createRequire(import.meta.url)('typescript')
+  const config = ts.getParsedCommandLineOfConfigFile(resolve(root, project), {}, {
+    ...ts.sys, onUnRecoverableConfigFileDiagnostic: error => assert.fail(error.messageText)
+  })
+  assert.deepEqual(config.errors, [])
+  assert.ok(config.fileNames.includes(resolve(root, file).replaceAll('\\', '/')))
+  assert.equal(config.options.noEmit, true)
+  assert.equal(config.options.strict, true)
+  for (const guide of ['.agents/DEVELOPMENT.md', '.github/instructions/types.instructions.md']) {
+    assert.ok(read(guide).includes(check), guide)
+  }
+})
+
 test('suggest known package suites once without turning input paths into shell commands', () => {
   const { packageSuites } = validationPlan([
     'packages/taro-rspack-runner/tests/h5.spec.ts',

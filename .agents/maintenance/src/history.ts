@@ -25,9 +25,13 @@ export function historyReport (query) {
   return historyAt(query, 'HEAD')
 }
 
-export function historyAt ({ files, symbols = [], limit = 10 }: any, base, { recommend = false } = {}) {
+export function historyAt ({ files, symbols = [], limit = 10 }: any, base, { recommend = false, failurePaths = [] } = {}) {
   assert.ok(base === 'HEAD' || /^[0-9a-f]{40,64}$/.test(base))
-  assert.ok(Array.isArray(files) && files.length && files.length <= 50 && files.every(path =>
+  // Rank the whole change together. Up to 20 failure frames can each add a source and a suite.
+  assert.ok(Array.isArray(files) && files.length && files.length <= 50 && failurePaths.length <= 40,
+    'Expected 1–50 relative file paths')
+  if (failurePaths.length) files = [...new Set([...files, ...failurePaths])]
+  assert.ok(files.every(path =>
     typeof path === 'string' && path.length < 1024 && !/[\\\p{Cc}]/u.test(path) &&
     path.split('/').every(part => part && part !== '.' && part !== '..')), 'Expected 1–50 relative file paths')
   assert.ok(Array.isArray(symbols) && symbols.length <= 10 &&
