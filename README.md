@@ -65,7 +65,7 @@
 
 ### 环境要求
 
-Taro 4.4.0 及以上版本要求 Node.js 处于核心支持范围 `^20.19.0 || >=22.12.0`（推荐使用 **Node.js 24 LTS**）。如需在 Node 18 环境下继续开发，请锁定 Taro `4.3.x` 版本。详见[《Taro 4.4.0 Node.js 版本迁移说明》](./docs/taro-4.4.0-node/migration-guide.md)。
+Taro 4.4.0 及以上版本要求 Node.js 处于核心支持范围 `^20.19.0 || >=22.13.0`（推荐使用 **Node.js 24 LTS**）。如需在 Node 18 环境下继续开发，请锁定 Taro `4.3.x` 版本。详见[《Taro 4.4.0 Node.js 版本迁移说明》](./docs/taro-4.4.0-node/migration-guide.md)。
 
 ### 版本迁移
 

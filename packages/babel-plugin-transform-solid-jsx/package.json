@@ -29,7 +29,7 @@
     "prepare": "pnpm run build"
   },
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": "^20.19.0 || >=22.13.0"
   },
   "dependencies": {
     "@babel/helper-module-imports": "7.18.6",
