@@ -57,11 +57,12 @@ test('release risk distinguishes shared packages, concrete targets, tests and un
 
 test('check Node ranges and build options without exposing config values', () => {
   assert.deepEqual(cli('migration', examples[0]).findings.map(item => item.field), ['node', 'env', 'sharedRuntime'])
-  const input = { node: '22.12.0', target: 'weapp', sharedRuntime: true, config: {} }
+  const input = { node: '22.13.0', target: 'weapp', sharedRuntime: true, config: {} }
   for (const compiler of ['webpack5', { type: 'webpack5' }, undefined]) {
     assert.deepEqual(migrationReport({ ...input, config: { compiler } }).findings, [])
   }
   const fields = data => migrationReport({ ...input, ...data }).findings.map(item => item.field)
+  assert.deepEqual(fields({ node: '22.12.0' }), ['node'])
   assert.deepEqual(fields({ node: '21.7.3' }), ['node'])
   assert.deepEqual(fields({ node: '20.19.0' }), [])
   assert.deepEqual(fields({ config: { compiler: 'webpack4' } }), ['compiler', 'sharedRuntime'])
