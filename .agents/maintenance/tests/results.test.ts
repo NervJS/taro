@@ -16,7 +16,7 @@ const pass = {
 }
 
 test('count assertions separately from suite errors and require completion evidence', () => {
-  for (const runner of ['jest', 'vitest']) {
+  for (const runner of ['jest', 'vitest'] as const) {
     const summary = testSummary({ runner, data: pass, exitCode: 0 })
     assert.equal(summary.status, 'passed')
     assert.equal(summary.skipped, 2)
@@ -35,7 +35,7 @@ test('count assertions separately from suite errors and require completion evide
 
 test('Jest suite counts must match the file results even when all assertions are present', () => {
   const suites = { numTotalTestSuites: 1, numPassedTestSuites: 1, numPendingTestSuites: 0 }
-  const status = (change, runner = 'jest') => testSummary({ runner, data: { ...pass, ...suites, ...change }, exitCode: 0 }).status
+  const status = (change, runner: 'jest' | 'vitest' = 'jest') => testSummary({ runner, data: { ...pass, ...suites, ...change }, exitCode: 0 }).status
   assert.equal(status({}), 'passed')
   assert.equal(status({ numTotalTestSuites: 2 }), 'inconclusive')
   assert.equal(status({ numTotalTestSuites: 2, numPassedTestSuites: 2 }), 'inconclusive')

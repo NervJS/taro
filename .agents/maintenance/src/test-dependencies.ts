@@ -8,8 +8,8 @@ export const importPattern = "(from|require|import)[[:space:](]*['\"`]\\."
 
 // Never evaluate the template. A variable leaf inside one fixed directory
 // can suggest a test, but cannot prove that the changed module is imported.
-export function templateTest (lines, source) {
-  const tests = new Set()
+export function templateTest (lines: string, source: string) {
+  const tests = new Set<string>()
   for (const line of lines.split('\n')) {
     const [test, code] = splitLine(line)
     if (owner(test) !== owner(source)) continue
@@ -147,7 +147,7 @@ function sameBinding (bindings, test, target, sources) {
 // A test can exercise the same helper without importing the changed module.
 // Require an actual call on each side and a unique suite per exported name.
 function sharedCalls (bindings, targets, direct, grep) {
-  const matches = new Set()
+  const matches = new Set<string>()
   const pairs = []
   for (const [helper, users] of bindings) {
     if (targets.has(helper) || users.size > 8) continue
@@ -186,7 +186,7 @@ function sharedCalls (bindings, targets, direct, grep) {
     if (direct.has(source) && ![...imports.values()].some(name => name !== alias && called(name))) continue
     matches.add(test)
   }
-  return matches.size <= 2 ? matches : new Set()
+  return matches.size <= 2 ? matches : new Set<string>()
 }
 
 // A producer and a policy test may import different members of the same
@@ -280,7 +280,7 @@ export function dependencyEvidence (lines, sources, tracked, grep) {
   const busy = new Map()
   const targets = new Set(sources)
   const packages = new Set(sources.map(owner).filter(Boolean))
-  if (!lines || !packages.size) return { paths: results, shared, titled, members, named, constructors: [], helperTests: () => new Set(), optionTest: () => undefined }
+  if (!lines || !packages.size) return { paths: results, shared, titled, members, named, constructors: [], helperTests: () => new Set<string>(), optionTest: () => undefined }
   const modules = [...tracked].filter(path => packages.has(owner(path)) &&
     /\.[cm]?[jt]sx?$/.test(path) && !path.endsWith('.d.ts') && !testFile.test(path))
   const runtime = lines => lines.split('\n').filter(line => runtimeLine(splitLine(line)[1])).join('\n')

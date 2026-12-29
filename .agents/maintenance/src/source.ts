@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { stripVTControlCharacters } from 'node:util'
 
 import { impact } from './impact.ts'
 import { testSummary } from './results.ts'
+import { loadTypeScript } from './workspace-deps.ts'
 
 const root = realpathSync(fileURLToPath(new URL('../../../', import.meta.url)))
 const source = /^(?:packages|tests|crates|\.agents)\/.*\.(?:[cm]?[jt]sx?|rs)$/
@@ -44,7 +44,7 @@ export function symbols ({ files, symbol, limit = 20, at }: any) {
   assert.ok(Array.isArray(files) && files.length && files.length <= 50 && files.every(file => typeof file === 'string' && !file.endsWith('.rs')), 'Supply JS or TS files')
   assert.ok(typeof symbol === 'string' && /^[a-zA-Z_$][\w$]{0,99}$/.test(symbol), 'Expected an identifier')
   assert.ok(Number.isInteger(limit) && limit > 0 && limit <= 100, 'Invalid location limit')
-  const ts = createRequire(import.meta.url)('typescript')
+  const ts = loadTypeScript()
   const inputs = sources(files)
   const options = { noLib: true, types: [], allowJs: true, moduleResolution: ts.ModuleResolutionKind.NodeJs }
   const host = {
@@ -91,7 +91,7 @@ export function symbols ({ files, symbol, limit = 20, at }: any) {
       if (focus ? target === focus : node.text === symbol || target?.name === symbol) {
         total++
         if (references.length < limit) {
-          const definition = declaration?.name ? position(declaration.name) : null
+          const definition = declaration && 'name' in declaration && declaration.name ? position(declaration.name) : null
           references.push({ ...position(node), definition })
         }
       }

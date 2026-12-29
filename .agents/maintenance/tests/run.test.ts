@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
 import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -11,6 +10,7 @@ import { catalog } from '../src/catalog.ts'
 import { reportIndex } from '../src/report.ts'
 import { checkpoint, compareRuns, inspectPacket, receive } from '../src/run.ts'
 import { workflowNames } from '../src/workflows.ts'
+import { loadAjv } from '../src/workspace-deps.ts'
 
 const schema = JSON.parse(readFileSync(new URL('../../schemas/handoff.schema.json', import.meta.url), 'utf8'))
 const index = catalog(reportIndex())
@@ -185,7 +185,7 @@ test('portable packets validate work order and revision without resuming or writ
 })
 
 test('JSON and line-delimited adapters exchange packets without adopting remote permissions', t => {
-  const Ajv = createRequire(createRequire(import.meta.url).resolve('eslint'))('ajv')
+  const Ajv = loadAjv()
   const validate = new Ajv().compile(JSON.parse(readFileSync(new URL('../../schemas/packet.schema.json', import.meta.url), 'utf8')))
   const a = fixture(t)
   const b = fixture(t)

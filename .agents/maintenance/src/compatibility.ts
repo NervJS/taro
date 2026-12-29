@@ -6,7 +6,7 @@ import { templates } from '../../skills/taro-runner-compatibility/scripts/mini-t
 const columns = ['react webpack5', 'react vite', 'react rspack', 'vue3 webpack5', 'vue3 vite', 'vue3 rspack']
 const states = { PASS: 'Verified', SKIP: 'Blocked', FAIL: 'Failed' }
 
-export function comparisonCells (log, revision) {
+export function comparisonCells (log: string, revision?: string) {
   assert.match(revision ?? '', /^[0-9a-f]{7,40}$/i, 'Supply the tested Git SHA')
   const results = new Map()
   for (const line of stripVTControlCharacters(log).split(/\r?\n/)) {
@@ -23,7 +23,7 @@ export function comparisonCells (log, revision) {
   return results
 }
 
-export function compatibility (log, revision?: any) {
+export function compatibility (log: string, revision?: string) {
   const results = comparisonCells(log, revision)
   const rows = [
     'Mini program production builds at `' + revision + '`', '',

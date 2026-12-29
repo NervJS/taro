@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { test } from 'node:test'
 
 import { describe, route } from '../src/catalog.ts'
 import { contextReport } from '../src/planning.ts'
 import { validateWorkflows, workflow } from '../src/workflows.ts'
+import { loadYaml } from '../src/workspace-deps.ts'
 
 const root = new URL('../../../', import.meta.url)
 const cli = '.agents/maintenance/src/report.ts'
@@ -95,7 +95,7 @@ test('both interfaces honor exact UTF-8 budgets including framing and never drop
 })
 
 test('each workflow has concrete evidence and rejects invalid references or excess access', () => {
-  const yaml = createRequire(new URL('packages/project-graph/package.json', root))('js-yaml')
+  const yaml = loadYaml()
   const flows = yaml.load(readFileSync(new URL('.agents/workflows/maintenance.yml', root), 'utf8'))
   assert.deepEqual(run('workflow', {}).validated, run('discover').workflows)
   assert.equal(Object.keys(flows).length, 7)

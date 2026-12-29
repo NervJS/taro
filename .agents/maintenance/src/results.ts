@@ -3,6 +3,8 @@ import { stripVTControlCharacters } from 'node:util'
 
 import { diagnose } from './diagnose.ts'
 
+export type TestRun = { runner: 'jest' | 'vitest' | 'rust', data: unknown, exitCode?: number, limit?: number }
+
 function count (number) {
   assert.ok(Number.isSafeInteger(number) && number >= 0, 'Invalid test count')
   return number
@@ -95,7 +97,7 @@ function rust (data, limit) {
   return { ...totals, complete: summaries > 0 && !incomplete && running === undefined, error: totals.failedSuites > 0 }
 }
 
-export function testSummary ({ runner, data, exitCode, limit = 3 }: any) {
+export function testSummary ({ runner, data, exitCode, limit = 3 }: TestRun) {
   assert.ok(['jest', 'vitest', 'rust'].includes(runner), 'Unknown runner')
   assert.ok(Number.isInteger(limit) && limit >= 1 && limit <= 20, 'Invalid failure limit')
   if (exitCode !== undefined) count(exitCode)

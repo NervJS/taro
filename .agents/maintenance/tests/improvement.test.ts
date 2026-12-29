@@ -8,6 +8,8 @@ import { caseDrafts, historyReport } from '../src/history.ts'
 import { runnerMatrix } from '../src/runners.ts'
 import { triggerCases } from '../src/triggers.ts'
 
+import type { SelectTestsOptions } from '../src/coverage.ts'
+
 const files = ['packages/taro-runner-utils/src/bundler/miniPlugin.ts', 'packages/taro-h5/src/api/payment/index.ts']
 
 test('draft only locally ranked fixes with source and regression evidence', () => {
@@ -61,7 +63,7 @@ test('brief preserves checks and delivers deferred bodies on the next read in bo
 
 test('failed tests are first, with reverse consumers and affected pages retained beyond the limit', () => {
   const testFile = 'packages/taro-h5/__tests__/base/index.test.ts'
-  const failure = {
+  const failure: SelectTestsOptions['failure'] = {
     runner: 'jest',
     data: {
       success: false,
@@ -134,7 +136,7 @@ test('monthly quality excludes unknown outcomes and prevents double counting', (
 
 test('failure detail limits never hide another failed suite from required checks', () => {
   const tests = ['packages/taro-runtime/tests/class.spec.ts', 'packages/taro-runtime/tests/dom.spec.ts']
-  const failure = {
+  const failure: SelectTestsOptions['failure'] = {
     runner: 'jest',
     data: {
       success: false,

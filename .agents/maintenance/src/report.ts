@@ -47,7 +47,15 @@ import { workflow, workflowNames } from './workflows.ts'
 
 const [mode, file, revision] = process.argv.slice(2)
 
-// Both interfaces dispatch through this table. Guide paths are relative to this file.
+type Guide = `${string}.md` | `${string}.md#${string}`
+type ReportDefinition =
+  | [kind: 'none', guide: Guide, run: () => object]
+  | [kind: 'paths', guide: Guide, run: (paths: string[]) => object]
+  | [kind: 'json', guide: Guide, run: (input: object) => object]
+  | [kind: 'text', guide: Guide, run: (text: string) => object]
+  | [kind: 'text+revision', guide: Guide, run: (text: string, revision: string) => string]
+
+// Keep each handler's specific signature while checking its CLI format.
 const reports = {
   'automation-audit': ['none', 'docs/automation-audit.md', automationAudit],
   'release-draft': ['json', 'docs/release-draft.md', releaseDraft],
@@ -85,7 +93,7 @@ const reports = {
   'trial-review': ['json', 'docs/trials.md#acceptance', trialReview],
   'case-drafts': ['json', 'docs/improvement.md#case-drafts', caseDrafts],
   coach: ['json', 'docs/improvement.md#skill-feedback', coach],
-  brief: ['json', 'docs/improvement.md#budgeted-brief', input => brief(input, responseSize('brief'))],
+  brief: ['json', 'docs/improvement.md#budgeted-brief', (input: object) => brief(input, responseSize('brief'))],
   'select-tests': ['json', 'docs/improvement.md#test-selection', selectTests],
   'api-knowledge': ['json', 'docs/improvement.md#api-knowledge', apiKnowledge],
   'runner-matrix': ['json', 'docs/improvement.md#runner-matrix', runnerMatrix],
@@ -98,9 +106,9 @@ const reports = {
   delta: ['json', 'docs/sessions.md#incremental-context', delta],
   symbols: ['json', 'docs/sessions.md#source-references', symbols],
   failures: ['json', 'docs/sessions.md#failure-locations', failures],
-  discover: ['none', 'docs/progressive.md#discovery', () => discover(Object.keys(reports), workflowNames)],
-  describe: ['json', 'docs/progressive.md#details', query => describe(query, reportIndex())],
-  workflow: ['json', 'docs/progressive.md#workflows', query => workflow(query, catalog(reportIndex()))],
+  discover: ['none', 'docs/progressive.md#discovery', (): ReturnType<typeof discover> => discover(Object.keys(reports), workflowNames)],
+  describe: ['json', 'docs/progressive.md#details', (query: object) => describe(query, reportIndex())],
+  workflow: ['json', 'docs/progressive.md#workflows', (query: object) => workflow(query, catalog(reportIndex()))],
   'test-summary': ['json', 'docs/progressive.md#test-results', testSummary],
   catalog: ['none', '../README.md#discovery', () => catalog(reportIndex())],
   route: ['json', '../README.md#routing', route],
@@ -111,13 +119,13 @@ const reports = {
   artifacts: ['none', 'README.md#artifacts', artifacts],
   budgets: ['json', 'docs/diagnose.md#build-budgets', budgetReport],
   cases: ['none', 'README.md#historical-cases', questions],
-  context: ['json', 'docs/planning.md#context', input => contextReport(input, responseSize('context'))],
+  context: ['json', 'docs/planning.md#context', (input: object) => contextReport(input, responseSize('context'))],
   diagnose: ['text', 'docs/diagnose.md#failure-triage', diagnose],
   graph: ['json', 'docs/graph.md', graphReport],
   migration: ['json', 'docs/planning.md#migration', migrationReport],
   platforms: ['none', 'docs/platform.md', platformReport],
   quality: ['json', 'docs/planning.md#contribution-quality', qualityReport],
-  release: ['paths', 'docs/planning.md#release', files => releaseReport({ files })],
+  release: ['paths', 'docs/planning.md#release', (files: string[]) => releaseReport({ files })],
   repro: ['json', 'docs/repro.md#preview', reproReport],
   history: ['json', 'README.md#related-fixes', historyReport],
   runners: ['json', 'docs/runners.md', runnerReport],
@@ -131,12 +139,26 @@ const reports = {
   review: ['json', 'README.md#review', review],
   metrics: ['json', 'README.md#metrics', metrics],
   performance: ['json', 'README.md#performance', performanceReport],
-  compatibility: ['text', 'README.md#compatibility', compatibility]
+  compatibility: ['text+revision', 'README.md#compatibility', compatibility]
+} satisfies Record<string, ReportDefinition>
+
+export type ReportRegistry = typeof reports
+type ReportName = keyof ReportRegistry
+type ReportDescriptor = {
+  name: ReportName
+  input: Exclude<ReportDefinition[0], 'text+revision'>
+  guide: string
+  output: 'json' | 'markdown'
+  requiresRevision: boolean
+}
+
+function isReport (name: unknown): name is ReportName {
+  return typeof name === 'string' && Object.hasOwn(reports, name)
 }
 
 // Include the selected CLI's JSON formatting, envelope and trailing newline in the byte limit.
-function responseSize (report) {
-  return result => {
+function responseSize (report: 'brief' | 'context') {
+  return (result: unknown) => {
     const text = mode === '--json'
       ? JSON.stringify({ version: 1, report, ok: true, result })
       : JSON.stringify(result, null, 2)
@@ -144,17 +166,21 @@ function responseSize (report) {
   }
 }
 
-export function reportIndex () {
-  return Object.entries(reports).map(([name, [input, guide]]: [string, any]) => ({
-    name,
-    input,
-    guide: '.agents/' + (guide.startsWith('../') ? guide.slice(3) : 'maintenance/' + guide),
-    output: name === 'compatibility' ? 'markdown' : 'json',
-    requiresRevision: name === 'compatibility'
-  }))
+export function reportIndex (): ReportDescriptor[] {
+  return Object.keys(reports).filter(isReport).map(name => {
+    const [kind, guide] = reports[name]
+    const requiresRevision = kind === 'text+revision'
+    return {
+      name,
+      input: requiresRevision ? 'text' : kind,
+      guide: '.agents/' + (guide.startsWith('../') ? guide.slice(3) : 'maintenance/' + guide),
+      output: requiresRevision ? 'markdown' : 'json',
+      requiresRevision
+    }
+  })
 }
 
-function parse (raw) {
+function parse (raw: string): unknown {
   try {
     return JSON.parse(raw)
   } catch {
@@ -162,29 +188,54 @@ function parse (raw) {
   }
 }
 
-function request (payload) {
-  if (payload?.dryRun === true) return preview(payload, reports)
-  const { version, report, input, revision, ...extra } = payload
-  assert.ok(version === 1 && !Object.keys(extra).length && typeof report === 'string' && Object.hasOwn(reports, report))
-  const [kind, , run] = reports[report]
-  assert.ok(report === 'compatibility' ? typeof revision === 'string' : revision === undefined)
-  if (kind === 'none') assert.equal(input, undefined)
-  if (kind === 'paths') assert.ok(Array.isArray(input) && input.every(path => typeof path === 'string'))
-  if (kind === 'text') assert.equal(typeof input, 'string')
-  if (kind === 'json') assert.ok(input && typeof input === 'object')
-  return { version, report, ok: true, result: run(input, revision) }
+function dispatch ([kind, , run]: ReportDefinition, input?: unknown, revision?: unknown) {
+  if (kind === 'text+revision') {
+    assert.ok(typeof input === 'string' && typeof revision === 'string', 'Supply the tested Git SHA')
+    return run(input, revision)
+  }
+  assert.equal(revision, undefined)
+  if (kind === 'none') {
+    assert.equal(input, undefined)
+    return run()
+  }
+  if (kind === 'paths') {
+    assert.ok(Array.isArray(input) && input.every(path => typeof path === 'string'))
+    return run(input)
+  }
+  if (kind === 'text') {
+    assert.ok(typeof input === 'string')
+    return run(input)
+  }
+  assert.ok(input && typeof input === 'object')
+  return run(input)
 }
 
-function legacy (mode, file, revision) {
-  if (!Object.hasOwn(reports, mode) || (reports[mode][0] === 'none' ? file : !file)) {
+function isRequestObject (value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+function request (payload: unknown) {
+  assert.ok(isRequestObject(payload))
+  if (payload.dryRun === true) return preview(payload, reports)
+  const { version, report, input, revision, ...extra } = payload
+  assert.ok(version === 1 && !Object.keys(extra).length && isReport(report))
+  return { version, report, ok: true, result: dispatch(reports[report], input, revision) }
+}
+
+function legacy (mode: string, file?: string, revision?: string) {
+  if (!isReport(mode) || (reports[mode][0] === 'none' ? file : !file)) {
     throw new Error('Usage: node .agents/maintenance/src/report.ts (' + Object.keys(reports).join('|') + ') [FILE [SHA]] or --json')
   }
-  const [kind, , run] = reports[mode]
-  if (kind === 'none') return run()
-  const raw = readFileSync(file === '-' ? 0 : file, 'utf8')
-  if (kind === 'paths') return run(raw.split(raw.includes('\0') ? '\0' : /\r?\n/).filter(Boolean))
-  if (kind === 'json') return run(parse(raw))
-  return run(raw, revision)
+  const definition = reports[mode]
+  const [kind] = definition
+  let input: unknown
+  if (kind !== 'none') {
+    const raw = readFileSync(file === '-' ? 0 : file, 'utf8')
+    if (kind === 'paths') input = raw.split(raw.includes('\0') ? '\0' : /\r?\n/).filter(Boolean)
+    else input = kind === 'json' ? parse(raw) : raw
+  }
+  const result = dispatch(definition, input, kind === 'text+revision' ? revision : undefined)
+  return kind === 'text+revision' ? result : JSON.stringify(result, null, 2)
 }
 
 function main () {
@@ -199,8 +250,7 @@ function main () {
       assert.equal(process.argv.length, 3)
       process.stdout.write(JSON.stringify(request(parse(readFileSync(0, 'utf8')))) + '\n')
     } else {
-      const report = legacy(mode, file, revision)
-      process.stdout.write((mode === 'compatibility' ? report : JSON.stringify(report, null, 2)) + '\n')
+      process.stdout.write(legacy(mode, file, revision) + '\n')
     }
   } catch (error) {
     // Parser and assertion errors can contain supplied data. Keep them out of the machine response.

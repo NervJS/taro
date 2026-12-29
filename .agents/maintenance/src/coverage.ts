@@ -12,11 +12,52 @@ import { testBudget } from './selection.ts'
 import { failures, trackedSources } from './source.ts'
 import { defaultTestLimit, firstPass } from './test-ranking.ts'
 
-const required = row => row.reasons.some(reason => ['failed-suite', 'changed-test', 'changed-page'].includes(reason))
+import type { TestRun } from './results.ts'
+import type { SelectionStrategy } from './selection.ts'
+import type { RankedCheck } from './test-ranking.ts'
 
-function withinBudget (candidates, options, recommendations, { seconds, durations }) {
+export type SelectionCheck = {
+  kind: 'file' | 'suite' | 'page'
+  value: string
+  reasons: string[]
+  calls?: string[]
+  via?: string[][]
+  references?: string[]
+  chains?: string[][]
+}
+export type SelectionBudget = { seconds: number, durations: Record<string, number | null> }
+type Alternative = { original: string, alternative: string, sources: string[], seconds: number }
+type ProjectQuery = { graph: unknown, limit?: number } & (
+  { route: string, component?: never } | { component: string, route?: never }
+)
+type PageResult =
+  | { status: 'found', selected: string, relatedPages: { total: number, items: { route: string, via: string, depth: number }[] } }
+  | { status: 'ambiguous' | 'unresolved' | 'missing' }
+export type SelectTestsOptions = {
+  files: string[]
+  failure?: TestRun
+  project?: ProjectQuery
+  limit?: number
+  strategy?: SelectionStrategy
+  budget?: SelectionBudget
+  minFiles?: number
+}
+export type SelectionPlan = ReturnType<typeof scheduleChecks> & {
+  replayIds: string[]
+  shallow: boolean
+  unmatched: string[]
+  unowned: string[]
+  consumers: number
+  failureStatus: string | null
+  unresolvedFailures: number
+  pages: PageResult | null
+}
+
+const required = (row: SelectionCheck) => row.reasons.some(reason => ['failed-suite', 'changed-test', 'changed-page'].includes(reason))
+
+function withinBudget (candidates: SelectionCheck[], options: SelectionCheck[], recommendations: RankedCheck[], { seconds, durations }: SelectionBudget) {
   assert.ok(durations && typeof durations === 'object' && !Array.isArray(durations))
-  function duration (row) {
+  function duration (row: SelectionCheck) {
     const value = Object.hasOwn(durations, row.value) ? durations[row.value] : null
     assert.ok(value == null || (Number.isFinite(value) && value >= 0))
     return value
@@ -25,16 +66,16 @@ function withinBudget (candidates, options, recommendations, { seconds, duration
     id: String(index), required: required(row), seconds: duration(row)
   }))
   const plan = testBudget({ seconds, tests })
-  const check = item => candidates[Number(item.id)]
+  const check = (item: { id: string }) => candidates[Number(item.id)]
   const selected = plan.selected.map(check)
   const overflow = plan.overflow.map(check)
   const unknown = plan.unknown.map(check)
-  const alternatives = []
+  const alternatives: Alternative[] = []
   let remaining = plan.remaining
 
   // A cheaper importer provides a partial check. Keep the original gap visible
   // and never substitute for an explicit failure, changed test or page.
-  const imports = new Map<any, any>(recommendations.map(row => [row.path, row.imports]))
+  const imports = new Map(recommendations.map(row => [row.path, row.imports]))
   const covered = new Set(selected.flatMap(row => imports.get(row.value) ?? []))
   for (const row of candidates) {
     if (row.kind !== 'file' || required(row) || selected.includes(row)) continue
@@ -56,7 +97,10 @@ function withinBudget (candidates, options, recommendations, { seconds, duration
 
 // Keep all checks available for escalation. The first pass can be shorter
 // than the limit, even when more (often much larger) suites are available.
-export function scheduleChecks (checks, paths, recommendations, strategy, limit, budget, minFiles = 1) {
+export function scheduleChecks (
+  checks: SelectionCheck[], paths: string[], recommendations: RankedCheck[],
+  strategy: SelectionStrategy, limit: number, budget?: SelectionBudget, minFiles = 1
+) {
   assert.ok(['focused', 'ranked'].includes(strategy))
   assert.ok(Number.isInteger(minFiles) && minFiles >= 1 && minFiles <= limit)
   const ordered = strategy === 'focused'
@@ -71,7 +115,7 @@ export function scheduleChecks (checks, paths, recommendations, strategy, limit,
     const keep = new Set(focus.map(row => row.path))
     selected = window.filter(row => required(row) || (row.kind === 'file' && keep.has(row.value)))
   }
-  let timing
+  let timing: ReturnType<typeof withinBudget>['timing'] | undefined
   if (budget !== undefined) {
     assert.ok(budget && typeof budget === 'object')
     const options = strategy === 'focused' ? window.filter(row => row.kind === 'file' && !selected.includes(row)) : []
@@ -84,17 +128,19 @@ export function scheduleChecks (checks, paths, recommendations, strategy, limit,
   return { strategy, minFiles, selected, deferred, requiredGaps: deferred.filter(required), timing }
 }
 
-export function selectTests ({ files, failure, project, limit = defaultTestLimit, strategy = 'focused', budget, minFiles = 1 }: any) {
+export function selectTests ({
+  files, failure, project, limit = defaultTestLimit, strategy = 'focused', budget, minFiles = 1
+}: SelectTestsOptions): SelectionPlan {
   assert.ok(Array.isArray(files) && files.length && Number.isInteger(limit) && limit > 0 && limit <= 50)
   const failed = failure ? failures(failure) : null
   const frames = failed?.failures ?? []
-  const failurePaths = frames.flatMap(row => [row.location?.file, row.testFile]).filter(Boolean)
+  const failurePaths: string[] = frames.flatMap(row => [row.location?.file, row.testFile]).filter(Boolean)
   const history = historyAt({ files }, 'HEAD', { recommend: true, failurePaths })
   const paths = [...new Set([...files, ...failurePaths])]
   const plan = validationPlan(paths)
   const impact = downstreamPlan(paths)
-  const checks = new Map()
-  function add (kind, value, reason) {
+  const checks = new Map<string, SelectionCheck>()
+  function add (kind: SelectionCheck['kind'], value: string, reason: string) {
     const key = JSON.stringify([kind, value])
     if (!checks.has(key)) checks.set(key, { kind, value, reasons: [] })
     const { reasons } = checks.get(key)
@@ -103,7 +149,7 @@ export function selectTests ({ files, failure, project, limit = defaultTestLimit
   }
   for (const file of failed?.failedFiles ?? []) add('file', file, 'failed-suite')
   for (const path of files) if (testFile.test(path)) add('file', path, 'changed-test')
-  for (const { path, reasons, via, references, calls } of history.recommendations as any[]) {
+  for (const { path, reasons, via, references, calls } of history.recommendations) {
     for (const reason of reasons) {
       const check = add('file', path, reason)
       if (calls?.length) check.calls = calls
@@ -114,7 +160,7 @@ export function selectTests ({ files, failure, project, limit = defaultTestLimit
   for (const command of plan.packageSuites) add('suite', command, 'owner')
   for (const command of plan.downstream.packageSuites) add('suite', command, 'direct')
   for (const command of impact.packageSuites) add('suite', command, 'consumer')
-  const chains = new Map()
+  const chains = new Map<string, string[]>()
   for (const consumer of impact.consumers) {
     const chain = [...(chains.get(consumer.via) ?? [consumer.via]), consumer.name]
     chains.set(consumer.name, chain)
@@ -124,7 +170,7 @@ export function selectTests ({ files, failure, project, limit = defaultTestLimit
       suite.chains.push(chain)
     }
   }
-  const pages: any = project ? graphReport(project) : null
+  const pages: PageResult | null = project ? graphReport(project) : null
   if (pages?.status === 'found') {
     if (project.route) add('page', pages.selected, 'changed-page')
     for (const page of pages.relatedPages.items) add('page', page.route, 'component-use')
@@ -142,7 +188,9 @@ export function selectTests ({ files, failure, project, limit = defaultTestLimit
   }
 }
 
-export function apiKnowledge ({ apis, targets = ['h5', 'weapp'] }: any) {
+type ApiDeclaration = { at: string, supported: string[] }
+
+export function apiKnowledge ({ apis, targets = ['h5', 'weapp'] }: { apis: string[], targets?: string[] }) {
   const tracked = trackedSources()
   const { profiles } = platformReport()
   assert.ok(Array.isArray(targets) && targets.length && new Set(targets).size === targets.length &&
@@ -156,8 +204,8 @@ export function apiKnowledge ({ apis, targets = ['h5', 'weapp'] }: any) {
   const entries = []
   for (const { name, declarations, h5, weapp, review } of rows) {
     for (const target of targets) {
-      const claimed = declarations.some(item => item.supported.includes(target))
-      const locations = declarations.map(item => item.at)
+      const claimed: boolean = declarations.some((item: ApiDeclaration) => item.supported.includes(target))
+      const locations: string[] = declarations.map((item: ApiDeclaration) => item.at)
       let implementation = 'untraced'
       if (target === 'h5') {
         implementation = h5.kind
@@ -186,7 +234,7 @@ export function apiKnowledge ({ apis, targets = ['h5', 'weapp'] }: any) {
         locations,
         gaps,
         ...(target === 'h5' && { capabilityKey: h5.capabilityKey }),
-        review: review.filter(reason => {
+        review: review.filter((reason: string) => {
           if (reason.includes('weapp')) return target === 'weapp'
           if (reason.includes('h5') || reason.includes('capability')) return target === 'h5'
           return true

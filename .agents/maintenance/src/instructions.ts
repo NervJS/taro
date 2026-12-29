@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
 import { readdirSync, readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 
 import { impact } from './impact.ts'
+import { loadPicomatch, loadYaml } from './workspace-deps.ts'
 
 const root = new URL('../../../', import.meta.url)
 const directory = '.github/instructions/'
@@ -21,8 +21,7 @@ export function knownIds (seen) {
 export function parseGuide (source, file) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source)
   assert.ok(match && source.slice(match[0].length).trim(), file + ' needs frontmatter and a body')
-  const yaml = createRequire(new URL('packages/project-graph/package.json', root))('js-yaml')
-  return { metadata: yaml.load(match[1], { filename: file }), body: source.slice(match[0].length).trim() }
+  return { metadata: loadYaml().load(match[1], { filename: file }), body: source.slice(match[0].length).trim() }
 }
 
 export function frontmatter (source, file) {
@@ -30,7 +29,7 @@ export function frontmatter (source, file) {
 }
 
 export function instructionSets () {
-  const picomatch = createRequire(new URL('packages/taro-runner-utils/package.json', root))('picomatch')
+  const picomatch = loadPicomatch()
   const suffix = '.instructions.md'
   return readdirSync(new URL(directory, root)).filter(name => name.endsWith(suffix)).sort().map(name => {
     const file = directory + name

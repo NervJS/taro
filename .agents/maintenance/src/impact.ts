@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { dirname } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { loadFastGlob, loadYaml } from './workspace-deps.ts'
+
 const root = new URL('../../../', import.meta.url)
-const require = createRequire(new URL('packages/project-graph/package.json', root))
 let workspace
 
 function manifests () {
   if (workspace) return workspace
-  const { packages } = require('js-yaml').load(readFileSync(new URL('pnpm-workspace.yaml', root), 'utf8'))
-  const paths = require('fast-glob').sync(packages.map(pattern => pattern + '/package.json'), {
+  const { packages } = loadYaml().load(readFileSync(new URL('pnpm-workspace.yaml', root), 'utf8'))
+  const paths = loadFastGlob().sync(packages.map(pattern => pattern + '/package.json'), {
     cwd: fileURLToPath(root), followSymbolicLinks: false, ignore: ['**/node_modules/**']
   })
   workspace = paths.sort((a, b) => b.length - a.length).map(path => ({

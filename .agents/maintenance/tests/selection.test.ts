@@ -25,8 +25,10 @@ test('every consumer suite including deferred checks has a finite path from a ch
 })
 
 test('score only pre-existing tests against parent history', () => {
+  // @ts-expect-error The CLI must reject unknown samples at runtime too.
   assert.throws(() => recall({ sample: 'arbitrary' }))
   assert.throws(() => recall({ limit: 11 }))
+  // @ts-expect-error Unknown strategies are invalid at both boundaries.
   assert.throws(() => recall({ strategy: 'unknown' }))
   const { rows, total, hits, unavailable, baseline, gained, lost, ranked, recommendations, saved, lostHits, belowLimit, notRecommended, audit } = recall({})
   assert.equal(lostHits + belowLimit + notRecommended, total - hits)
@@ -160,7 +162,7 @@ test('missing recent blobs stay visible and their sources cannot enter a frozen 
   })
   assert.deepEqual(recentCases([], undefined).map(row => row.id), [healthy])
   recent = entry(missing)
-  for (const sample of ['recent', 'holdout', 'validation']) {
+  for (const sample of ['recent', 'holdout', 'validation'] as const) {
     const report = recall({ sample })
     assert.ok(report.unavailable.includes(missing))
     assert.deepEqual(report.rows, [])
@@ -175,7 +177,7 @@ test('proxy misses require explicit review and unlabelled cases cannot create fa
     { id: 'one', selected: ['a', 'b', 'c'], hits: ['a'], missed: [], reasons: { a: ['name'], b: ['name', 'history'], c: ['name'] } },
     { id: 'two', selected: ['c'], hits: [], missed: [], reasons: { c: ['name'] } }
   ]
-  const review = { id: 'one', path: 'b', verdict: 'irrelevant' }
+  const review = { id: 'one', path: 'b', verdict: 'irrelevant' } as const
   const audit = selectionAudit(rows, [review])
   assert.equal(audit.proxyPrecision, 1 / 3)
   assert.equal(audit.unlabelled, 1)

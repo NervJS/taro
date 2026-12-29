@@ -8,6 +8,8 @@ import { route } from '../src/catalog.ts'
 import { parseGuide, validationPlan } from '../src/instructions.ts'
 import { readAliases, safetyCases, safetyReport } from '../src/safety.ts'
 
+import type { ReportRegistry } from '../src/report.ts'
+
 const root = new URL('../../../', import.meta.url)
 const cli = '.agents/maintenance/src/report.ts'
 const read = file => readFileSync(new URL(file, root), 'utf8')
@@ -27,12 +29,14 @@ test('all routes refer to discoverable skills, roles, reports and local guides',
     for (const skill of skills) assert.ok(row.includes('(skills/' + skill + '/SKILL.md)'))
     for (const name of route({ task }).reports) assert.ok(names.has(name), name)
   }
-  for (const { guide, input, output } of index.reports) {
+  for (const { guide, input, output, requiresRevision } of index.reports) {
     const [file, anchor] = guide.split('#')
     const source = read(file)
     if (anchor) assert.ok(source.toLowerCase().replaceAll(' ', '-').includes('#-' + anchor + '\n'), guide)
     assert.ok(['none', 'paths', 'json', 'text'].includes(input))
     assert.ok(['json', 'markdown'].includes(output))
+    assert.equal(requiresRevision, output === 'markdown')
+    if (requiresRevision) assert.equal(input, 'text')
   }
 })
 
@@ -97,12 +101,20 @@ test('API routing covers platform adapters without selecting neighboring files',
   assert.deepEqual(route({ files: ['packages/taro-platform-weapp/src/apis.ts.bak'] }).skills, [])
 })
 
+type ReportExample = {
+  [Name in keyof ReportRegistry]: [Name, ...Parameters<ReportRegistry[Name][2]>]
+}[keyof ReportRegistry]
+
 test('versioned requests preserve all input formats and legacy Markdown output', () => {
-  for (const [report, input, revision] of [
+  const files = ['README.md']
+  const examples = [
     ['catalog'], ['plan', ['AGENTS.md', 'README.md']], ['diagnose', 'Cannot find module "./dist"'],
+    ['history', { files, limit: 1 }], ['select-tests', { files, strategy: 'focused' }],
+    ['pr-plan', { pr: { number: 12, title: 'docs: update guide', body: '', base: 'main', files, issues: [] } }],
     ['route', { task: 'issue' }], ['safety', []], ['compatibility', 'PASS weapp react rspack', 'abc1234']
-  ]) {
-    const raw = report === 'plan' ? (input as string[]).join('\0') : typeof input === 'string' ? input : JSON.stringify(input)
+  ] satisfies ReportExample[]
+  for (const [report, input, revision] of examples) {
+    const raw = report === 'plan' ? input.join('\0') : typeof input === 'string' ? input : JSON.stringify(input)
     const legacy = run([report, ...(input === undefined ? [] : ['-']), ...(revision ? [revision] : [])], raw)
     const response = JSON.parse(run(['--json'], JSON.stringify({ version: 1, report, input, revision })))
     const result = report === 'compatibility' ? legacy.trimEnd() : JSON.parse(legacy)
@@ -113,6 +125,9 @@ test('versioned requests preserve all input formats and legacy Markdown output',
 test('invalid requests fail without opening a supplied file or reflecting its contents', () => {
   for (const input of [
     'private-marker', { version: 2, report: 'catalog' }, { version: 1, report: '__proto__' },
+    { version: 1, report: 'catalog', input: {} }, { version: 1, report: 'plan', input: ['AGENTS.md', 1] },
+    { version: 1, report: 'diagnose', input: [] }, { version: 1, report: 'history', input: null },
+    { version: 1, report: 'diagnose', input: 'private-marker', revision: 'abc1234' },
     { version: 1, report: 'catalog', file: 'private-marker' }, { version: 1, report: 'plan', input: 'private-marker' },
     { version: 1, report: 'route', input: { task: 'private-marker' } }, { version: 1, report: 'compatibility', input: 'text' }
   ]) {

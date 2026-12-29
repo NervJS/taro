@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
+
+import { loadSemver } from './workspace-deps.ts'
 
 const nodeRange = JSON.parse(readFileSync(new URL('../../../package.json', import.meta.url), 'utf8')).engines.node
-const require = createRequire(new URL('../../../packages/taro-cli/package.json', import.meta.url))
 
 // Inspect the resolved configuration as data. Never import a project's config file.
 export function migrationReport ({ node, config, target, sharedRuntime = false, sharedRuntimeMode, plugin = false }: any) {
-  const semver = require('semver')
+  const semver = loadSemver()
   assert.ok(typeof node === 'string' && semver.valid(node), 'Supply an exact Node version')
   assert.ok(config && typeof config === 'object' && !Array.isArray(config), 'Supply the resolved project configuration')
   assert.ok(typeof target === 'string' && target.trim() && typeof sharedRuntime === 'boolean' &&

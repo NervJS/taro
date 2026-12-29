@@ -7,20 +7,33 @@ import { historyAt } from './history.ts'
 import { testSummary } from './results.ts'
 import { firstPass } from './test-ranking.ts'
 
-const text = value => typeof value === 'string' && value.trim().length > 0
+export type SelectionStrategy = 'focused' | 'ranked'
+type SelectionReview = { id: string, path: string, verdict: 'relevant' | 'irrelevant' }
+type AuditRow = { id: string, selected: string[], hits: string[], missed: string[], reasons: Record<string, string[]> }
+type ReplayCase = { id: string, base: string, source: string[], existing: string[], added: string[] }
+type RecallOptions = {
+  limit?: number
+  minFiles?: number
+  sample?: 'cases' | 'recent' | 'holdout' | 'validation'
+  strategy?: SelectionStrategy
+  reviews?: SelectionReview[]
+}
+type BudgetItem = { id: string, required: boolean, seconds?: number | null }
+
+const text = (value: unknown) => typeof value === 'string' && value.trim().length > 0
 
 // A patch is an incomplete relevance label. Review only unmatched selections
 // on cases with existing tests and keep human verdicts out of the ranker.
-export function selectionAudit (rows, reviews = []) {
+export function selectionAudit (rows: AuditRow[], reviews: SelectionReview[] = []) {
   assert.ok(Array.isArray(reviews))
-  const pending = new Map()
+  const pending = new Map<string, SelectionReview['verdict']>()
   for (const { id, path, verdict } of reviews) {
     const key = JSON.stringify([id, path])
     assert.ok(text(id) && text(path) && !pending.has(key) && ['relevant', 'irrelevant'].includes(verdict))
     pending.set(key, verdict)
   }
-  const candidates = []
-  const byReason = new Map()
+  const candidates: { id: string, path: string, reasons: string[], verdict: SelectionReview['verdict'] | 'unreviewed' }[] = []
+  const byReason = new Map<string, { reason: string, selected: number, unmatched: number, confirmedFalsePositives: number }>()
   let unlabelled = 0
   let scored = 0
   for (const { id, selected, hits, missed, reasons } of rows) {
@@ -61,7 +74,7 @@ export function selectionAudit (rows, reviews = []) {
 
 // Rank files with the same engine as select-tests. The scoring labels never
 // enter that engine and the current workspace graph is excluded from replay.
-export function recall ({ limit = 5, sample = 'cases', strategy = 'focused', reviews, minFiles = 1 }: any) {
+export function recall ({ limit = 5, sample = 'cases', strategy = 'focused', reviews, minFiles = 1 }: RecallOptions) {
   assert.ok(['focused', 'ranked'].includes(strategy))
   assert.ok(Number.isInteger(limit) && limit >= 1 && limit <= 10)
   assert.ok(['cases', 'recent', 'holdout', 'validation'].includes(sample))
@@ -69,7 +82,7 @@ export function recall ({ limit = 5, sample = 'cases', strategy = 'focused', rev
   const { cases, unavailable } = caseCheck({})
   const missing = new Map<string, string[]>()
   const holdout = ['holdout', 'validation'].includes(sample) ? holdoutCases(cases, sample, missing) : null
-  const cohort = holdout ? holdout.rows : sample === 'recent' ? recentCases(cases, undefined, missing) : cases.map(({ id, origins, existing, added }) => ({
+  const cohort: ReplayCase[] = holdout ? holdout.rows : sample === 'recent' ? recentCases(cases, undefined, missing) : cases.map(({ id, origins, existing, added }) => ({
     id, base: origins[0].base, source: replayCases.find(item => item.id === id).source, existing, added
   }))
   const rows = cohort.map(({ id, base, source, existing, added }) => {
@@ -90,7 +103,7 @@ export function recall ({ limit = 5, sample = 'cases', strategy = 'focused', rev
       deferred: ranked.filter(path => !selected.includes(path)),
       selected,
       reasons: Object.fromEntries(window.map(row => [row.path, row.reasons])),
-      calls: Object.fromEntries((window as any[]).filter(row => row.calls).map(row => [row.path, row.calls])),
+      calls: Object.fromEntries(window.filter(row => row.calls).map(row => [row.path, row.calls])),
       via: Object.fromEntries(window.filter(row => row.via.length).map(row => [row.path, row.via])),
       references: Object.fromEntries(window.filter(row => row.references.length).map(row => [row.path, row.references])),
       hits,
@@ -139,12 +152,12 @@ export function recall ({ limit = 5, sample = 'cases', strategy = 'focused', rev
   }
 }
 
-export function testBudget ({ seconds, tests }: any) {
+export function testBudget ({ seconds, tests }: { seconds: number, tests: BudgetItem[] }) {
   assert.ok(Number.isFinite(seconds) && seconds >= 0 && Array.isArray(tests))
-  const selected = []
-  const overflow = []
-  const unknown = []
-  const ids = new Set()
+  const selected: BudgetItem[] = []
+  const overflow: BudgetItem[] = []
+  const unknown: BudgetItem[] = []
+  const ids = new Set<string>()
   let remaining = seconds
   for (const item of tests) {
     assert.ok(text(item.id) && !ids.has(item.id) && typeof item.required === 'boolean')

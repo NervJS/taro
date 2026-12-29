@@ -1,17 +1,17 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { posix } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { parseGuide } from './instructions.ts'
+import { loadSemver } from './workspace-deps.ts'
 
-const semver = createRequire(new URL('../../../packages/taro-cli/package.json', import.meta.url))('semver')
 const prefix = 'package/skills/'
 const limit = 64 * 1024
 
 export function auditSkills (files) {
+  const semver = loadSemver()
   const { name, version } = JSON.parse(files.get('package/package.json'))
   const { schema, skills } = JSON.parse(files.get(prefix + 'index.json'))
   assert.ok(name === '@tarojs/taro' && semver.valid(version) && schema === 1 && Array.isArray(skills) && skills.length)

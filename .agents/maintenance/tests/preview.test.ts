@@ -1,15 +1,15 @@
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { test } from 'node:test'
 
 import { main } from '../../../.github/scripts/src/issue-triage.ts'
 import { planComment } from '../src/intake.ts'
 import { labelPolicyId } from '../src/label-policy.ts'
+import { loadAjv } from '../src/workspace-deps.ts'
 
 const root = new URL('../../../', import.meta.url)
-const Ajv = createRequire(createRequire(import.meta.url).resolve('eslint'))('ajv')
+const Ajv = loadAjv()
 const validate = new Ajv().compile(JSON.parse(readFileSync(new URL('.agents/schemas/preview-response.schema.json', root), 'utf8')))
 const repo = 'NervJS/taro'
 const issue = { number: 42, title: 'build fails', body: '### 使用框架\nReact\n### 问题描述\nSee #8 #9 private-data', labels: ['bug'] }

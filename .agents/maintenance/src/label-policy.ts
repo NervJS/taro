@@ -1,8 +1,8 @@
 import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 
 import { issueKind } from './intake.ts'
+import { loadYaml } from './workspace-deps.ts'
 
 import type { IssueFields as Fields } from './intake.ts'
 
@@ -12,14 +12,13 @@ type Policy = {
   section: { id: (keyof Fields)[], label: Label[] }[]
 }
 
-const yaml = createRequire(new URL('../../../packages/project-graph/package.json', import.meta.url))('js-yaml')
 const filename = 'advanced-issue-labeler.yml'
 export const templates = { bug: 'bug_report.yml', feature: 'feature_request.yml' }
 // Only return known target identifiers for missing mappings, never free-form text.
 const targets = new Map([['ASCF 元服务', 'ascf'], ['支付宝 IOT 小程序', 'alipay-iot']])
 
 function compile (source: string) {
-  const rules: Policy[] = yaml.load(source).policy
+  const rules: Policy[] = loadYaml().load(source).policy
   const names = (values: string[]) => Array.isArray(values) && values.every(value => typeof value === 'string')
   if (!Array.isArray(rules) || !rules.every(rule => names(rule.template) && Array.isArray(rule.section) &&
     rule.section.every(section => names(section.id) && Array.isArray(section.label) &&

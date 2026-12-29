@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
-import { createRequire } from 'node:module'
 
-const require = createRequire(import.meta.url)
-let ts
+import { loadTypeScript } from './workspace-deps.ts'
+
+let ts: ReturnType<typeof loadTypeScript>
 
 // Follow the callee only. Calls inside test data or assertion arguments do not name the test.
 function chain (node) {
@@ -43,7 +43,7 @@ function inspect (body) {
 }
 
 export function testQuality ({ files }: any) {
-  ts ??= require('typescript')
+  ts ??= loadTypeScript()
   assert.ok(Array.isArray(files) && files.length, 'Supply test files')
   return files.map(({ path, source }) => {
     assert.ok(typeof path === 'string' && path && typeof source === 'string', 'Expected path and source')
@@ -69,6 +69,8 @@ export function testQuality ({ files }: any) {
       }
       ts.forEachChild(node, visit)
     }
+    // parseDiagnostics is present at runtime but absent from the public SourceFile type.
+    assert.ok('parseDiagnostics' in tree && Array.isArray(tree.parseDiagnostics), 'Expected TypeScript parse diagnostics')
     if (tree.parseDiagnostics.length) findings.push({ signal: 'parse-error' })
     else {
       visit(tree)

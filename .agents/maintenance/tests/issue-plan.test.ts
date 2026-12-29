@@ -1,11 +1,11 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { test } from 'node:test'
 
 import { issuePlan } from '../src/issue-plan.ts'
 import { triageMetrics } from '../src/triage-metrics.ts'
+import { loadYaml } from '../src/workspace-deps.ts'
 
 const root = new URL('../../../', import.meta.url)
 const repo = 'NervJS/taro'
@@ -60,7 +60,7 @@ test('CLI accepts only same-repository candidates and considers supplied PR subj
 })
 
 test('both checked-in templates expose the same optional compiler values and supported headings', () => {
-  const yaml = createRequire(new URL('packages/project-graph/package.json', root))('js-yaml')
+  const yaml = loadYaml()
   for (const name of ['feature_request', 'bug_report']) {
     const template = yaml.load(readFileSync(new URL('.github/ISSUE_TEMPLATE/' + name + '.yml', root), 'utf8'))
     const fields = new Map<string, any>(template.body.map(field => [field.id, field]))

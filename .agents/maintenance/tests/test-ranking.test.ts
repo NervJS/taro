@@ -6,6 +6,9 @@ import { scheduleChecks, selectTests } from '../src/coverage.ts'
 import { annotateCalls, annotateExportChecks, dependencyEvidence, independentFixes, templateTest } from '../src/test-dependencies.ts'
 import { appendHint, completeImports, directImports, exportedNames, firstPass, jointTests, methodTest, packageTests, rankRecommendations, retainCompanions } from '../src/test-ranking.ts'
 
+import type { SelectionBudget, SelectionCheck } from '../src/coverage.ts'
+import type { SelectionStrategy } from '../src/selection.ts'
+
 const files = ['packages/app/src/ui/navigationBar.ts', 'packages/app/src/storage/index.ts']
 const testPath = name => 'packages/app/tests/' + name + '.spec.ts'
 const sha = 'a'.repeat(40)
@@ -185,9 +188,9 @@ test('a joint feature can recover a missing package without pushing out stronger
 test('focused budget chooses the cheapest full importer in the window and records the blocked test', () => {
   const names = ['primary', 'partial', 'backup', 'cheaper', 'outside'].map(testPath)
   const rows = names.map((path, i) => ({ path, imports: i === 1 ? files.slice(0, 1) : files, reasons: ['direct-import'], fixes: 0 }))
-  const checks = rows.map(row => ({ kind: 'file', value: row.path, reasons: row.reasons }))
+  const checks = rows.map<SelectionCheck>(row => ({ kind: 'file', value: row.path, reasons: row.reasons }))
   const durations = Object.fromEntries(names.map((name, i) => [name, [12, 0.5, 2, 1, 0][i]]))
-  const plan = (strategy = 'focused') => scheduleChecks(checks, files, rows, strategy, 4, { seconds: 3, durations })
+  const plan = (strategy: SelectionStrategy = 'focused') => scheduleChecks(checks, files, rows, strategy, 4, { seconds: 3, durations })
   const result = plan()
   assert.deepEqual(result.selected, [checks[3]])
   assert.deepEqual(result.deferred, [checks[0], checks[1], checks[2], checks[4]])
@@ -207,7 +210,7 @@ test('a second blocked importer cannot spend the remaining budget twice on the s
   const rows = ['a', 'b', 'c', 'd'].map((name, i) => ({
     path: testPath(name), imports: [files[0]], reasons: ['direct-import'], fixes: i < 2 ? 2 : 0
   }))
-  const checks = rows.map(row => ({ kind: 'file', value: row.path, reasons: row.reasons }))
+  const checks = rows.map<SelectionCheck>(row => ({ kind: 'file', value: row.path, reasons: row.reasons }))
   const budget = { seconds: 5, durations: { [rows[2].path]: 2, [rows[3].path]: 2 } }
   const result = scheduleChecks(checks, files, rows, 'focused', 4, budget)
   assert.deepEqual(result.selected, [checks[2]])
@@ -309,7 +312,7 @@ test('indirect evidence ignores type-only links, high fan-out exports and cycles
   assert.deepEqual(paths.get(entry), [[bridge, files[0]]])
   const direct = testPath('direct')
   const ranking = rankRecommendations(files, [entry, direct], new Map([[direct, [files[0]]]]), [], new Map(), new Map(), paths)
-  const checks = ranking.map(({ path, reasons }) => ({ kind: 'file', value: path, reasons }))
+  const checks = ranking.map<SelectionCheck>(({ path, reasons }) => ({ kind: 'file', value: path, reasons }))
   const plan = scheduleChecks(checks, files, ranking, 'focused', 2, { seconds: 1, durations: { [direct]: 4, [entry]: 1 } })
   assert.deepEqual(plan.selected, [])
   assert.deepEqual(plan.timing.alternatives, [])
@@ -333,12 +336,12 @@ test('a history-only lead retains at most one alternative from a different patch
 test('an explicit file minimum counts pinned tests, respects both limits and never pulls in suites', () => {
   const names = ['a', 'b', 'c'].map(testPath)
   const ranked = rankRecommendations(files, names, new Map(names.map(path => [path, files])), [])
-  const pinned = { kind: 'file', value: 'changed.spec.ts', reasons: ['changed-test'] }
-  const checks = [
-    pinned, ...ranked.map(row => ({ kind: 'file', value: row.path, reasons: row.reasons })),
+  const pinned: SelectionCheck = { kind: 'file', value: 'changed.spec.ts', reasons: ['changed-test'] }
+  const checks: SelectionCheck[] = [
+    pinned, ...ranked.map<SelectionCheck>(row => ({ kind: 'file', value: row.path, reasons: row.reasons })),
     { kind: 'suite', value: 'owner', reasons: ['owner'] }
   ]
-  const plan = (min, budget?: any) => scheduleChecks(checks, files, ranked, 'focused', 5, budget, min)
+  const plan = (min: number, budget?: SelectionBudget) => scheduleChecks(checks, files, ranked, 'focused', 5, budget, min)
   assert.deepEqual(firstPass(files, ranked, 2).map(row => row.path), names.slice(0, 2))
   assert.deepEqual(plan(2).selected, checks.slice(0, 2))
   assert.deepEqual(plan(3).selected, checks.slice(0, 3))

@@ -9,8 +9,43 @@ import { entryCalls, installedCalls } from './test-entrypoints.ts'
 import { appendHint, completeImports, directImports, exportedNames, jointTests, methodTest, owner, packageTests, rankRecommendations, retainCompanions } from './test-ranking.ts'
 import { annotateFailures, apiTests, coldEvidence, pxTransformTest, setupImports, workspaceLinks } from './test-workspace.ts'
 
+import type { HistoricalTest, TestRecommendation } from './test-ranking.ts'
+
+export type HistoryQuery = { files: string[], symbols?: string[], limit?: number }
+type HistoryOptions = { recommend?: boolean, failurePaths?: string[] }
+type Candidate = { revision: string, subject: string, match: 'symbol' | 'path' }
+export type HistoryResult = {
+  shallow: boolean
+  candidates: Candidate[]
+  tests: HistoricalTest[]
+  replayIds: string[]
+}
+type CaseDraft = {
+  id: string
+  revision: string
+  base: string
+  issues: number[]
+  source: string[]
+  test: string[]
+  symptom: null
+  causes: string[]
+  cause: null
+}
+type CaseGap = { revision: string, reason: 'no-source' | 'no-test' | 'broad-patch' }
+export type CaseDraftsResult = Pick<HistoryResult, 'shallow' | 'replayIds'> & { drafts: CaseDraft[], gaps: CaseGap[] }
+
+type EvidenceContext = {
+  declarations: string
+  affected: string[]
+  current: Set<string>
+  grep: (paths: string[], ...patterns: string[]) => string
+  paths: Map<string, string[][]>
+  evidence: Map<string, string>
+}
+type DependencyEvidence = ReturnType<typeof dependencyEvidence>
+
 const root = new URL('../../../', import.meta.url)
-function git (...args) {
+function git (...args: string[]) {
   return execFileSync('git', ['--no-pager', '--literal-pathspecs', ...args], {
     cwd: root,
     encoding: 'utf8',
@@ -21,11 +56,13 @@ function git (...args) {
 }
 
 // Never accept revisions, pattern syntax or command options from the report.
-export function historyReport (query) {
+export function historyReport (query: HistoryQuery): HistoryResult {
   return historyAt(query, 'HEAD')
 }
 
-export function historyAt ({ files, symbols = [], limit = 10 }: any, base, { recommend = false, failurePaths = [] } = {}) {
+export function historyAt (query: HistoryQuery, base: string, options: HistoryOptions & { recommend: true }): HistoryResult & { recommendations: TestRecommendation[] }
+export function historyAt (query: HistoryQuery, base: string, options?: HistoryOptions): HistoryResult
+export function historyAt ({ files, symbols = [], limit = 10 }: HistoryQuery, base: string, { recommend = false, failurePaths = [] }: HistoryOptions = {}) {
   assert.ok(base === 'HEAD' || /^[0-9a-f]{40,64}$/.test(base))
   // Rank the whole change together. Up to 20 failure frames can each add a source and a suite.
   assert.ok(Array.isArray(files) && files.length && files.length <= 50 && failurePaths.length <= 40,
@@ -37,7 +74,7 @@ export function historyAt ({ files, symbols = [], limit = 10 }: any, base, { rec
   assert.ok(Array.isArray(symbols) && symbols.length <= 10 &&
     symbols.every(name => typeof name === 'string' && /^[a-zA-Z_][a-zA-Z0-9_]{0,99}$/.test(name)), 'Expected simple identifiers')
   assert.ok(Number.isInteger(limit) && limit >= 1 && limit <= 30, 'Invalid result limit')
-  function fixes (pattern = []) {
+  function fixes (pattern: string[] = []) {
     const log = git('log', '--no-merges', '--min-parents=1', '--no-ext-diff', '--no-textconv', '--no-renames',
       '--no-show-signature', '--format=%H%x00%s', '-n', String(limit * 3),
       '--extended-regexp', '--regexp-ignore-case', '--grep=^fix([( :!]|$)', ...pattern, base, '--', ...files)
@@ -50,8 +87,8 @@ export function historyAt ({ files, symbols = [], limit = 10 }: any, base, { rec
   const matches = symbols.length ? fixes(['-G(^|[^[:alnum:]_])(' + symbols.join('|') + ')([^[:alnum:]_]|$)']) : []
   const seen = new Set(matches.map(item => item.revision))
   const candidates = [
-    ...matches.map(item => ({ ...item, match: 'symbol' })),
-    ...fixes().filter(item => !seen.has(item.revision)).map(item => ({ ...item, match: 'path' }))
+    ...matches.map(item => ({ ...item, match: 'symbol' as const })),
+    ...fixes().filter(item => !seen.has(item.revision)).map(item => ({ ...item, match: 'path' as const }))
   ]
   const selected = candidates.slice(0, limit)
   return {
@@ -63,7 +100,7 @@ export function historyAt ({ files, symbols = [], limit = 10 }: any, base, { rec
 }
 
 // Inspect the whole patch after ranking path matches. Keep filenames as data.
-function relatedTests (candidates, base, files) {
+function relatedTests (candidates: Candidate[], base: string, files: string[] | null) {
   if (!candidates.length && !files) return { tests: [] }
   const revisions = candidates.map(item => item.revision)
   const patches = revisions.length ? git('log', '--no-walk', '--no-show-signature', '--no-renames', '--diff-filter=AM',
@@ -76,7 +113,7 @@ function relatedTests (candidates, base, files) {
   const local = packageTests(files, current)
   // Read only the index or the historical parent. Never inspect unstaged
   // working tree contents or run a checked-out test to collect signals.
-  function rawGrep (paths, ...patterns) {
+  function rawGrep (paths: string[], ...patterns: string[]) {
     if (!paths.length) return ''
     try {
       return git('grep', '--no-textconv', '-I', '-z', ...patterns,
@@ -87,14 +124,14 @@ function relatedTests (candidates, base, files) {
     }
   }
   // Cache only normalized import records, scoped to this single tree and query.
-  const importCache = new Map()
-  function grep (paths, ...patterns) {
+  const importCache = new Map<string, Map<string, string[]>>()
+  function grep (paths: string[], ...patterns: string[]) {
     const lines = rawGrep(paths, ...patterns)
     return patterns.includes('^') ? lines : completeImports(lines, files => rawGrep(files, '-E', '-e', '^'), importCache)
   }
   const lines = grep(local, '-E', '-e', importPattern)
   const imports = directImports(lines, files)
-  const symbols = new Map()
+  const symbols = new Map<string, Set<string>>()
   const sources = files.filter(file => current.has(file) && !testFile.test(file) && /\.[cm]?[jt]sx?$/.test(file))
   let declarations = ''
   if (local.length && sources.length) {
@@ -113,7 +150,7 @@ function relatedTests (candidates, base, files) {
     }
   }
   const affected = sources.filter(path => owner(path))
-  function recentPatches (count) {
+  function recentPatches (count: number) {
     return git('log', '-' + count, '--no-merges', '--min-parents=1', '--no-ext-diff', '--no-textconv', '--no-renames',
       '--no-show-signature', '--full-diff', '--diff-filter=AM', '--format=%x00%H %s', '--name-status', '-z', base, '--', ...affected)
   }
@@ -164,7 +201,7 @@ function relatedTests (candidates, base, files) {
   }
   annotateCalls(recommendations, lines, grep)
   annotateExportChecks(recommendations, grep)
-  for (const row of recommendations as any[]) {
+  for (const row of recommendations) {
     const client = usage.get(row.path)
     if (!client) continue
     if (!row.reasons.includes(client.reason)) row.reasons.push(client.reason)
@@ -182,7 +219,10 @@ function relatedTests (candidates, base, files) {
   return { tests, recommendations }
 }
 
-function appendFallbacks (recommendations, affected, current, grep, helperTests, optionTest) {
+function appendFallbacks (
+  recommendations: TestRecommendation[], affected: string[], current: Set<string>, grep: EvidenceContext['grep'],
+  helperTests: DependencyEvidence['helperTests'], optionTest: DependencyEvidence['optionTest']
+) {
   if (recommendations.length > 3) return
   const direct = new Set(recommendations.flatMap(row => row.imports))
   for (const path of helperTests(direct)) appendHint(recommendations, path, 'shared-call')
@@ -194,8 +234,8 @@ function appendFallbacks (recommendations, affected, current, grep, helperTests,
   if (plugin) appendHint(recommendations, plugin, 'px-transform')
 }
 
-export function rankTests (revisions, patches, current, limit = 10) {
-  const tests = new Map()
+export function rankTests (revisions: string[], patches: string, current: Set<string>, limit = 10): HistoricalTest[] {
+  const tests = new Map<string, string[]>()
   for (const block of patches.split('\0\0')) {
     const [revision, ...paths] = block.replace(/^\0/, '').split('\0')
     if (!revisions.includes(revision)) continue
@@ -211,16 +251,16 @@ export function rankTests (revisions, patches, current, limit = 10) {
 }
 
 // The operator reviews the proposed labels. Never derive a gold explanation from a subject.
-export function caseDrafts (query) {
+export function caseDrafts (query: HistoryQuery): CaseDraftsResult {
   const { shallow, candidates, replayIds } = historyReport(query)
-  const drafts = []
-  const gaps = []
+  const drafts: CaseDraft[] = []
+  const gaps: CaseGap[] = []
   for (const { revision } of candidates) {
     if (replayCases.some(item => revision.startsWith(item.revision))) continue
     const paths = git('diff-tree', '--no-commit-id', '--name-only', '--no-renames', '--diff-filter=AM', '-r', '-z',
       revision + '^1', revision).split('\0').filter(file =>
       /^(packages|tests|crates)\/[\w./-]+\.(?:[cm]?[jt]sx?|rs)$/.test(file))
-    const isTest = file => /\/(?:__tests__|tests?)\//.test(file) || testFile.test(file)
+    const isTest = (file: string) => /\/(?:__tests__|tests?)\//.test(file) || testFile.test(file)
     const source = paths.filter(file => !isTest(file) && !file.endsWith('.d.ts'))
     const test = paths.filter(file => testFile.test(file))
     if (!source.length || !test.length || paths.length > 30) {
@@ -245,8 +285,10 @@ export function caseDrafts (query) {
   return { shallow, replayIds, drafts, gaps }
 }
 
-function callEvidence ({ declarations, symbols, affected, lines, current, paths, evidence, grep }) {
-  const usage = installedCalls(declarations, symbols, grep)
+function callEvidence ({
+  declarations, symbols, affected, lines, current, paths, evidence, grep
+}: EvidenceContext & { symbols: Map<string, Set<string>>, lines: string }) {
+  const usage: Map<string, { reason: string, calls: Set<string> }> = installedCalls(declarations, symbols, grep)
   if (lines && affected.length) {
     for (const [test, client] of entryCalls(lines, affected, current, grep)) {
       if (client.via.length && !paths.has(test)) paths.set(test, [client.via])
@@ -259,7 +301,9 @@ function callEvidence ({ declarations, symbols, affected, lines, current, paths,
   return usage
 }
 
-function addConsumers ({ declarations, affected, local, current, grep, paths, evidence }) {
+function addConsumers ({
+  declarations, affected, local, current, grep, paths, evidence
+}: EvidenceContext & { local: string[] }) {
   const sharedClasses = declarations.split('\n').filter(line => /\0export class /.test(line))
     .map(line => line.split('\0')[0].replace(/^[a-f0-9]{40,64}:/, ''))
   const utilities = affected.filter(file => /\/utils\/index\.[cm]?[jt]sx?$/.test(file))

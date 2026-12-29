@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 
-const yaml = createRequire(new URL('../../../packages/project-graph/package.json', import.meta.url))('js-yaml')
+import { loadYaml } from './workspace-deps.ts'
+
 const source = new URL('../../workflows/maintenance.yml', import.meta.url)
 const levels = ['read', 'test', 'edit']
 const ceilings = { issue: 'edit', review: 'read', api: 'test', compiler: 'test', performance: 'test', build: 'test', release: 'read' }
@@ -62,7 +62,7 @@ export function validateWorkflows (definitions, index) {
 
 export function workflow (query, index) {
   fields(query, ['name', 'step'])
-  const definitions = validateWorkflows(yaml.load(readFileSync(source, 'utf8')), index)
+  const definitions = validateWorkflows(loadYaml().load(readFileSync(source, 'utf8')), index)
   if (query.name === undefined && query.step === undefined) return { validated: workflowNames }
   assert.ok(workflowNames.includes(query.name), 'Unknown workflow')
   const flow = definitions[query.name]

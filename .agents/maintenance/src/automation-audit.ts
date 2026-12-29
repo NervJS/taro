@@ -1,12 +1,11 @@
 import { lstatSync, readFileSync, realpathSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { loadLabelPolicy, templates } from './label-policy.ts'
+import { loadYaml } from './workspace-deps.ts'
 
 const root = fileURLToPath(new URL('../../../.github/', import.meta.url))
-const yaml = createRequire(new URL('../../../packages/project-graph/package.json', import.meta.url))('js-yaml')
 
 function localFile (name: string) {
   const file = join(root, name)
@@ -16,6 +15,7 @@ function localFile (name: string) {
 
 // Resolve only literal settings in the checked-in Taro workflows. Never evaluate expressions.
 function inspect (read: (name: string) => string) {
+  const yaml = loadYaml()
   const load = (file: string) => yaml.load(read(file))
   const findings: { scope: string, code: string }[] = []
   function flag (scope: string, code: string) {

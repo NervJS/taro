@@ -4,9 +4,9 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { missingPlugins } from '../../skills/taro-runner-compatibility/scripts/vite-peers.ts'
+import { loadFastGlob } from './workspace-deps.ts'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
-const glob = createRequire(new URL('../../../packages/project-graph/package.json', import.meta.url))('fast-glob')
 
 export function hostTarget (platform = process.platform, arch = process.arch) {
   const host = platform + '-' + arch
@@ -53,6 +53,7 @@ export function artifacts (cwd = root, target = hostTarget()) {
     'platform-qq', 'platform-alipay', 'platform-swan', 'platform-tt']) {
     entries['taro-' + adapter] = ['index.js']
   }
+  const glob = loadFastGlob()
   const inputs = patterns => glob.sync(patterns, {
     cwd, followSymbolicLinks: false, ignore: ['**/__tests__/**', '**/node_modules/**']
   }).sort()

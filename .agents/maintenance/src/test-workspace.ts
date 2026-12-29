@@ -1,9 +1,9 @@
-import { createRequire } from 'node:module'
 import { posix } from 'node:path'
 
 import { testFile } from './benchmark.ts'
 import { entryRoute } from './test-entrypoints.ts'
 import { directImports, owner, runtimeLine } from './test-ranking.ts'
+import { loadTypeScript } from './workspace-deps.ts'
 
 // All searches use the caller's index or historical tree. Do not load
 // manifests, package exports, test code or the current workspace graph.
@@ -16,7 +16,6 @@ function * records (lines, trim = true) {
 
 const stem = path => path.replace(/\.[cm]?[jt]sx?$/, '')
 const literals = values => values.flatMap(value => ['-e', value])
-const require = createRequire(import.meta.url)
 
 function subpaths (sources, tracked, grep) {
   const packages = new Set(sources.map(owner))
@@ -207,7 +206,7 @@ function called (code, names) {
 // Bind only this file from the selected Git tree. A call must resolve to a
 // named import, even when a parameter or nested declaration shadows it.
 function importedCalls (file, code, targets, entry?: { member?: string }) {
-  const ts = require('typescript')
+  const ts = loadTypeScript()
   const tree = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true)
   const options = { noLib: true, noResolve: true, types: [], allowJs: true }
   const host = {
@@ -635,7 +634,7 @@ export function apiTests (sources, tests, grep, ranked = []) {
     }
   }
   if (!candidates.size || candidates.size > 4) return []
-  const matches = new Set()
+  const matches = new Set<string>()
   const calls = grep([...candidates.keys()], '-F', ...literals([...candidates.values()].map(name => '.' + name)))
   for (const [path, code] of records(calls)) {
     const name = candidates.get(path)

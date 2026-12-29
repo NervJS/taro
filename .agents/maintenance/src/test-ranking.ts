@@ -1,7 +1,22 @@
-import { createRequire } from 'node:module'
 import { posix } from 'node:path'
 
 import { testFile } from './benchmark.ts'
+import { loadTypeScript } from './workspace-deps.ts'
+
+export type HistoricalTest = { path: string, revisions: string[] }
+export type TestRecommendation = HistoricalTest & {
+  reasons: string[]
+  fixes: number
+  imports: string[]
+  references: string[]
+  via: string[][]
+  calls?: string[]
+}
+export type RankedCheck = Pick<TestRecommendation, 'path' | 'imports' | 'reasons' | 'fixes'> & Partial<TestRecommendation>
+type PriorTest = HistoricalTest & { paired?: boolean, correlated?: boolean }
+type SymbolHints = { has (path: string): boolean, get? (path: string): Iterable<string> }
+type WorkspaceLink = { reason: string, via: string[], additional?: string[][] }
+type Usage = { count?: number, calls?: Iterable<string>, usedTask?: boolean }
 
 export const defaultTestLimit = 5
 export const owner = path => /^(packages|crates)\/[^/]+\//.exec(path)?.[0]
@@ -15,8 +30,7 @@ export function packageTests (files, tracked) {
   return [...tracked].filter(path => testFile.test(path) && packages.has(owner(path)))
 }
 
-const require = createRequire(import.meta.url)
-let ts
+let ts: ReturnType<typeof loadTypeScript>
 
 function runtimeDeclaration (node) {
   const clause = ts.isImportDeclaration(node) ? node.importClause : node
@@ -30,7 +44,7 @@ export function runtimeLine (line: string) {
   const code = line.trimStart()
   if (/^[/*]/.test(code)) return false
   if (!/^(?:import|export)\b.*\btype\b/.test(code)) return true
-  ts ??= require('typescript')
+  ts ??= loadTypeScript()
   const [node] = ts.createSourceFile('line.ts', code, ts.ScriptTarget.Latest).statements
   return !node || (!ts.isTypeAliasDeclaration(node) && runtimeDeclaration(node))
 }
@@ -81,7 +95,7 @@ export function completeImports (lines: string, read: (files: string[]) => strin
   const matches = lines.split('\n')
   const hits = new Map(matches.filter(line => candidate.test(line)).map(line => [line, line.split('\0')[0]]))
   const paths = [...new Set(hits.values())].filter(file => !cache.has(file)).map(file => file.replace(/^[a-f0-9]{40,64}:/, ''))
-  ts ??= require('typescript')
+  ts ??= loadTypeScript()
   const printer = ts.createPrinter({ removeComments: true })
   // Full lines repeat each path, so keep batches small within the Git buffer.
   for (let i = 0; i < paths.length; i += 16) {
@@ -115,11 +129,11 @@ function moduleRefs (code: string) {
   const declaration = /^\s*(?:(?:import|export)\b[^'"`]*?\bfrom\s*|import\s*|\}?\s*from\s*)['"]([^'"]+)['"]/.exec(code)
   if (declaration && /^\s*;?\s*(?:\/\/.*)?$/.test(code.slice(declaration[0].length))) return [declaration[1]]
   if (!declaration && !/\b(?:require|import)\s*\(/.test(code)) return []
-  ts ??= require('typescript')
+  ts ??= loadTypeScript()
   const refs: string[] = []
   function visit (node) {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier &&
-      runtimeDeclaration(node)) refs.push(node.moduleSpecifier.text)
+      ts.isStringLiteral(node.moduleSpecifier) && runtimeDeclaration(node)) refs.push(node.moduleSpecifier.text)
     if (moduleCall(node) && ts.isStringLiteral(node.arguments[0])) refs.push(node.arguments[0].text)
     ts.forEachChild(node, visit)
   }
@@ -150,8 +164,8 @@ export function directImports (lines, files) {
 
 // Public APIs are often exercised through a barrel or a compiled bundle.
 // Search a bounded set of literal identifiers in the owning package only.
-export function exportedNames (lines) {
-  const names = new Map()
+export function exportedNames (lines: string) {
+  const names = new Map<string, string[]>()
   for (const line of lines.split('\n')) {
     const [file, declaration] = line.split('\0')
     const prefix = owner(file.replace(/^[a-f0-9]{40,64}:/, ''))
@@ -214,7 +228,7 @@ function nameSignal (source, test) {
 
 // doctor-config can exercise doctor/configSchema through doctor/configValidator.
 // Require a resolved edge and whole words on both sides of the import.
-function namedWrapper (test, [wrapper, source, next]) {
+function namedWrapper (test: string, [wrapper, source, next]: string[]) {
   if (!source || next || posix.dirname(wrapper) !== posix.dirname(source)) return false
   const dir = words(posix.basename(posix.dirname(source)))
   const name = testName(test)
@@ -285,7 +299,7 @@ export function jointTests (log, sources, tracked, history = [], imports = new M
   return result
 }
 
-export function appendHint (ranked, path, reason) {
+export function appendHint (ranked: TestRecommendation[], path: string, reason: string) {
   if (ranked.length < 10 && !ranked.some(row => row.path === path)) {
     ranked.push({ path, reasons: [reason], fixes: 0, imports: [], revisions: [], references: [], via: [] })
   }
@@ -421,9 +435,14 @@ function broadestClient (imports, paths, evidence) {
 
 // Discount broad co-changes while preserving the signal of repeated fixes.
 // Direct imports can corroborate the strongest naming clue.
-export function rankRecommendations (files, local, imports, history, symbols: any = new Map(), evidence: any = new Map(), paths: any = new Map(), links: any = new Map(), usage: any = new Map()): any[] {
-  const breadth = new Map()
-  const prior = new Map()
+export function rankRecommendations (
+  files: string[], local: string[], imports: ReadonlyMap<string, Iterable<string>>, history: PriorTest[],
+  symbols: SymbolHints = new Map(), evidence: ReadonlyMap<string, string> = new Map(),
+  paths: ReadonlyMap<string, string[][]> = new Map(), links: ReadonlyMap<string, WorkspaceLink> = new Map(),
+  usage: ReadonlyMap<string, Usage> = new Map()
+): TestRecommendation[] {
+  const breadth = new Map<string, number>()
+  const prior = new Map<string, PriorTest>()
   for (const item of history) {
     const { path, revisions } = item
     prior.set(path, item)
@@ -432,10 +451,10 @@ export function rankRecommendations (files, local, imports, history, symbols: an
   const sources = files.filter(file => !testFile.test(file))
   const crossPackage = new Set(sources.map(owner).filter(Boolean)).size > 1
   const broadest = crossPackage && broadestClient(imports, paths, evidence)
-  const weights = { 'same-name': 6, 'name-prefix': 4, 'source-directory': 2, 'directory-index': 3 }
+  const weights: Record<string, number> = { 'same-name': 6, 'name-prefix': 4, 'source-directory': 2, 'directory-index': 3 }
   const ranked = []
   for (const path of new Set([...local, ...prior.keys(), ...evidence.keys(), ...links.keys()])) {
-    const reasons = new Set()
+    const reasons = new Set<string>()
     for (const file of sources) {
       if (!owner(file) || owner(file) !== owner(path)) continue
       const signal = nameSignal(file, path)
@@ -443,7 +462,7 @@ export function rankRecommendations (files, local, imports, history, symbols: an
     }
     const revisions = prior.get(path)?.revisions ?? []
     const votes = revisions.reduce((sum, id) => sum + 1 / Math.sqrt(breadth.get(id)), 0)
-    const naming = Math.max(0, ...[...reasons].map((reason: any) => weights[reason]))
+    const naming = Math.max(0, ...[...reasons].map(reason => weights[reason]))
     const workspace = links.get(path)?.reason
     if (workspace) reasons.add(workspace)
     if (links.get(path)?.additional) reasons.add('workspace-combination')
@@ -499,7 +518,7 @@ const keepReasons = new Set([
 ])
 
 // Pick representatives only inside the original rank window.
-export function firstPass (files, ranked, minFiles = 1, pinned = new Set()) {
+export function firstPass<T extends RankedCheck> (files: string[], ranked: T[], minFiles = 1, pinned = new Set<string>()): T[] {
   if (!ranked.length) return []
   const keep = new Set([ranked[0]])
   const onlyConsumers = ranked.every(row => row.reasons.includes('consumer-call') && !row.imports.length && !row.fixes)

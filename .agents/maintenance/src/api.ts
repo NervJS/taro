@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import { existsSync, readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { fileURLToPath } from 'node:url'
 
+import { loadFastGlob, loadGraphTypeScript } from './workspace-deps.ts'
+
+import type { Node } from 'typescript'
+
 const root = new URL('../../../', import.meta.url)
-const require = createRequire(new URL('packages/project-graph/package.json', root))
 const h5Entry = 'packages/taro-platform-h5/src/runtime/apis/index.ts'
 const definition = 'packages/taro-platform-h5/dist/definition.json'
 const native = 'packages/shared/src/native-apis.ts'
@@ -13,10 +15,14 @@ const patch = 'packages/taro-platform-weapp/src/apis-list.ts'
 
 const identifier = /^[a-zA-Z_$][\w$]{0,99}$/
 
+function nodeText (node?: Node) {
+  return node && 'text' in node && typeof node.text === 'string' ? node.text : undefined
+}
+
 // Limit module resolution to reviewed workspace sources, including the H5 source
 // corresponding to the platform barrel's dist imports. Never load target modules.
 function sources (ts) {
-  const files = require('fast-glob').sync([
+  const files = loadFastGlob().sync([
     'packages/taro/types/{*,api/**/*}.d.ts',
     'packages/taro-h5/src/api/**/*.ts', 'packages/taro-platform-h5/src/runtime/apis/*.ts',
     native, adapter, patch
@@ -70,7 +76,7 @@ export function apiReport ({ apis }: any) {
 }
 
 function inspect (apis?: any) {
-  const ts = require('typescript')
+  const ts = loadGraphTypeScript()
   const program = sources(ts)
   const checker = program.getTypeChecker()
   const entry = program.getSourceFile(h5Entry)
@@ -96,7 +102,7 @@ function inspect (apis?: any) {
   function visit (node) {
     if (ts.isInterfaceDeclaration(node) && node.name.text === 'TaroStatic') {
       for (const member of node.members) {
-        const name = member.name?.text
+        const name = nodeText(member.name)
         if (!apis && name && identifier.test(name)) add(name)
         const row = rows.get(name)
         if (!row) continue
@@ -107,22 +113,24 @@ function inspect (apis?: any) {
       return
     }
     if (ts.isVariableDeclaration(node) && node.name.getText() === 'needPromiseApis') {
-      const array = node.initializer?.arguments?.[0]
+      const init = node.initializer
+      const array = init && (ts.isNewExpression(init) || ts.isCallExpression(init)) && init.arguments?.[0]
       if (array && ts.isArrayLiteralExpression(array)) {
-        for (const item of array.elements) rows.get(item.text)?.weapp.promiseLists.push(location(item))
+        for (const item of array.elements) rows.get(nodeText(item))?.weapp.promiseLists.push(location(item))
       }
     }
     if (ts.isCallExpression(node) && node.getSourceFile().fileName === adapter) {
       if (node.expression.getText() === 'processApis' && node.arguments[1]?.getText() === 'wx') {
         weappSources.dispatch = location(node)
       }
-      const key = node.arguments[0]?.text
+      const key = nodeText(node.arguments[0])
       if (node.expression.getText() === 'apis.delete' && rows.has(key)) rows.get(key).weapp.exclusion = location(node)
     }
     if (ts.isBinaryExpression(node)) {
       const { left, right, operatorToken } = node
-      if (operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken && left.getText() === 'api' && rows.has(right.text)) {
-        rows.get(right.text).weapp.condition = location(node)
+      const key = nodeText(right)
+      if (operatorToken.kind === ts.SyntaxKind.EqualsEqualsEqualsToken && left.getText() === 'api' && rows.has(key)) {
+        rows.get(key).weapp.condition = location(node)
       }
       if (operatorToken.kind === ts.SyntaxKind.EqualsToken && ts.isPropertyAccessExpression(left) &&
         left.expression.getText() === 'taro' && rows.has(left.name.text)) {

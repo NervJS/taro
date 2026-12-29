@@ -1,13 +1,13 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 import { existsSync, readdirSync, readFileSync } from 'node:fs'
-import { createRequire } from 'node:module'
 import { basename, dirname, resolve } from 'node:path'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { frontmatter, instructionCoverage, instructionSets, validationPlan } from '../src/instructions.ts'
 import { reportIndex } from '../src/report.ts'
+import { loadPicomatch, loadTypeScript, loadYaml } from '../src/workspace-deps.ts'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const read = file => readFileSync(resolve(root, file), 'utf8')
@@ -44,7 +44,7 @@ test('review template is opt-in and setup uses read-only repository access', () 
   assert.equal(rule.parameters.review_draft_pull_requests, false)
   assert.equal(rule.parameters.review_on_push, false)
 
-  const yaml = createRequire(new URL('../../../packages/project-graph/package.json', import.meta.url))('js-yaml')
+  const yaml = loadYaml()
   const workflow = yaml.load(read('.github/workflows/copilot-setup-steps.yml'))
   const setup = workflow.jobs['copilot-setup-steps']
   assert.deepEqual(setup.permissions, { contents: 'read' })
@@ -66,7 +66,7 @@ test('skill metadata matches its directory and every skill has an entry point', 
 })
 
 test('each instruction glob matches workspace files and has a suggested check', () => {
-  const picomatch = createRequire(new URL('../../../packages/taro-runner-utils/package.json', import.meta.url))('picomatch')
+  const picomatch = loadPicomatch()
   const sample = new Set()
   for (const { file, patterns } of instructionSets()) {
     for (const pattern of patterns) {
@@ -94,9 +94,9 @@ test('the recommended type check includes the public consumer without emitting f
   const file = 'tests/types/setStorage-result.ts'
   const { check } = validationPlan([file]).steps.find(step => step.area === 'types')
   const [, project] = /^pnpm exec tsc -p (\S+)$/.exec(check)
-  const ts = createRequire(import.meta.url)('typescript')
+  const ts = loadTypeScript()
   const config = ts.getParsedCommandLineOfConfigFile(resolve(root, project), {}, {
-    ...ts.sys, onUnRecoverableConfigFileDiagnostic: error => assert.fail(error.messageText)
+    ...ts.sys, onUnRecoverableConfigFileDiagnostic: error => assert.fail(ts.flattenDiagnosticMessageText(error.messageText, '\n'))
   })
   assert.deepEqual(config.errors, [])
   assert.ok(config.fileNames.includes(resolve(root, file).replaceAll('\\', '/')))
@@ -185,7 +185,7 @@ test('maintenance checks and package test rules match existing files', () => {
 })
 
 test('documented report commands use registered names', () => {
-  const names = new Set(reportIndex().map(row => row.name))
+  const names = new Set<string>(reportIndex().map(row => row.name))
   for (const file of guides) {
     for (const [, name] of read(file).matchAll(/node \.agents\/maintenance\/src\/report\.ts ([a-z][a-z-]*)\b/g)) {
       assert.ok(names.has(name), file + ' references unknown report ' + name)
