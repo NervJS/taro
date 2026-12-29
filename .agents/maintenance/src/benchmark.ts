@@ -404,7 +404,8 @@ export function blindCheck ({ id, materials }: { id: string, materials: string[]
   const item = replayCases.find(row => row.id === id)
   assert.ok(item && Array.isArray(materials) && materials.length && materials.every(value => typeof value === 'string'), 'Invalid blind materials')
   const cause = clean(item.causes[item.cause - 1])
-  const key = String.raw`(?:\b(?:answer|cause)|答案|正确选项)["']?`
+  // Treat underscores as field separators and account for camelCase after lowercasing.
+  const key = String.raw`(?:(?:\b|_)(?:answer|cause|correctanswer|rootcause)|答案|正确选项)["']?`
   const incompleteKey = new RegExp(String.raw`${key}\s*[:=]?$`)
   const answerIndex = new RegExp(String.raw`${key}\s*[:=]\s*(["']?)${item.cause}(?!\d|\.\d)\1`)
   const words = cause.split(' ')

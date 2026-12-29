@@ -156,6 +156,22 @@ test('split and formatted answer keys report the value line and exclude both arm
   assert.equal(row.candidate, 'leak')
 })
 
+test('compound answer fields exclude contaminated pairs without matching unrelated words', () => {
+  const { pairs, review } = fixture()
+  const keys = ['correct_answer', 'root_cause', 'correctAnswer', 'rootCause']
+  for (const [i, pair] of pairs.entries()) {
+    const { cause } = pair.baseline.answer
+    const key = keys[i % keys.length]
+    const text = '{"' + key + '":' + (i % 2 ? '\n' : '') + cause + '}'
+    for (const run of [pair.baseline, pair.candidate]) run.reads.push({ ...material, text })
+    const controls = [{ because: cause }, { [key]: cause * 10 }, { [key]: cause % 3 + 1 }]
+    assert.ok(blindCheck({ id: pair.id, materials: controls.map(value => JSON.stringify(value)) }).clean)
+  }
+  const result = review()
+  assert.ok(result.rows.every(row => row.status === 'excluded' && row.baseline === 'leak' && row.candidate === 'leak'))
+  assert.ok(result.pending.includes('incomplete-pairs'))
+})
+
 test('record actual brief bytes including repeats, locate the first different material or permission', () => {
   const text = execFileSync(process.execPath, ['.agents/maintenance/src/report.ts', 'brief', '-'], {
     cwd: root, encoding: 'utf8', input: JSON.stringify({ task: 'compiler', files: windows.source, maxBytes: 4000 })
