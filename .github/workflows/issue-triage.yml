@@ -6,7 +6,6 @@ on:
 permissions:
   contents: read
   issues: write
-  models: read
 
 jobs:
   triage:
@@ -17,6 +16,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           sparse-checkout: .github/scripts
+          persist-credentials: false
 
       - uses: actions/setup-node@v4
         with:
@@ -27,6 +27,4 @@ jobs:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GITHUB_REPOSITORY: ${{ github.repository }}
           ISSUE_NUMBER: ${{ github.event.issue.number }}
-          TRIAGE_MODEL: ${{ vars.TRIAGE_MODEL || 'openai/gpt-4o-mini' }}
-          TRIAGE_ENDPOINT: ${{ vars.TRIAGE_ENDPOINT || 'https://models.github.ai/inference/chat/completions' }}
         run: node .github/scripts/src/issue-triage.ts
