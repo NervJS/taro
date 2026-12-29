@@ -11,7 +11,7 @@ const path = /^(packages|tests|crates)\/[\w./-]+\.(?:[cm]?[jt]sx?|rs)$/
 export const testFile = /(?:\.spec|[.-]test)\.[cm]?[jt]sx?$|\/tests\/.*\.rs$|^packages\/taro-components\/__tests__\/[^/]+\.e2e\.ts$/
 
 // Keep the pilot families fixed. New families enter development until explicitly reserved.
-const reserved = new Set(['windows-component', 'alipay-text'])
+const reserved = new Set(['windows-component', 'vite-filter', 'alipay-text', 'node-contains', 'calendar-time', 'video-context'])
 
 function git (args, input?: any) {
   return execFileSync('git', ['--no-replace-objects', ...args], {
@@ -72,14 +72,21 @@ function stablePatch (base, revision) {
 
 // A second cohort independent of the curated fix IDs. Select cases by change
 // shape alone, before inspecting any recommendation or test filename match.
-function fixLog (...range) {
-  return git(['log', '--no-merges', '--min-parents=1', '--no-show-signature', '--no-renames',
-    '--no-ext-diff', '--no-textconv', '--extended-regexp', '--regexp-ignore-case', '--grep=^fix([( :!]|$)',
-    '--format=%x00%H %P %s', '--name-status', '-z', ...range, '--'])
+function fixLog (missing, range, revision) {
+  if (missing.has(revision)) return ''
+  try {
+    return git(['log', '--no-merges', '--min-parents=1', '--no-show-signature', '--no-renames',
+      '--no-ext-diff', '--no-textconv', '--extended-regexp', '--regexp-ignore-case', '--grep=^fix([( :!]|$)',
+      '--format=%x00%H %P %s', '--name-status', '-z', range, revision, '--'])
+  } catch (error) {
+    if (!missingObject(error)) throw error
+    missing.set(revision, [])
+    return ''
+  }
 }
 
-export function recentCases (cases, patches) {
-  return selectRecentCases(fixLog('-500', 'HEAD'), cases, stablePatch, patches)
+export function recentCases (cases, patches, missing = new Map<string, string[]>()) {
+  return selectRecentCases(fixLog(missing, '-500', 'HEAD'), cases, stablePatch, patches, missing)
 }
 
 // Frozen before scoring. Only revisions are pinned, never the expected tests.
@@ -129,33 +136,32 @@ const validation = [
   '4dfb3a51fac4973de314d2e2357c5519975b6609'
 ]
 
-export function holdoutCases (cases, sample: any = 'holdout') {
+export function holdoutCases (cases, sample: any = 'holdout', missing = new Map<string, string[]>()) {
   assert.ok(sample === 'holdout' || sample === 'validation')
   const patches = new Set(cases.map(row => row.patchId))
-  const recent = recentCases(cases, patches)
+  const recent = recentCases(cases, patches, missing)
   const sources = new Set([...replayCases, ...recent].flatMap(row => row.source))
-  const original = frozenCases(holdout, patches, sources)
+  const original = frozenCases(holdout, patches, sources, missing)
   if (sample === 'holdout') return original
   for (const row of original.rows) {
     for (const file of row.source) sources.add(file)
   }
-  return frozenCases(validation, patches, sources)
+  return frozenCases(validation, patches, sources, missing)
 }
 
-function frozenCases (revisions, patches, sources) {
+function frozenCases (revisions, patches, sources, missing) {
+  // A partial clone may still reveal the source paths of an unreadable patch.
+  for (const files of missing.values()) {
+    for (const file of files) sources.add(file)
+  }
   const rows = []
   const unavailable = []
   const excluded = []
   for (const id of revisions) {
-    let log, row
-    try {
-      log = fixLog('--no-walk', id)
-      if (log) [row] = selectRecentCases(log, [], stablePatch, patches)
-    } catch (error) {
-      if (!missingObject(error)) throw error
-      log = null
-    }
-    if (!log) {
+    const log = fixLog(missing, '--no-walk', id)
+    const [row] = selectRecentCases(log, [], stablePatch, patches, missing)
+    if (!log || missing.has(id)) {
+      if (!missing.has(id)) missing.set(id, [])
       unavailable.push(id)
       continue
     }
@@ -165,7 +171,7 @@ function frozenCases (revisions, patches, sources) {
   return { rows, unavailable, excluded }
 }
 
-export function selectRecentCases (log, cases, identify, seen = new Set(cases.map(row => row.patchId))) {
+export function selectRecentCases (log, cases, identify, seen = new Set(cases.map(row => row.patchId)), missing = new Map<string, string[]>()) {
   const rows = []
   for (const block of log.split('\0\0')) {
     const [header, ...changes] = block.replace(/^\0/, '').split('\0')
@@ -184,7 +190,14 @@ export function selectRecentCases (log, cases, identify, seen = new Set(cases.ma
         !/\/(?:__tests__|tests?)\/|\.d\.ts$/.test(file)) source.push(file)
     }
     if (!source.length || !existing.length) continue
-    const patchId = identify(base, revision)
+    let patchId
+    try {
+      patchId = identify(base, revision)
+    } catch (error) {
+      if (!missingObject(error)) throw error
+      missing.set(revision, source)
+      continue
+    }
     if (seen.has(patchId)) continue
     seen.add(patchId)
     rows.push({ id: revision, base, source, existing, added })

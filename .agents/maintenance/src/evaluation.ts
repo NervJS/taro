@@ -102,6 +102,42 @@ export const replayCases = [
     source: ['packages/taro-h5/src/api/ui/interaction/toast.ts'],
     cause: 1,
     test: ['packages/taro-h5/__tests__/ui/interaction/toast.test.ts']
+  },
+  {
+    id: 'vite-filter',
+    symptom: 'A Vite compile include or exclude rule with a global RegExp gives alternating results for repeated checks of the same TSX file.',
+    causes: ['The filter reuses the previous match position', 'The glob resolver changes its base directory', 'The include rule runs before the exclude rule'],
+    revision: '251d8fcd2d',
+    source: ['packages/taro-vite-runner/src/utils/createFilter.ts'],
+    cause: 1,
+    test: ['packages/taro-vite-runner/tests/utils/createFilter.spec.ts']
+  },
+  {
+    id: 'node-contains',
+    symptom: 'A mini program node reports that it does not contain itself and can match an unrelated node with a colliding ID.',
+    causes: ['The renderer drops detached nodes', 'The check relies on descendant IDs and skips the node itself', 'Cloning reuses a parent pointer'],
+    revision: '0922dacce0',
+    source: ['packages/taro-runtime/src/dom-external/node.ts'],
+    cause: 2,
+    test: ['packages/taro-runtime/tests/contains.spec.ts']
+  },
+  {
+    id: 'calendar-time',
+    symptom: 'On H5, addPhoneCalendar exports an event near 1970 when startTime is a current Unix timestamp in seconds.',
+    causes: ['The export drops the time zone offset', 'The calendar library truncates the year', 'The adapter passes seconds to a millisecond date constructor'],
+    revision: '6b097905af',
+    source: ['packages/taro-h5/src/api/device/calendar.ts'],
+    cause: 3,
+    test: ['packages/taro-h5/__tests__/device/calendar.test.ts']
+  },
+  {
+    id: 'video-context',
+    symptom: 'On H5, createVideoContext finds a video with ID clip but fails for clip:1 on the same page.',
+    causes: ['The ID is inserted directly into a CSS selector', 'The page context is cleared before lookup', 'The media element has no playback source'],
+    revision: 'ec4ab4ea4d',
+    source: ['packages/taro-h5/src/api/media/video/index.ts'],
+    cause: 1,
+    test: ['packages/taro-h5/__tests__/media/video-context.test.ts']
   }
 ]
 

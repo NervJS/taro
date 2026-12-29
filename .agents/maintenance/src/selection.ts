@@ -67,8 +67,9 @@ export function recall ({ limit = 5, sample = 'cases', strategy = 'focused', rev
   assert.ok(['cases', 'recent', 'holdout', 'validation'].includes(sample))
   assert.ok(Number.isInteger(minFiles) && minFiles >= 1 && minFiles <= limit)
   const { cases, unavailable } = caseCheck({})
-  const holdout = ['holdout', 'validation'].includes(sample) ? holdoutCases(cases, sample) : null
-  const cohort = holdout ? holdout.rows : sample === 'recent' ? recentCases(cases, undefined) : cases.map(({ id, origins, existing, added }) => ({
+  const missing = new Map<string, string[]>()
+  const holdout = ['holdout', 'validation'].includes(sample) ? holdoutCases(cases, sample, missing) : null
+  const cohort = holdout ? holdout.rows : sample === 'recent' ? recentCases(cases, undefined, missing) : cases.map(({ id, origins, existing, added }) => ({
     id, base: origins[0].base, source: replayCases.find(item => item.id === id).source, existing, added
   }))
   const rows = cohort.map(({ id, base, source, existing, added }) => {
@@ -126,7 +127,7 @@ export function recall ({ limit = 5, sample = 'cases', strategy = 'focused', rev
     minFiles,
     rows,
     audit: selectionAudit(rows, reviews),
-    unavailable: holdout?.unavailable ?? unavailable,
+    unavailable: holdout ? [...missing.keys()] : [...unavailable, ...missing.keys()],
     excluded: holdout?.excluded ?? [],
     hits,
     total,

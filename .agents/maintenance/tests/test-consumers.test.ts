@@ -3,7 +3,7 @@ import { test } from 'node:test'
 
 import { annotateProps, consumerCalls, outputImports } from '../src/test-consumers.ts'
 import { dependencyEvidence } from '../src/test-dependencies.ts'
-import { firstPass, rankRecommendations } from '../src/test-ranking.ts'
+import { completeImports, firstPass, rankRecommendations } from '../src/test-ranking.ts'
 
 const pkg = 'packages/demo/'
 const source = pkg + 'src/api/tools/index.ts'
@@ -21,8 +21,14 @@ function fixture (entries, target = source, companions = []) {
     [client]: "import { normalize } from '../tools'\nexport const getLocation = normalize('getLocation')",
     ...entries
   }
-  const grep = paths => Object.entries(files).filter(([file]) => paths.some(p => file === p || file.startsWith(p + '/')))
+  const read = paths => Object.entries(files).filter(([file]) => paths.some(p => file === p || file.startsWith(p + '/')))
     .flatMap(([file, code]: [string, string]) => code.split('\n').map(line => 'a'.repeat(40) + ':' + file + '\0' + line)).join('\n')
+  const grep = (paths, flag, option, pattern) => {
+    const lines = read(paths)
+    if (!pattern.startsWith('^[[:space:]]*import')) return lines
+    const matches = lines.split('\n').filter(line => /\0\s*import\s+[*{]/.test(line))
+    return completeImports(matches.join('\n'), read)
+  }
   return consumerCalls(target, [entry, other], new Set(Object.keys(files)), grep, companions)
 }
 
@@ -251,4 +257,12 @@ test('named consumers call the local alias and resolve the original export', () 
   })
   assert.deepEqual(result.get(entry), { via: [client, source], reason: 'factory-call' })
   assert.ok(!result.has(other))
+})
+
+test('a named API alias survives a grep matching only the first line of its import', () => {
+  const result = fixture({
+    [entry]: "import {\n type Options,\n getLocation as locate } from '../src/api'\nlocate()",
+    [other]: "import {\n type getLocation as locate } from '../src/api'\nlocate()"
+  })
+  assert.deepEqual([...result], [[entry, { via: [client, source], reason: 'factory-call' }]])
 })

@@ -82,9 +82,11 @@ function relatedTests (candidates, base, files) {
       throw error
     }
   }
+  // Cache only normalized import records, scoped to this single tree and query.
+  const importCache = new Map()
   function grep (paths, ...patterns) {
     const lines = rawGrep(paths, ...patterns)
-    return patterns.includes('^') ? lines : completeImports(lines, files => rawGrep(files, '-E', '-e', '^'))
+    return patterns.includes('^') ? lines : completeImports(lines, files => rawGrep(files, '-E', '-e', '^'), importCache)
   }
   const lines = grep(local, '-E', '-e', importPattern)
   const imports = directImports(lines, files)

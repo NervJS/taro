@@ -15,44 +15,86 @@ export function packageTests (files, tracked) {
   return [...tracked].filter(path => testFile.test(path) && packages.has(owner(path)))
 }
 
-export function runtimeLine (line: string) {
-  const code = line.trimStart()
-  if (/^(?:[/]|[*]|(?:import|export)\s+type\b)/.test(code)) return false
-  const named = /^(?:import|export)\s*\{([^}]*)\}\s*from\b/.exec(code)
-  if (!named) return true
-  const items = named[1].split(',').map(item => item.trim()).filter(Boolean)
-  return !items.length || items.some(item => !/^type\s+(?!as\b)/.test(item))
-}
-
 const require = createRequire(import.meta.url)
 let ts
 
-// A trailing "from" alone cannot tell us whether a declaration carries a value.
-// Re-read just those files from the same index or historical tree as the search.
-export function completeImports (lines: string, read: (files: string[]) => string) {
-  const tail = /\0[ \t]*\}?[ \t]*from\s*['"]/
-  if (!tail.test(lines)) return lines
+function runtimeDeclaration (node) {
+  const clause = ts.isImportDeclaration(node) ? node.importClause : node
+  if (clause?.isTypeOnly) return false
+  if (clause?.name) return true
+  const elements = (clause?.namedBindings ?? clause?.exportClause)?.elements
+  return !elements?.length || elements.some(item => !item.isTypeOnly)
+}
+
+export function runtimeLine (line: string) {
+  const code = line.trimStart()
+  if (/^[/*]/.test(code)) return false
+  if (!/^(?:import|export)\b.*\btype\b/.test(code)) return true
+  ts ??= require('typescript')
+  const [node] = ts.createSourceFile('line.ts', code, ts.ScriptTarget.Latest).statements
+  return !node || (!ts.isTypeAliasDeclaration(node) && runtimeDeclaration(node))
+}
+
+function moduleCall (node) {
+  return ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+    (ts.isIdentifier(node.expression) && node.expression.text === 'require')) && node.arguments.length > 0
+}
+
+// Key by the original grep record. Either end of a multiline declaration
+// can match a search for bindings or a search for the module path.
+function importRecords (file: string, body: string[], printer) {
+  const text = body.join('\n')
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest)
+  const records = new Map<string, string[]>()
+  const record = node => {
+    const { line } = source.getLineAndCharacterOfPosition(node.getStart(source))
+    return file + '\0' + body[line].trimEnd()
+  }
+  for (const node of source.statements) {
+    if (!(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) || !node.moduleSpecifier || !runtimeDeclaration(node)) continue
+    const raw = node.getText(source)
+    const code = /[\r\n]|\/\*/.test(raw)
+      ? printer.printNode(ts.EmitHint.Unspecified, node, source).replace(/\s*\r?\n\s*/g, ' ')
+      : raw
+    for (const key of new Set([record(node), record(node.moduleSpecifier)])) {
+      if (!records.has(key)) records.set(key, [])
+      records.get(key).push(file + '\0' + code)
+    }
+  }
+  // Preserve the receiver for bundle-call checks, but only for real calls.
+  function visit (node) {
+    if (moduleCall(node)) {
+      const key = record(node)
+      records.set(key, [key])
+    }
+    ts.forEachChild(node, visit)
+  }
+  if (/\b(?:import|require)\s*\(/.test(text)) visit(source)
+  return records
+}
+
+// Even a complete import line can be inside a block comment or a template.
+// Resolve hits against the same index or historical tree, never the working tree.
+export function completeImports (lines: string, read: (files: string[]) => string, cache = new Map<string, Map<string, string[]>>()) {
+  const candidate = /\0(?:\s*import\s*[*{'"]|.*\b(?:from\s*['"]|(?:import|require)\s*\(\s*['"`]))/
+  if (!candidate.test(lines)) return lines
   const matches = lines.split('\n')
-  const partial = matches.filter(line => tail.test(line))
-  const paths = [...new Set(partial.map(line => line.split('\0')[0].replace(/^[a-f0-9]{40,64}:/, '')))]
-  const restored = new Map<string, string[]>(partial.map(line => [line, []]))
+  const hits = new Map(matches.filter(line => candidate.test(line)).map(line => [line, line.split('\0')[0]]))
+  const paths = [...new Set(hits.values())].filter(file => !cache.has(file)).map(file => file.replace(/^[a-f0-9]{40,64}:/, ''))
   ts ??= require('typescript')
   const printer = ts.createPrinter({ removeComments: true })
   // Full lines repeat each path, so keep batches small within the Git buffer.
   for (let i = 0; i < paths.length; i += 16) {
     for (const [file, body] of fileLines(read(paths.slice(i, i + 16)))) {
-      const source = ts.createSourceFile(file, body.join('\n'), ts.ScriptTarget.Latest)
-      for (const node of source.statements) {
-        if (!(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) || !node.moduleSpecifier) continue
-        const { line } = source.getLineAndCharacterOfPosition(node.moduleSpecifier.getStart(source))
-        const declarations = restored.get(file + '\0' + body[line])
-        if (!declarations) continue
-        const code = printer.printNode(ts.EmitHint.Unspecified, node, source).replace(/\s*\r?\n\s*/g, ' ')
-        declarations.push(file + '\0' + code)
-      }
+      cache.set(file, importRecords(file, body, printer))
     }
   }
-  return matches.flatMap(line => restored.get(line)?.splice(0) ?? line).join('\n')
+  const emitted = new Set<string>()
+  return matches.flatMap(line => {
+    if (!hits.has(line)) return line
+    const records = cache.get(hits.get(line))?.get(line.trimEnd()) ?? []
+    return records.filter(record => !emitted.has(record) && emitted.add(record))
+  }).join('\n')
 }
 
 function fileLines (lines: string) {
@@ -77,10 +119,8 @@ function moduleRefs (code: string) {
   const refs: string[] = []
   function visit (node) {
     if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier &&
-      runtimeLine(node.getText())) refs.push(node.moduleSpecifier.text)
-    if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
-      (ts.isIdentifier(node.expression) && node.expression.text === 'require')) &&
-      node.arguments.length && ts.isStringLiteral(node.arguments[0])) refs.push(node.arguments[0].text)
+      runtimeDeclaration(node)) refs.push(node.moduleSpecifier.text)
+    if (moduleCall(node) && ts.isStringLiteral(node.arguments[0])) refs.push(node.arguments[0].text)
     ts.forEachChild(node, visit)
   }
   visit(ts.createSourceFile('line.ts', code, ts.ScriptTarget.Latest, true))

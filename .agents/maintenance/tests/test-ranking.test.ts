@@ -688,6 +688,7 @@ test('only runtime imports compete for the first focused slot', () => {
     "const fixture = `require('../src/storage')`",
     "const a = 1 // require('../src/storage')",
     "import type { Read } from '../src/storage'",
+    "import { /* docs */ type Read, type Key } from '../src/storage'",
     "import { type Read, type Key as K } from '../src/storage'",
     "export { type Read } from '../src/storage'"
   ].map(code => noise + '\0' + code)
@@ -708,6 +709,8 @@ test('a helper must import a value before it contributes indirect evidence', () 
     return dependencyEvidence(lines, [files[1]], new Set([via, files[1], client]), grep).paths
   }
   assert.equal(trace('type Read').size, 0)
+  assert.equal(trace('/* docs */ type Read').size, 0)
+  assert.deepEqual(trace('/* docs */ type Read, read').get(client), [[via, files[1]]])
   assert.deepEqual(trace('type Read, read').get(client), [[via, files[1]]])
 })
 
@@ -729,6 +732,7 @@ test('resolve split declarations from their original tree and exclude erased or 
     "import {\n  type Key,\n  read,\n} from '../src/storage';",
     "export {\n  write as save\n} from '../src/storage'",
     "import { read }\n  from '../src/storage';",
+    "import { read,\n  write } from '../src/storage';",
     "import type {\n  Key\n} from '../src/storage'",
     "export type {\n  Key\n} from '../src/storage';",
     "export {\n  type Key, // no value\n  type Store\n} from '../src/storage';",
@@ -745,8 +749,44 @@ test('resolve split declarations from their original tree and exclude erased or 
     reads++
     return content.join('\n')
   })
-  assert.deepEqual([...directImports(restored, source).keys()], paths.slice(0, 3))
+  assert.deepEqual([...directImports(restored, source).keys()], paths.slice(0, 4))
   assert.equal(reads, 1)
-  const simple = prefix(0) + "import { read } from '../src/storage';"
-  assert.equal(completeImports(simple, () => assert.fail('unexpected file read')), simple)
+  const unrelated = prefix(0) + 'read()'
+  assert.equal(completeImports(unrelated, () => assert.fail('unexpected file read')), unrelated)
+})
+
+test('imports in multiline fixtures cannot displace the real caller in the focused pass', () => {
+  const source = ['packages/app/src/storage.ts']
+  const noise = testPath('aaa')
+  const caller = testPath('zzz')
+  const statement = "import { read } from '../src/storage'"
+  const load = "const store = require('../src/storage')"
+  for (const prefix of ['', sha + ':']) {
+    const records = (file, lines) => lines.map(line => prefix + file + '\0' + line)
+    const content = [
+      ...records(noise, ['/*', statement, load, '*/', 'const fixture = `', statement, load, '`']),
+      ...records(caller, [statement, 'read()'])
+    ]
+    const lines = content.filter(line => line.includes('../src/storage')).join('\n')
+    const restored = completeImports(lines, () => content.join('\n'))
+    const imports = directImports(restored, source)
+    assert.deepEqual([...imports.keys()], [caller])
+    const ranked = rankRecommendations(source, [noise, caller], imports, [])
+    assert.deepEqual(firstPass(source, ranked).map(row => row.path), [caller])
+  }
+})
+
+test('repeated searches reuse the same tree for bindings, paths and real module calls', () => {
+  const file = testPath('consumer')
+  const lines = [
+    'import {', "  read as load } from '../src/storage'  ",
+    "const bar = require('../src/ui/navigationBar')", "await import('../src/storage')"
+  ].map(line => file + '\0' + line)
+  const cache = new Map()
+  const bindings = completeImports(lines[0], () => lines.join('\n'), cache)
+  assert.match(bindings, /read as load/)
+  const search = line => completeImports(line, () => assert.fail('unexpected reread'), cache)
+  assert.equal(search(lines[1].trimEnd()), bindings)
+  assert.equal(search(lines.slice(0, 2).join('\n')), bindings)
+  assert.deepEqual([...directImports(search(lines.slice(2).join('\n')), files).get(file)], files)
 })

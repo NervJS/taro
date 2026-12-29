@@ -25,12 +25,15 @@ export function planComment (issueNumber: number, decision: Parameters<typeof fo
   if (!validNumber(issueNumber) || (previous && !validNumber(previous.id))) throw new Error('Invalid publication target')
   if (!isReordering(order, decision.related)) throw new Error('Invalid publication order')
   const preview = formatComment(decision)
-  if (!preview) return { reason: 'empty', digest: null, writes: [] }
+  // A skipped write leaves the last published marker in place for the next preview.
+  if (!preview || (previous && search !== 'available')) {
+    const digest = previous && /^[a-f0-9]{64}$/.test(previous.digest) ? previous.digest : null
+    return { reason: preview ? 'search-unavailable' : 'empty', digest, writes: [] }
+  }
 
   // Keep the identity independent of optional ranking, even if a provider
   // returns different permutations on successive calls.
   const digest = createHash('sha256').update(preview).digest('hex')
-  if (previous && search !== 'available') return { reason: 'search-unavailable', digest, writes: [] }
   if (previous?.digest === digest) return { reason: 'unchanged', digest, writes: [] }
   const body = marker + digest + ' -->\n' + formatComment({ related: order, missingInfo: decision.missingInfo })
   const write: CommentWrite = previous

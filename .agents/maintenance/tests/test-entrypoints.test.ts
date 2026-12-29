@@ -186,4 +186,6 @@ test('default calls follow value re-exports only', () => {
   assert.deepEqual(route('export { default }').get(test).via, [entry, source])
   assert.equal(route('export type { Options }').size, 0)
   assert.equal(route('export { type Options }').size, 0)
+  assert.equal(route('export { /* doc */ type Options }').size, 0)
+  assert.deepEqual(route('export { /* doc */ type Options, default }').get(test).via, [entry, source])
 })

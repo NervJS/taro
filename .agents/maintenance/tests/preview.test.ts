@@ -92,8 +92,17 @@ test('a local issue snapshot and GitHub dry run prepare the same comment without
   assert.deepEqual(partial.result.related, [])
   assert.equal(partial.publication.reason, 'search-unavailable')
   assert.deepEqual(partial.publication.writes, [])
+  assert.equal(partial.publication.digest, previousComment.digest)
+  const resumed = run(['--dry-run', 'issue-plan', '-'], {
+    ...snapshot, candidates: [], previousComment: { id: previousComment.id, digest: partial.publication.digest }
+  })
+  assert.deepEqual(resumed.publication, changed.publication)
   const empty = run(['--dry-run', 'issue-plan', '-'], { repo, issue: { ...issue, labels: [] } })
   assert.equal(empty.publication.reason, 'empty')
+  assert.equal(empty.publication.digest, null)
+  const noMatches = { related: [], missingInfo: [] }
+  assert.equal(planComment(42, noMatches, previousComment).digest, previousComment.digest)
+  assert.equal(planComment(42, noMatches, { id: 77, digest: 'invalid' }).digest, null)
   assert.throws(() => planComment(42, { related: [8, 9], missingInfo: [] }, undefined, 'available', [8, 100]))
 })
 

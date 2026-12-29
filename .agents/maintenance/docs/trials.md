@@ -25,10 +25,12 @@ separately. The first parent classifies reference paths as `existing`
 or `added`. A renamed file counts as a new path. A new assertion in an
 existing file still counts as an existing path.
 
-The [benchmark](../src/benchmark.ts) reserves the Windows component path
-and Alipay text families for holdout. The legacy six-question scorecard
-retains two runner examples outside project history. Fixed trials omit
-both and the unmerged H5 payment example. Compare identical suite IDs only. Shared source paths, confirmed issues
+The [benchmark](../src/benchmark.ts) reserves two independent families per
+domain for holdout. They cover Windows component paths and Vite filters,
+Alipay text and node containment, and H5 calendar and video APIs.
+The legacy six-question scorecard retains two runner examples outside
+project history. Fixed trials omit both and the unmerged H5 payment example.
+Compare identical suite IDs only. Shared source paths, confirmed issues
 and identical patches keep related questions together. Append new cases
 to the reviewed registry in [evaluation.ts](../src/evaluation.ts). New families
 default to development. A bridge between established families requires

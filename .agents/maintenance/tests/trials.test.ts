@@ -16,16 +16,15 @@ function report (report, input) {
 
 const windows = replayCases.find(row => row.id === 'windows-component')
 const toast = replayCases.find(row => row.id === 'toast-layer')
+const calendar = replayCases.find(row => row.id === 'calendar-time')
 const mockFix = item => ({
   base: 'a'.repeat(40),
   revision: item.revision,
   patchId: item.id === 'backport' ? windows.revision : item.revision,
-  existing: item === toast ? [] : item.test,
-  added: item === toast ? item.test : []
+  existing: item === calendar ? [] : item.test,
+  added: item === calendar ? item.test : []
 })
 const registry = caseCheck({}, mockFix)
-// Include a synthetic API family in the mock holdout for paired skill tests.
-registry.cases.find(row => row.id === toast.id).split = 'holdout'
 const input = { seed: 'fixed', rounds: 4, split: 'holdout' }
 const variant = { name: 'taro-platform-api-audit', baseline: 'old instructions', candidate: 'new instructions' }
 const settings = { host: 'local', model: 'same', tools: ['read', 'search'], budget: 4096, settings: 'fixed' }
@@ -90,6 +89,9 @@ test('local Git classifies pre-existing and newly added tests without exposing a
   const review = report('trial-review', { ...input, suite: plan.suite, variant, pairs: [] })
   assert.ok(review.pending.includes('incomplete-pairs'))
   assert.ok(review.rows.every(row => row.status === 'missing'))
+  const { pairs } = fixture('holdout', { cases, unavailable })
+  const complete = report('trial-review', { ...input, suite: plan.suite, variant, pairs })
+  assert.deepEqual(complete.pending, [])
 })
 
 test('blind checks reveal coordinates but no prompt, answer or path', () => {
@@ -138,8 +140,8 @@ test('balanced schedules reproduce by seed and do not depend on observed outcome
   assert.throws(() => trialPlan({ ...input, rounds: 3 }, registry))
 })
 
-function fixture (split = 'holdout') {
-  const plan = trialPlan({ ...input, split }, registry)
+function fixture (split = 'holdout', cohort = registry) {
+  const plan = trialPlan({ ...input, split }, cohort)
   const pairs = plan.schedule.map(entry => {
     const item = replayCases.find(row => row.id === entry.id)
     const { prompt } = plan.questions.find(row => row.id === entry.id)
@@ -148,19 +150,30 @@ function fixture (split = 'holdout') {
     const run = arm => ({
       ...settings,
       status: 'answered',
-      reads: item === toast ? [...reads, { kind: 'skill', source: variant.name, text: variant[arm] }] : [...reads],
+      reads: item === calendar ? [...reads, { kind: 'skill', source: variant.name, text: variant[arm] }] : [...reads],
       answer: { ...answer }
     })
     return { ...entry, baseline: run('baseline'), candidate: run('candidate') }
   })
-  const review = (patch?: any) => trialReview({ ...input, split, suite: plan.suite, variant, pairs, ...patch }, registry)
+  const review = (patch?: any) => trialReview({ ...input, split, suite: plan.suite, variant, pairs, ...patch }, cohort)
   return { pairs, review }
 }
 
+test('the fixed holdout can clear review but repeated rounds cannot replace an independent family', () => {
+  const { pairs, review } = fixture()
+  const complete = review()
+  assert.deepEqual(complete.pending, [])
+  for (const group of Object.values(complete.groups)) assert.ok(group.families >= 2)
+  const reduced = review({ pairs: pairs.filter(row => row.id !== windows.id) })
+  assert.equal(reduced.groups.compiler.families, 1)
+  assert.equal(reduced.groups.compiler.interval95, null)
+  assert.ok(reduced.pending.includes('insufficient-families'))
+})
+
 test('acceptance separates diagnosis, test availability, regression, trigger and read cost', () => {
   const { pairs, review } = fixture()
-  const toastRun = pairs.find(row => row.id === toast.id)
-  delete toastRun.candidate.answer.test
+  const calendarRun = pairs.find(row => row.id === calendar.id)
+  delete calendarRun.candidate.answer.test
   const windowsPair = pairs.find(row => row.id === windows.id)
   windowsPair.candidate.answer.cause = 1
   windowsPair.candidate.reads.push({ kind: 'skill', source: variant.name, text: variant.candidate })
@@ -169,10 +182,8 @@ test('acceptance separates diagnosis, test availability, regression, trigger and
   assert.equal(result.groups.api.delta, 0)
   assert.equal(result.baseline.addedTests.correct - result.candidate.addedTests.correct, 1)
   assert.equal(result.baseline.existingTests.correct, result.candidate.existingTests.correct)
-  assert.equal(result.groups.compiler.families, 1)
-  assert.equal(result.groups.compiler.interval95, null)
   assert.equal(result.candidate.falsePositives, 1)
-  for (const reason of ['check-selection', 'review-cost', 'check-regressions', 'insufficient-families']) {
+  for (const reason of ['check-selection', 'review-cost', 'check-regressions']) {
     assert.ok(result.pending.includes(reason))
   }
   assert.ok(!JSON.stringify(result).includes(variant.candidate))
@@ -204,9 +215,9 @@ test('failed, contaminated, skipped and missing rounds stay visible and never co
 
 test('changed permissions, guide substitutions and partial pairs cannot pass review', () => {
   const { pairs, review } = fixture()
-  const toastPair = pairs.find(row => row.id === toast.id)
-  toastPair.candidate.reads.at(-1).text = variant.baseline
-  const other = pairs.filter(row => row.id !== toast.id)
+  const calendarPair = pairs.find(row => row.id === calendar.id)
+  calendarPair.candidate.reads.at(-1).text = variant.baseline
+  const other = pairs.filter(row => row.id !== calendar.id)
   other[0].candidate.tools = []
   other[1].candidate.reads[0] = { ...material, kind: 'prompt' }
   other[2].baseline.status = 'failed'

@@ -383,13 +383,16 @@ export function workspaceLinks (files, tracked, grep) {
     const dependency = /^"([^"]+)"\s*:/.exec(code)
     if (dependency && packages.has(dependency[1])) consumers.add(owner(path) + 'src')
   }
-  // Scan tests and declared consumers only. Search for package prefixes
-  // as fixed strings and require an exact module match after extraction.
-  const refs = [...packages].flatMap(name => ["'" + name + '/', '"' + name + '/'])
+  // Only tests can supply a root call. Avoid parsing every consumer of the
+  // package when looking for an import of one specific subpath.
   const root = sources.length === 1 && names.get(owner(sources[0]))
-  if (root) refs.push("from '" + root + "'", 'from "' + root + '"')
+  if (root) {
+    const tests = candidates.filter(path => owner(path) !== owner(sources[0]))
+    const imports = grep(tests, '-F', '-e', "from '" + root + "'", '-e', 'from "' + root + '"')
+    rootCalls(sources[0], root, imports, tracked, grep, links)
+  }
+  const refs = [...modules.keys()].flatMap(name => ["'" + name, '"' + name])
   const lines = grep([...candidates, ...consumers], '-F', ...literals(refs))
-  if (root) rootCalls(sources[0], root, lines, tracked, grep, links)
   for (const [path, code] of records(lines)) {
     if (!runtimeLine(code)) continue
     const match = /\b(?:from|require|import)\s*\(?\s*['"]([^'"]+)['"]/.exec(code)

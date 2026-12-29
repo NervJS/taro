@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict'
+import childProcess from 'node:child_process'
+import { syncBuiltinESMExports } from 'node:module'
 import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
@@ -130,6 +132,42 @@ test('the frozen selection holdout excludes tuning sources and patches, includin
       for (const path of row.source) sources.add(path)
     }
   }
+})
+
+test('missing recent blobs stay visible and their sources cannot enter a frozen sample', t => {
+  const missing = 'a'.repeat(40)
+  const base = 'b'.repeat(40)
+  const healthy = 'c'.repeat(40)
+  const entry = id => '\0' + id + ' ' + base + ' fix: sample\0\nM\0packages/app/src/a.ts\0M\0packages/app/tests/a.spec.ts\0'
+  let recent = entry(missing) + entry(healthy)
+  const error = Object.assign(new Error('git diff failed'), { status: 128, stderr: 'fatal: unable to read abc123' })
+  const mock = t.mock.method(childProcess, 'execFileSync', (_, args) => {
+    const revision = args.at(-2)
+    switch (args[1]) {
+      case 'rev-list': return base // No curated history.
+      case 'log': return revision === 'HEAD' ? recent : entry(revision)
+      case 'diff':
+        if (revision === missing) throw error
+        return revision
+      case 'patch-id': return base
+      default: throw new Error('Unexpected Git command')
+    }
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    mock.mock.restore()
+    syncBuiltinESMExports()
+  })
+  assert.deepEqual(recentCases([], undefined).map(row => row.id), [healthy])
+  recent = entry(missing)
+  for (const sample of ['recent', 'holdout', 'validation']) {
+    const report = recall({ sample })
+    assert.ok(report.unavailable.includes(missing))
+    assert.deepEqual(report.rows, [])
+    if (sample !== 'recent') assert.ok(report.excluded.length)
+  }
+  error.stderr = 'fatal: not a git repository'
+  assert.throws(() => recall({ sample: 'recent' }), /git diff failed/)
 })
 
 test('proxy misses require explicit review and unlabelled cases cannot create false positives', () => {
