@@ -18,6 +18,16 @@ const body = [
 ].join('\n')
 const issue = { number: 42, title: 'build fails', body, labels: ['bug', 'T-weapp'] }
 
+test('missing and conflicting issue types keep known coverage gaps without applying a template', () => {
+  for (const labels of [[], ['bug', 'enhancement']]) {
+    const plan = issuePlan({ repo, issue: { ...issue, labels } })
+    assert.deepEqual(plan.labels, { template: null, suggested: [], conflicts: labels.length ? ['type'] : [] })
+    assert.deepEqual(plan.platforms.selected, [])
+    assert.deepEqual(plan.platforms.unmapped, ['ascf', 'alipay-iot'])
+    assert.equal(plan.comment, '')
+  }
+})
+
 test('issue plan reads policy, distinguishes selected and new labels and never echoes untrusted text', () => {
   const plan = issuePlan({ repo, issue })
   assert.deepEqual(plan.labels, {
@@ -37,9 +47,6 @@ test('feature forms route separately, preserve maintainer decisions and do not s
     template: 'feature_request.yml', suggested: ['T-weapp', 'T-jd'], conflicts: ['framework', 'area']
   })
   assert.equal(plan.comment, '')
-  const ambiguous = issuePlan({ repo, issue: { ...issue, labels: ['bug', 'enhancement'] } })
-  assert.deepEqual(ambiguous.labels, { template: null, suggested: [], conflicts: ['type'] })
-  assert.equal(ambiguous.comment, '')
   const existing = issuePlan({ repo, issue: { ...issue, labels: ['bug', 'V-3'] } })
   assert.deepEqual(existing.labels.conflicts, ['version'])
   assert.ok(!existing.labels.suggested.includes('V-4'))
@@ -60,16 +67,20 @@ test('CLI accepts only same-repository candidates and considers supplied PR subj
 })
 
 test('both checked-in templates expose the same optional compiler values and supported headings', () => {
+  type Field = { id: string, attributes: { label: string, options?: unknown[] }, validations?: { required?: boolean } }
   const yaml = loadYaml()
   for (const name of ['feature_request', 'bug_report']) {
-    const template = yaml.load(readFileSync(new URL('.github/ISSUE_TEMPLATE/' + name + '.yml', root), 'utf8'))
-    const fields = new Map<string, any>(template.body.map(field => [field.id, field]))
+    const file = new URL('.github/ISSUE_TEMPLATE/' + name + '.yml', root)
+    const template: { body: Field[], labels: string[] } = yaml.load(readFileSync(file, 'utf8'))
+    const fields = new Map(template.body.map(field => [field.id, field]))
     assert.equal(fields.size, template.body.length)
     const compiler = fields.get('compiler')
+    const framework = fields.get('framework')
+    assert.ok(compiler && framework)
     assert.equal(compiler.attributes.label, '编译器')
     assert.ok(!compiler.validations?.required)
     assert.deepEqual(compiler.attributes.options, ['Rspack', 'Vite', 'Webpack 5', '不确定或不适用'])
-    const form = '### ' + fields.get('framework').attributes.label + '\nVue3'
+    const form = '### ' + framework.attributes.label + '\nVue3'
     const result = issuePlan({ repo, issue: { ...issue, labels: template.labels, body: form } })
     assert.deepEqual(result.labels.suggested, ['F-vue3'])
   }
@@ -104,7 +115,7 @@ test('precise versions use the corresponding major policy and resolved dependenc
   assert.deepEqual(plan.labels.suggested, ['V-4'])
   assert.equal(plan.checks.version, true)
   const range = '### 环境信息\n@tarojs/cli: ^4.0.0'
-  const checked = body => issuePlan({ repo, issue: { ...issue, body } }).checks.version
+  const checked = (body: string) => issuePlan({ repo, issue: { ...issue, body } }).checks.version
   assert.equal(checked(range), false)
   assert.equal(checked('### 环境信息\ntaro-ui: 3.1.1 => 3.1.1'), false)
   assert.equal(checked('### 环境信息\n@tarojs/taro-h5: ^4.0.0 => 4.3.3'), false)

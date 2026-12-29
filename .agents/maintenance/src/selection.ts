@@ -7,6 +7,8 @@ import { historyAt } from './history.ts'
 import { testSummary } from './results.ts'
 import { firstPass } from './test-ranking.ts'
 
+import type { TestRun } from './results.ts'
+
 export type SelectionStrategy = 'focused' | 'ranked'
 type SelectionReview = { id: string, path: string, verdict: 'relevant' | 'irrelevant' }
 type AuditRow = { id: string, selected: string[], hits: string[], missed: string[], reasons: Record<string, string[]> }
@@ -51,11 +53,11 @@ export function selectionAudit (rows: AuditRow[], reviews: SelectionReview[] = [
         pending.delete(key)
       }
       for (const reason of reasons[path]) {
-        if (!byReason.has(reason)) byReason.set(reason, { reason, selected: 0, unmatched: 0, confirmedFalsePositives: 0 })
-        const row = byReason.get(reason)
+        const row = byReason.get(reason) ?? { reason, selected: 0, unmatched: 0, confirmedFalsePositives: 0 }
         row.selected++
         if (!hit) row.unmatched++
         if (verdict === 'irrelevant') row.confirmedFalsePositives++
+        byReason.set(reason, row)
       }
     }
   }
@@ -82,9 +84,11 @@ export function recall ({ limit = 5, sample = 'cases', strategy = 'focused', rev
   const { cases, unavailable } = caseCheck({})
   const missing = new Map<string, string[]>()
   const holdout = ['holdout', 'validation'].includes(sample) ? holdoutCases(cases, sample, missing) : null
-  const cohort: ReplayCase[] = holdout ? holdout.rows : sample === 'recent' ? recentCases(cases, undefined, missing) : cases.map(({ id, origins, existing, added }) => ({
-    id, base: origins[0].base, source: replayCases.find(item => item.id === id).source, existing, added
-  }))
+  const cohort: ReplayCase[] = holdout ? holdout.rows : sample === 'recent' ? recentCases(cases, undefined, missing) : cases.map(({ id, origins, existing, added }) => {
+    const replay = replayCases.find(item => item.id === id)
+    assert.ok(replay, 'Missing replay case')
+    return { id, base: origins[0].base, source: replay.source, existing, added }
+  })
   const rows = cohort.map(({ id, base, source, existing, added }) => {
     const { tests, recommendations, shallow } = historyAt({ files: source }, base, { recommend: true })
     const baseline = tests.slice(0, limit).map(item => item.path)
@@ -179,16 +183,19 @@ export function testBudget ({ seconds, tests }: { seconds: number, tests: Budget
   return { selected, remaining, overflow, unknown, requiredGaps: [...overflow, ...unknown].filter(item => item.required).map(item => item.id) }
 }
 
-export function stability ({ runs }: any) {
+type RunContext = { revision: string, environment: string, runner: TestRun['runner'], test: string, target: string }
+
+export function stability ({ runs }: { runs: (RunContext & TestRun)[] }) {
   assert.ok(Array.isArray(runs))
-  const groups = new Map()
+  const groups = new Map<string, RunContext & { statuses: string[] }>()
   for (const run of runs) {
     const { revision, environment, runner, test, target } = run
     const context = { revision, environment, runner, test, target }
     assert.ok(Object.values(context).every(text))
     const key = JSON.stringify(context)
-    if (!groups.has(key)) groups.set(key, { ...context, statuses: [] })
-    groups.get(key).statuses.push(testSummary(run).status)
+    const group = groups.get(key) ?? { ...context, statuses: [] }
+    group.statuses.push(testSummary(run).status)
+    groups.set(key, group)
   }
   return [...groups.values()].map(row => {
     const observed = new Set(row.statuses)
@@ -198,12 +205,15 @@ export function stability ({ runs }: any) {
   })
 }
 
-export function loadedArtifacts ({ loads }: any) {
+type ArtifactLoad = { entry: string, consumer: string }
+type ArtifactOutput = { path: string, status: string, newer?: string }
+
+export function loadedArtifacts ({ loads }: { loads: ArtifactLoad[] }) {
   assert.ok(Array.isArray(loads))
   return matchArtifacts(loads, artifacts().outputs)
 }
 
-export function matchArtifacts (loads, outputs) {
+export function matchArtifacts (loads: ArtifactLoad[], outputs: ArtifactOutput[]) {
   return loads.map(({ entry, consumer }) => {
     assert.ok(text(consumer) && text(entry))
     const output = outputs.find(item => item.path === entry)

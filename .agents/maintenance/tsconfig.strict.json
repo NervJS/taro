@@ -1,0 +1,23 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "strictNullChecks": true,
+    "noImplicitAny": true
+  },
+  "include": [
+    "src/automation-audit.ts",
+    "src/intake.ts",
+    "src/issue-plan.ts",
+    "src/label-policy.ts",
+    "src/release-draft.ts",
+    "src/triage-*.ts",
+    "src/workspace-deps.ts",
+    "tests/automation-audit.test.ts",
+    "tests/issue-plan.test.ts",
+    "tests/label-policy.test.ts",
+    "tests/preview.test.ts",
+    "tests/release-draft.test.ts",
+    "tests/strict.test.ts",
+    "tests/triage-*.test.ts"
+  ]
+}

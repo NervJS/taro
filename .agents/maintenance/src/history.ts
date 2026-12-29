@@ -144,8 +144,9 @@ function relatedTests (candidates: Candidate[], base: string, files: string[] | 
         const [file, name] = entry.split('\0')
         if (!name) continue
         const path = file.replace(/^[a-f0-9]{40,64}:/, '')
-        if (!symbols.has(path)) symbols.set(path, new Set())
-        symbols.get(path).add(name)
+        const references = symbols.get(path)
+        if (references) references.add(name)
+        else symbols.set(path, new Set([name]))
       }
     }
   }
@@ -242,8 +243,9 @@ export function rankTests (revisions: string[], patches: string, current: Set<st
     for (const raw of paths) {
       const path = raw.replace(/^\n/, '')
       if (!current.has(path) || !testFile.test(path)) continue
-      if (!tests.has(path)) tests.set(path, [])
-      tests.get(path).push(revision)
+      const matches = tests.get(path)
+      if (matches) matches.push(revision)
+      else tests.set(path, [revision])
     }
   }
   return [...tests].map(([path, revisions]) => ({ path, revisions })).sort((a, b) =>

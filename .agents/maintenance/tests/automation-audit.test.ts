@@ -3,32 +3,38 @@ import { test } from 'node:test'
 
 import { automationAudit } from '../src/automation-audit.ts'
 
+import type { Workflow } from '../src/automation-audit.ts'
+
 const checkout = { uses: 'actions/checkout@v5', with: { 'persist-credentials': false } }
 const permissions = { contents: 'read', issues: 'write' }
 const templates = ['bug_report.yml', 'feature_request.yml']
 const platforms = ['ASCF 元服务', '支付宝 IOT 小程序']
 const form = { body: [{ id: 'platform', attributes: { options: platforms.map(label => ({ label })) } }] }
 
-function fixtures (): Record<string, any> {
+function fixtures () {
+  const triage: Workflow = { permissions, jobs: { triage: { steps: [checkout] } } }
+  const labeler: Workflow = {
+    permissions,
+    jobs: { label: { strategy: { matrix: { template: templates } }, steps: [checkout] } }
+  }
+  const review: Workflow = {
+    permissions: { contents: 'read' },
+    jobs: { review: { steps: [{ run: 'echo ok', env: { DETAILS: 'toJson(github.event.issue)' } }] } }
+  }
+  const label: { name?: string, keys: string[] } = { name: 'target', keys: platforms }
   return {
-    'workflows/issue-triage.yml': { permissions, jobs: { triage: { steps: [checkout] } } },
-    'workflows/issue-labeler.yml': {
-      permissions,
-      jobs: { label: { strategy: { matrix: { template: templates } }, steps: [checkout] } }
-    },
-    'workflows/auto-review.yml': {
-      permissions: { contents: 'read' },
-      jobs: { review: { steps: [{ run: 'echo ok', env: { DETAILS: 'toJson(github.event.issue)' } }] } }
-    },
+    'workflows/issue-triage.yml': triage,
+    'workflows/issue-labeler.yml': labeler,
+    'workflows/auto-review.yml': review,
     'advanced-issue-labeler.yml': {
-      policy: [{ template: templates, section: [{ id: ['platform'], label: [{ name: 'target', keys: platforms }] }] }]
+      policy: [{ template: templates, section: [{ id: ['platform'], label: [label] }] }]
     },
     'ISSUE_TEMPLATE/bug_report.yml': form,
     'ISSUE_TEMPLATE/feature_request.yml': form
   }
 }
 
-const inspect = files => automationAudit(file => JSON.stringify(files[file]))
+const inspect = (files: Record<string, unknown>) => automationAudit(file => JSON.stringify(files[file]))
 
 test('explicit permissions, private checkout and matching policies need no suggestions', () => {
   const files = fixtures()
@@ -58,6 +64,7 @@ test('model defaults, inherited permissions and stored credentials surface witho
 test('an existing feature policy needs an active route and each form needs matching platform keys', () => {
   const files = fixtures()
   const label = files['workflows/issue-labeler.yml'].jobs.label
+  assert.ok(label.strategy?.matrix)
   label.strategy.matrix.template = [templates[0]]
   label.permissions = { issues: 'write' }
   files['advanced-issue-labeler.yml'].policy[0].section[0].label[0].keys = [platforms[0]]

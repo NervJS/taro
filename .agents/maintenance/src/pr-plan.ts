@@ -12,16 +12,8 @@ import { owner } from './test-ranking.ts'
 import { loadPicomatch } from './workspace-deps.ts'
 
 import type { SelectionCheck } from './coverage.ts'
+import type { EvidenceRecord } from './intake.ts'
 
-// Incomplete evidence is valid input. The report lists the fields still needed.
-type EvidenceFields = {
-  case?: string
-  command?: string
-  environment?: string
-  assertion?: string
-  control?: string
-}
-type EvidenceRun = EvidenceFields & { revision?: string, status?: string, observed?: string }
 type PullRequest = {
   number: number
   title: string
@@ -31,7 +23,7 @@ type PullRequest = {
   body?: string
   author?: string
   renames?: { from: string, to: string }[]
-  evidence?: EvidenceFields & { before?: EvidenceRun, after?: EvidenceRun }
+  evidence?: EvidenceRecord
 }
 type Contribution = { author: string, files: string[] }
 
@@ -67,7 +59,7 @@ const handle = /^@[a-z\d][a-z\d-]{0,38}(?:\/[a-z\d][a-z\d-]{0,79})?$/i
 const safePath = (path: string) => typeof path === 'string' && path.length < 1024 &&
   /^[\p{L}\p{N}_./ -]+$/u.test(path) && path.split('/').every(part => part.trim() && part !== '.' && part !== '..')
 
-function localOwners (): string | undefined {
+function localOwners (): string | null {
   for (const name of ['.github/CODEOWNERS', 'CODEOWNERS', 'docs/CODEOWNERS']) {
     const path = join(root, name)
     const stat = lstatSync(path, { throwIfNoEntry: false })
@@ -75,6 +67,7 @@ function localOwners (): string | undefined {
     assert.ok(stat.isFile() && stat.size <= 3 * 1024 * 1024 && realpathSync(path) === path, 'Invalid local CODEOWNERS')
     return readFileSync(path, 'utf8')
   }
+  return null
 }
 
 // Support common positive globs only. A later matching rule may clear all owners.
@@ -98,8 +91,11 @@ function reviewers (files: string[], rules: string, contributions: Contribution[
   const touched = new Set(files)
   function candidate (name: string) {
     const key = name.toLowerCase()
-    if (!scores.has(key)) scores.set(key, { owned: 0, paths: new Set() })
-    return scores.get(key)
+    const score = scores.get(key)
+    if (score) return score
+    const initial = { owned: 0, paths: new Set<string>() }
+    scores.set(key, initial)
+    return initial
   }
   for (const names of ownersByPath(files, rules).values()) {
     for (const name of new Set(names.map(name => name.toLowerCase()))) candidate(name).owned++
@@ -166,7 +162,7 @@ export function prPlan (
   const high = reasons.length > 0
   if (!high && production) reasons.push('production-change')
   const tested = new Set(current.filter(path => testFile.test(path)).map(owner))
-  const untested = [...new Set(sources.map(owner).filter(name => name && !tested.has(name)))]
+  const untested = [...new Set(sources.map(owner).filter((name): name is string => name !== undefined && !tested.has(name)))]
   if (sources.length && (!tested.size || untested.length)) reasons.push('no-test-change')
   if (evidence ? !evidence.complete : production && /^fix[( :!]/i.test(pr.title.trim())) reasons.push('missing-evidence')
   if (missing.length) reasons.push('incomplete-description')

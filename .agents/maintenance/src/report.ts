@@ -229,7 +229,7 @@ function legacy (mode: string, file?: string, revision?: string) {
   const definition = reports[mode]
   const [kind] = definition
   let input: unknown
-  if (kind !== 'none') {
+  if (file) {
     const raw = readFileSync(file === '-' ? 0 : file, 'utf8')
     if (kind === 'paths') input = raw.split(raw.includes('\0') ? '\0' : /\r?\n/).filter(Boolean)
     else input = kind === 'json' ? parse(raw) : raw

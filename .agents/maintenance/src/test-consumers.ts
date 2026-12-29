@@ -144,7 +144,7 @@ function callbackChecks (calls, source, changed, grep) {
 // Tests often call a public API via a namespace or named import. For a shared index file,
 // find sibling implementations that import it and export a called name.
 // The relationship is at module level, without claiming a call graph.
-export function consumerCalls (source, tests, tracked, grep, companions = []) {
+export function consumerCalls (source, tests, tracked, grep, companions: string[] = []) {
   const matches = new Map()
   if (!/^packages\/[^/]+\/src\/.+\/[^/]+\.[cm]?[jt]sx?$/.test(source)) return matches
   const index = posix.parse(source).name === 'index'

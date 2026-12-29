@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { measure } from '../../skills/taro-performance/scripts/measure-vitest.ts'
 import { overloadConflict } from '../src/api.ts'
 import { caseCheck, holdoutCases, recentCases } from '../src/benchmark.ts'
-import { apiKnowledge, selectTests } from '../src/coverage.ts'
+import { apiKnowledge, scheduleChecks, selectTests } from '../src/coverage.ts'
 import { replayCases } from '../src/evaluation.ts'
 import { deviceEvidence, nativeTrace } from '../src/native-trace.ts'
 import { matchArtifacts, recall, selectionAudit, stability, testBudget } from '../src/selection.ts'
@@ -17,6 +17,7 @@ test('every consumer suite including deferred checks has a finite path from a ch
   const suites = [...selected, ...deferred].filter(item => item.reasons.includes('consumer'))
   assert.ok(suites.length)
   for (const suite of suites) {
+    assert.ok(suite.chains?.length)
     for (const chain of suite.chains) {
       assert.equal(chain[0], '@tarojs/shared')
       assert.equal(chain.length, new Set(chain).size)
@@ -57,6 +58,17 @@ test('budget preserves mandatory priority and reports both kinds of uncovered te
   assert.deepEqual(result.unknown, [tests[3]])
 })
 
+test('budget alternatives skip unknown durations and keep the first equally cheap importer', () => {
+  const files = ['packages/app/src/navigation.ts']
+  const paths = ['slow', 'unknown', 'first', 'second'].map(name => 'packages/app/tests/' + name + '.spec.ts')
+  const rows = paths.map(path => ({ path, imports: files, reasons: ['direct-import'], fixes: 0 }))
+  const checks = rows.map(row => ({ kind: 'file' as const, value: row.path, reasons: row.reasons }))
+  const durations = { [paths[0]]: 1, [paths[1]]: null, [paths[2]]: 0, [paths[3]]: 0 }
+  const plan = scheduleChecks(checks, files, rows, 'focused', 4, { seconds: 0, durations })
+  assert.deepEqual(plan.selected, [checks[2]])
+  assert.deepEqual(plan.timing?.alternatives, [{ original: paths[0], alternative: paths[2], sources: files, seconds: 0 }])
+})
+
 test('group comparable repeat runs and expose stale consumer entries', () => {
   const data = {
     success: true,
@@ -69,7 +81,7 @@ test('group comparable repeat runs and expose stale consumer entries', () => {
     testResults: [{ status: 'passed', assertionResults: [{ status: 'passed' }] }]
   }
   const runs = [1, 1, 1, 0, 1, 0, 1].map((exitCode, i) => ({
-    data, exitCode, revision: 'abc', test: 'mini', environment: String(Math.floor(i / 3)), target: 'weapp', runner: 'jest'
+    data, exitCode, revision: 'abc', test: 'mini', environment: String(Math.floor(i / 3)), target: 'weapp', runner: 'jest' as const
   }))
   assert.deepEqual(stability({ runs }).map(row => row.status), ['stable-failure', 'intermittent', 'inconclusive'])
   const entry = 'packages/shared/dist/index.cjs.js'
@@ -88,14 +100,14 @@ test('native examples have live source anchors without implying host support', (
     const rows = trace.entries.filter(row => row.target === target && row.kind !== 'untraced')
     const expected = ['weapp', 'alipay'].includes(target) ? ['excluded', 'forward', 'override'] : ['bridge', 'implementation', 'stub']
     assert.deepEqual(rows.map(row => row.kind).sort(), expected)
-    for (const row of rows) assert.ok(row.locations.every(file => /:\d+$/.test(file)))
+    for (const row of rows) assert.ok(row.locations.every((file: string | null) => file && /:\d+$/.test(file)))
   }
 })
 
 test('API knowledge carries the reviewed platform evidence without a device claim', () => {
   const { entries, runtimeVerified } = apiKnowledge({ apis: ['login', 'getStorage'], targets: ['alipay', 'harmony', 'rn'] })
   assert.equal(runtimeVerified, false)
-  assert.equal(entries.find(row => row.name === 'login' && row.target === 'alipay').native, 'override')
+  assert.equal(entries.find(row => row.name === 'login' && row.target === 'alipay')?.native, 'override')
   assert.equal(entries.filter(row => row.implementation === 'bridge').length, 2)
 })
 
@@ -140,11 +152,12 @@ test('missing recent blobs stay visible and their sources cannot enter a frozen 
   const missing = 'a'.repeat(40)
   const base = 'b'.repeat(40)
   const healthy = 'c'.repeat(40)
-  const entry = id => '\0' + id + ' ' + base + ' fix: sample\0\nM\0packages/app/src/a.ts\0M\0packages/app/tests/a.spec.ts\0'
+  const entry = (id: string) => '\0' + id + ' ' + base + ' fix: sample\0\nM\0packages/app/src/a.ts\0M\0packages/app/tests/a.spec.ts\0'
   let recent = entry(missing) + entry(healthy)
   const error = Object.assign(new Error('git diff failed'), { status: 128, stderr: 'fatal: unable to read abc123' })
-  const mock = t.mock.method(childProcess, 'execFileSync', (_, args) => {
+  const mock = t.mock.method(childProcess, 'execFileSync', (_: string, args: string[]) => {
     const revision = args.at(-2)
+    assert.ok(revision)
     switch (args[1]) {
       case 'rev-list': return base // No curated history.
       case 'log': return revision === 'HEAD' ? recent : entry(revision)
@@ -173,7 +186,7 @@ test('missing recent blobs stay visible and their sources cannot enter a frozen 
 })
 
 test('proxy misses require explicit review and unlabelled cases cannot create false positives', () => {
-  const rows = [
+  const rows: Parameters<typeof selectionAudit>[0] = [
     { id: 'one', selected: ['a', 'b', 'c'], hits: ['a'], missed: [], reasons: { a: ['name'], b: ['name', 'history'], c: ['name'] } },
     { id: 'two', selected: ['c'], hits: [], missed: [], reasons: { c: ['name'] } }
   ]
@@ -193,7 +206,7 @@ test('proxy misses require explicit review and unlabelled cases cannot create fa
 })
 
 const file = 'packages/taro-runtime/tests/class.spec.ts'
-function result (seconds, path = file) {
+function result (seconds: number, path = file) {
   return {
     seconds,
     data: {
@@ -215,19 +228,23 @@ function result (seconds, path = file) {
 
 test('measured durations omit warmup and feed the test budget unchanged', () => {
   const values = [30, 3, 1, 2]
-  const { rows, durations } = measure([file], () => result(values.shift()))
+  let sample = 0
+  const { rows, durations } = measure([file], () => result(values[sample++]))
   assert.deepEqual(rows[0].samples, [3, 1, 2])
   assert.equal(rows[0].warmup, 30)
   assert.deepEqual(durations, { [file]: 2 })
   const plan = selectTests({ files: [file], budget: { seconds: 2, durations } })
-  assert.equal(plan.timing.remaining, 0)
+  assert.equal(plan.timing?.remaining, 0)
   assert.equal(plan.selected[0].value, file)
 })
 
 test('timing rejects invalid paths before launch and rejects failed or mismatched samples', () => {
   let calls = 0
   for (const files of [[file, '--help'], [file, file], ['packages/taro-runtime/../tests/x.spec.ts']]) {
-    assert.throws(() => measure(files, (() => { calls++ }) as any))
+    assert.throws(() => measure(files, () => {
+      calls++
+      return result(1)
+    }))
   }
   assert.equal(calls, 0)
   assert.throws(() => measure([file], () => result(1, 'other.spec.ts')))

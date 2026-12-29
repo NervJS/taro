@@ -14,7 +14,7 @@ export type TestRecommendation = HistoricalTest & {
 }
 export type RankedCheck = Pick<TestRecommendation, 'path' | 'imports' | 'reasons' | 'fixes'> & Partial<TestRecommendation>
 type PriorTest = HistoricalTest & { paired?: boolean, correlated?: boolean }
-type SymbolHints = { has (path: string): boolean, get? (path: string): Iterable<string> }
+type SymbolHints = { has (path: string): boolean, get? (path: string): Iterable<string> | undefined }
 type WorkspaceLink = { reason: string, via: string[], additional?: string[][] }
 type Usage = { count?: number, calls?: Iterable<string>, usedTask?: boolean }
 

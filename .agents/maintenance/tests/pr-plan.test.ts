@@ -95,6 +95,7 @@ test('both sides of a rename guide review, only the current test is suggested', 
     { handle: '@contributor', owned: 0, contributed: 2 }
   ])
   assert.ok(result.missing.includes('验证命令'))
+  assert.ok(result.evidence)
   assert.equal(result.evidence.complete, true)
   assert.ok(!result.risk.reasons.includes('missing-evidence'))
   assert.ok(result.tests.selected.some(row => row.value === suite))
@@ -133,7 +134,7 @@ test('documentation stays low risk and an ownerless rule clears earlier matches'
 
 test('plain directory rules cover descendants and respect anchored path boundaries', () => {
   const files = ['docs', 'docs/deep/guide.md', 'docs-other/file.md', 'other/docs/guide.md']
-  const reviewers = rule => prPlan({ pr: { ...pr, files } }, '* @all\n' + rule).reviewers
+  const reviewers = (rule: string) => prPlan({ pr: { ...pr, files } }, '* @all\n' + rule).reviewers
   const fallback = { handle: '@all', owned: 2, contributed: 0 }
   assert.deepEqual(reviewers('/docs @team'), [fallback, { handle: '@team', owned: 2, contributed: 0 }])
   assert.deepEqual(reviewers('/docs'), [fallback])
@@ -157,6 +158,7 @@ test('tests from another package and partial evidence keep the gaps visible', ()
   assert.deepEqual(report.untested, ['packages/taro/'])
   assert.ok(report.risk.reasons.includes('no-test-change'))
   assert.ok(report.risk.reasons.includes('missing-evidence'))
+  assert.ok(report.evidence)
   assert.ok(report.evidence.gaps.includes('before.revision'))
   assert.doesNotMatch(JSON.stringify(report), /private/)
 })

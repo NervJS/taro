@@ -81,16 +81,20 @@ function withinBudget (candidates: SelectionCheck[], options: SelectionCheck[], 
     if (row.kind !== 'file' || required(row) || selected.includes(row)) continue
     const sources = imports.get(row.value) ?? []
     if (sources.every(source => covered.has(source))) continue
-    const related = options.filter(option => !selected.includes(option) &&
-      sources.every(source => imports.get(option.value)?.includes(source)) && duration(option) != null)
-    if (!related.length) continue
-    const [best] = related.sort((a, b) => duration(a) - duration(b))
-    const extra = testBudget({ seconds: remaining, tests: [{ id: best.value, required: false, seconds: duration(best) }] })
+    let best: { check: SelectionCheck, imports: string[], seconds: number } | undefined
+    for (const check of options) {
+      const dependencies = imports.get(check.value)
+      if (!dependencies || selected.includes(check) || !sources.every(source => dependencies.includes(source))) continue
+      const seconds = duration(check)
+      if (seconds != null && (!best || seconds < best.seconds)) best = { check, imports: dependencies, seconds }
+    }
+    if (!best) continue
+    const extra = testBudget({ seconds: remaining, tests: [{ id: best.check.value, required: false, seconds: best.seconds }] })
     if (!extra.selected.length) continue
-    selected.push(best)
-    for (const source of imports.get(best.value)) covered.add(source)
+    selected.push(best.check)
+    for (const source of best.imports) covered.add(source)
     remaining = extra.remaining
-    alternatives.push({ original: row.value, alternative: best.value, sources, seconds: duration(best) })
+    alternatives.push({ original: row.value, alternative: best.check.value, sources, seconds: best.seconds })
   }
   return { selected, timing: { seconds, estimatedSeconds: seconds - remaining, remaining, overflow, unknown, alternatives } }
 }
@@ -134,7 +138,7 @@ export function selectTests ({
   assert.ok(Array.isArray(files) && files.length && Number.isInteger(limit) && limit > 0 && limit <= 50)
   const failed = failure ? failures(failure) : null
   const frames = failed?.failures ?? []
-  const failurePaths: string[] = frames.flatMap(row => [row.location?.file, row.testFile]).filter(Boolean)
+  const failurePaths = frames.flatMap(row => [row.location?.file, row.testFile]).filter((path): path is string => !!path)
   const history = historyAt({ files }, 'HEAD', { recommend: true, failurePaths })
   const paths = [...new Set([...files, ...failurePaths])]
   const plan = validationPlan(paths)
@@ -142,10 +146,10 @@ export function selectTests ({
   const checks = new Map<string, SelectionCheck>()
   function add (kind: SelectionCheck['kind'], value: string, reason: string) {
     const key = JSON.stringify([kind, value])
-    if (!checks.has(key)) checks.set(key, { kind, value, reasons: [] })
-    const { reasons } = checks.get(key)
-    if (!reasons.includes(reason)) reasons.push(reason)
-    return checks.get(key)
+    const check: SelectionCheck = checks.get(key) ?? { kind, value, reasons: [] }
+    if (!check.reasons.includes(reason)) check.reasons.push(reason)
+    checks.set(key, check)
+    return check
   }
   for (const file of failed?.failedFiles ?? []) add('file', file, 'failed-suite')
   for (const path of files) if (testFile.test(path)) add('file', path, 'changed-test')
@@ -159,20 +163,19 @@ export function selectTests ({
   }
   for (const command of plan.packageSuites) add('suite', command, 'owner')
   for (const command of plan.downstream.packageSuites) add('suite', command, 'direct')
-  for (const command of impact.packageSuites) add('suite', command, 'consumer')
   const chains = new Map<string, string[]>()
   for (const consumer of impact.consumers) {
     const chain = [...(chains.get(consumer.via) ?? [consumer.via]), consumer.name]
     chains.set(consumer.name, chain)
     for (const command of consumerSuites([consumer])) {
-      const suite = checks.get(JSON.stringify(['suite', command]))
+      const suite = add('suite', command, 'consumer')
       suite.chains ??= []
       suite.chains.push(chain)
     }
   }
   const pages: PageResult | null = project ? graphReport(project) : null
   if (pages?.status === 'found') {
-    if (project.route) add('page', pages.selected, 'changed-page')
+    if (project?.route) add('page', pages.selected, 'changed-page')
     for (const page of pages.relatedPages.items) add('page', page.route, 'component-use')
   }
   return {
@@ -193,8 +196,12 @@ type ApiDeclaration = { at: string, supported: string[] }
 export function apiKnowledge ({ apis, targets = ['h5', 'weapp'] }: { apis: string[], targets?: string[] }) {
   const tracked = trackedSources()
   const { profiles } = platformReport()
-  assert.ok(Array.isArray(targets) && targets.length && new Set(targets).size === targets.length &&
-    targets.every(name => profiles.some(profile => profile.target === name)), 'Unknown or repeated platform')
+  assert.ok(Array.isArray(targets) && targets.length && new Set(targets).size === targets.length, 'Unknown or repeated platform')
+  const selectedProfiles = targets.map(target => {
+    const profile = profiles.find(profile => profile.target === target)
+    assert.ok(profile, 'Unknown or repeated platform')
+    return profile
+  })
   const { rows, weappSources } = apiReport({ apis })
   const traces = nativeTrace({
     apis: rows.map(row => row.name),
@@ -203,7 +210,7 @@ export function apiKnowledge ({ apis, targets = ['h5', 'weapp'] }: { apis: strin
   })
   const entries = []
   for (const { name, declarations, h5, weapp, review } of rows) {
-    for (const target of targets) {
+    for (const { target, gaps } of selectedProfiles) {
       const claimed: boolean = declarations.some((item: ApiDeclaration) => item.supported.includes(target))
       const locations: string[] = declarations.map((item: ApiDeclaration) => item.at)
       let implementation = 'untraced'
@@ -221,7 +228,6 @@ export function apiKnowledge ({ apis, targets = ['h5', 'weapp'] }: { apis: strin
       }
       const files = locations.map(path => path.replace(/:\d+$/, ''))
       const related = replayCases.filter(item => item.source.some(file => files.includes(file)))
-      const gaps = profiles.find(profile => profile.target === target).gaps
       const next = implementation === 'stub' ? 'check-failure-and-fallback'
         : ['untraced', 'excluded', 'unresolved'].includes(implementation) ? 'trace-adapter'
           : gaps ? 'check-build-inputs' : 'exercise-host-and-control'

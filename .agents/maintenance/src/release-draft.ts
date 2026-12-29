@@ -24,19 +24,23 @@ const kinds = new Map<string, Section>([
 ])
 
 // Keep summaries on one plain-text line. Only this module may create Markdown links.
-function plain (value: string) {
+function plain (value: unknown): value is string {
   return typeof value === 'string' && value.length <= 240 &&
     /^[\p{L}\p{N}][\p{L}\p{N} ,:()，。：、（）!?！？+.-]*$/u.test(value) && !/\.\p{L}/u.test(value)
 }
 
-function classify ({ title, labels = [], migration }: PullRequest) {
+function classify ({ title, labels = [], migration }: PullRequest): { reason: string } | { section: Section, text: string } {
   if (typeof title !== 'string' || title.length > 300) return { reason: 'title' }
   const commit = /^([a-z]+)(?:\(([^()]+)\))?(!)?: +(.+)$/i.exec(title)
   const type = commit?.[1].toLowerCase()
   const scope = commit?.[2]
   const signals = new Set([type, ...labels.map(label => label.trim().toLowerCase())])
   if (signals.has('revert') || /^revert\b/i.test(title)) return { reason: 'unresolved-revert' }
-  const groups = new Set([...signals].map(signal => kinds.get(signal)).filter(Boolean))
+  const groups = new Set<Section>()
+  for (const signal of signals) {
+    const group = signal && kinds.get(signal)
+    if (group) groups.add(group)
+  }
   const breaking = commit?.[3] || groups.has('Breaking changes')
   if (type && /^(chore|ci|build|test|docs|style|refactor)$/.test(type) && !breaking) {
     return { reason: groups.size ? 'classification' : 'internal' }
@@ -93,12 +97,14 @@ export function releaseDraft ({ branch, previous, candidate, prs }: Range) {
       excluded.push({ number, reason: reverts ? 'revert' : 'reverted' })
       continue
     }
-    const { section, text, reason } = classify(pr)
-    if (reason) {
+    const classification = classify(pr)
+    if ('reason' in classification) {
+      const { reason } = classification
       const findings = reason === 'internal' ? excluded : review
       findings.push({ number, reason })
       continue
     }
+    const { section, text } = classification
     const key = backportOf ?? number
     const prior = changes.get(key)
     if (!prior) changes.set(key, { section, text, numbers: [number] })
@@ -107,8 +113,9 @@ export function releaseDraft ({ branch, previous, candidate, prs }: Range) {
       prior.numbers.push(number)
     }
   }
-  for (const key of conflicts) {
-    for (const number of changes.get(key).numbers) review.push({ number, reason: 'check-backport' })
+  for (const [key, change] of changes) {
+    if (!conflicts.has(key)) continue
+    for (const number of change.numbers) review.push({ number, reason: 'check-backport' })
     changes.delete(key)
   }
 

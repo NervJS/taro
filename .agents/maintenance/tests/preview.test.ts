@@ -17,9 +17,9 @@ const candidates = Array.from({ length: 9 }, (_, i) => ({
   repo, number: i + 8, title: 'private-data', type: 'Issue', body: i === 8 ? 'Fixes #42' : ''
 }))
 const snapshot = { repo, issue, candidates }
-const request = (report, input) => ({ version: 1, dryRun: true, report, input })
+const request = (report: string, input: unknown) => ({ version: 1, dryRun: true, report, input })
 
-function run (args, data, status = 0) {
+function run (args: string[], data: unknown, status = 0) {
   const child = spawnSync(process.execPath, ['.agents/maintenance/src/report.ts', ...args], {
     cwd: root,
     input: JSON.stringify(data),

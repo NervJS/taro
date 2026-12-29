@@ -37,9 +37,16 @@ function compile (source: string) {
     policies.set(template, groups)
   }
 
+  const groupsFor = (template: string | null) => template === null ? undefined : policies.get(template)
+
   function unmapped (template: string | null, values: string[]) {
-    const keys = new Set(policies.get(template)?.get('platform')?.flatMap(row => row.keys))
-    return [...new Set(values.filter(value => targets.has(value) && !keys.has(value)).map(value => targets.get(value)))]
+    const keys = new Set(groupsFor(template)?.get('platform')?.flatMap(row => row.keys))
+    const missing = new Set<string>()
+    for (const value of values) {
+      const target = targets.get(value)
+      if (target !== undefined && !keys.has(value)) missing.add(target)
+    }
+    return [...missing]
   }
 
   function plan (fields: Fields, labels: string[]) {
@@ -49,7 +56,7 @@ function compile (source: string) {
     const conflicts = new Set<string>()
     const platforms = new Set<string>()
     if (kind === 'conflict') conflicts.add('type')
-    for (const [key, group] of policies.get(template) ?? []) {
+    for (const [key, group] of groupsFor(template) ?? []) {
       if (!Object.hasOwn(fields, key)) continue
       for (const { name, keys } of group) {
         if (typeof name !== 'string' || !fields[key].some(value => keys.includes(value))) continue

@@ -607,7 +607,7 @@ export function coldEvidence (sources, tests, grep, covered?: any) {
 
 // A public method may be constructed by getFooBar in one implementation
 // and defined as fooBar in another. Require a named suite and a call in it.
-export function apiTests (sources, tests, grep, ranked = []) {
+export function apiTests (sources, tests, grep, ranked: { reasons: string[] }[] = []) {
   // A broad patch can fill the list with unrelated suites. Give an actual
   // caller a remaining slot when co-change is the only evidence.
   if (ranked.length > 1 && (ranked.length >= 5 ||

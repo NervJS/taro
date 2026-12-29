@@ -18,16 +18,22 @@ export function issueIntake (input: IssueSnapshot) {
   return { form, matches, related, missingInfo, comment: formatComment({ related, missingInfo }) }
 }
 
+// Incomplete evidence is valid input. The report lists the fields still needed.
+const shared = ['case', 'command', 'environment', 'assertion'] as const
+type EvidenceFields = Partial<Record<typeof shared[number] | 'control', string>>
+type EvidenceRun = EvidenceFields & { revision?: string, status?: string, observed?: string }
+export type EvidenceRecord = EvidenceFields & { before?: EvidenceRun, after?: EvidenceRun }
+
 // Shared case, command and environment identify comparable observations.
-export function evidenceReport (record) {
+export function evidenceReport (record: EvidenceRecord) {
   assert.ok(record && typeof record === 'object' && !Array.isArray(record), 'Expected a regression record')
-  const gaps = []
-  for (const key of ['case', 'command', 'environment', 'assertion', 'control']) {
+  const gaps: string[] = []
+  for (const key of [...shared, 'control'] as const) {
     if (!filled(record[key])) gaps.push(key)
   }
-  for (const [phase, status] of [['before', 'assertion-failed'], ['after', 'passed']]) {
+  for (const [phase, status] of [['before', 'assertion-failed'], ['after', 'passed']] as const) {
     const run = record[phase]
-    for (const key of ['case', 'command', 'environment', 'assertion']) {
+    for (const key of shared) {
       if (run && Object.hasOwn(run, key) && run[key] !== record[key]) gaps.push(phase + '.' + key)
     }
     if (!filled(run?.revision)) gaps.push(phase + '.revision')
@@ -37,7 +43,7 @@ export function evidenceReport (record) {
   }
   const before = record.before?.revision
   const after = record.after?.revision
-  if (filled(before) && filled(after) && before.trim() === after.trim()) {
+  if (filled(before) && filled(after) && before?.trim() === after?.trim()) {
     gaps.push('distinct revisions')
   }
   return { complete: !gaps.length, gaps }
