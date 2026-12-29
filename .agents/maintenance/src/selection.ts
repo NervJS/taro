@@ -163,25 +163,30 @@ export function testBudget ({ seconds, tests }: { seconds: number, tests: Budget
   const overflow: BudgetItem[] = []
   const unknown: BudgetItem[] = []
   const ids = new Set<string>()
-  let remaining = seconds
+  const tolerance = Number.EPSILON * seconds
+  let spent = 0
+  let correction = 0
   for (const item of tests) {
     assert.ok(text(item.id) && !ids.has(item.id) && typeof item.required === 'boolean')
     ids.add(item.id)
   }
   for (const item of [...tests].sort((a, b) => Number(b.required) - Number(a.required))) {
     if (item.seconds == null) unknown.push(item)
+    else if (item.seconds === 0) selected.push(item)
     else {
       assert.ok(Number.isFinite(item.seconds) && item.seconds >= 0)
-      // Avoid a false overflow when subtracting decimal durations such as 0.3 - 0.1.
-      const balance = remaining - item.seconds
-      if (balance < -Number.EPSILON * Math.max(remaining, item.seconds) * 4) overflow.push(item)
+      // Compensate for rounding across accepted checks and compare at the original budget's scale.
+      const adjusted = item.seconds - correction
+      const next = spent + adjusted
+      if (spent === seconds || next - seconds > tolerance) overflow.push(item)
       else {
         selected.push(item)
-        remaining = Math.max(0, balance)
+        correction = (next - spent) - adjusted
+        spent = Math.min(seconds, next)
       }
     }
   }
-  return { selected, remaining, overflow, unknown, requiredGaps: [...overflow, ...unknown].filter(item => item.required).map(item => item.id) }
+  return { selected, remaining: seconds - spent, overflow, unknown, requiredGaps: [...overflow, ...unknown].filter(item => item.required).map(item => item.id) }
 }
 
 type RunContext = { revision: string, environment: string, runner: TestRun['runner'], test: string, target: string }

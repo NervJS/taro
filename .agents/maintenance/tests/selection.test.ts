@@ -131,6 +131,23 @@ test('fractional durations fit the exact budget without admitting a real overrun
   assert.deepEqual(testBudget({ tests, seconds: 0.29999 }).overflow, [tests[1]])
 })
 
+test('small required checks fit after larger or repeated decimal durations', () => {
+  for (const { seconds, durations } of [
+    { seconds: 1.13, durations: [1.12, 0.01] },
+    { seconds: 0.06, durations: Array<number>(6).fill(0.01) },
+    { seconds: 10, durations: Array<number>(1000).fill(0.01) },
+    { seconds: 1, durations: [1 - Number.EPSILON, Number.EPSILON] }
+  ]) {
+    const tests = durations.map((seconds, i) => ({ id: String(i), required: true, seconds }))
+    const extra = { id: 'extra', required: true, seconds: Number.EPSILON }
+    const free = { id: 'free', required: true, seconds: 0 }
+    const result = testBudget({ seconds, tests: [...tests, extra, free] })
+    assert.deepEqual(result.requiredGaps, ['extra'])
+    assert.equal(result.remaining, 0)
+    assert.ok(testBudget({ seconds: seconds - 0.0001, tests }).overflow.length)
+  }
+})
+
 test('the frozen selection holdout excludes tuning sources and patches, including backports', () => {
   const { cases } = caseCheck({})
   const patches = new Set(cases.map(row => row.patchId))

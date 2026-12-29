@@ -246,6 +246,8 @@ export function checkpoint (action: string, input: unknown, { directory, revisio
       const state: unknown = JSON.parse(readFileSync(path, 'utf8'))
       sequence++
       assert.ok(isSnapshot(state) && name === sequence + '.json', 'Invalid checkpoint sequence')
+      // File numbers are shared by all runs, but each run starts at version 1.
+      assert.equal(state.version, (runs.get(state.id)?.version ?? 0) + 1, 'Invalid checkpoint version in ' + name)
       runs.set(state.id, state)
     }
   }

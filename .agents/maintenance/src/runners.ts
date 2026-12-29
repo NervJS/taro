@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { isDeepStrictEqual } from 'node:util'
+import { isDeepStrictEqual, stripVTControlCharacters } from 'node:util'
 
 import { comparisonCells } from './compatibility.ts'
 
@@ -78,8 +78,9 @@ export function runnerReport (input: Log | { runs: Run<unknown>[] }) {
   const { revision, log, environment } = input
   const groups = new Map<string, Run[]>()
   const modules = new Map<string, string>()
-  for (const line of log.split(/\r?\n/)) {
-    if (!line.startsWith('LOADED ')) continue
+  for (const raw of stripVTControlCharacters(log).split(/\r?\n/)) {
+    const line = raw.trim()
+    if (!/^LOADED\s/.test(line)) continue
     const [, target, framework, runner, name, ...extra] = line.split(/\s+/)
     const key = [target, framework, runner].join(' ')
     assert.ok(!extra.length && text(name) && /^(?:@[\w.-]+\/)?[\w.-]+$/.test(name) && !modules.has(key), 'Invalid loaded runner')

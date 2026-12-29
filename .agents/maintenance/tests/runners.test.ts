@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { runnerReport } from '../src/runners.ts'
+import { runnerMatrix, runnerReport } from '../src/runners.ts'
 
 const context = {
   fixture: 'tests/__tests__/fixtures/react',
@@ -67,6 +67,18 @@ test('compare-mini keeps target and framework boundaries, skips, failures and ab
   assert.ok(!JSON.stringify(results).includes('private path'))
   assert.throws(() => runnerReport({ ...input, log: log + '\nPASS qq react vite' }), /Repeated/)
   assert.throws(() => runnerReport({ ...input, revision: '' }), /SHA/)
+})
+
+test('colored and indented LOADED lines preserve module changes across passing builds', () => {
+  const passes = runs.map(({ runner }) => 'PASS weapp react ' + runner).join('\n')
+  const { revision, environment } = context
+  const baseline = { revision, environment, log: '\x1b[32mLOADED weapp react vite custom\x1b[0m\n' + passes }
+  const candidate = { revision: 'b123456', environment, log: '  LOADED weapp react vite custom  \n' + passes }
+  assert.equal(runnerMatrix({ baseline, candidate }).unchanged, true)
+  candidate.log = candidate.log.replace('custom', '@tarojs/vite-runner')
+  const result = runnerMatrix({ baseline, candidate })
+  assert.equal(result.unchanged, false)
+  assert.deepEqual(result.rows[0].changes, [{ runner: 'vite', kind: 'different-module' }])
 })
 
 test('require named observations for custom checks but accept all six verified build log cells', () => {

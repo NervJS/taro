@@ -53,11 +53,11 @@ function javascript (runner: 'jest' | 'vitest', data: unknown, limit: number) {
   let suiteError = false
   for (const [suite, file] of suites.entries()) {
     if (!['passed', 'failed', 'skipped'].includes(file.status ?? '') && !(runner === 'jest' && file.status === 'focused')) incomplete = true
+    if (file.status === 'skipped' && file.assertionResults.some(item => item.status === 'passed')) incomplete = true
     if (runner === 'jest') {
       // Jest 27 reports an entirely pending file as passed. Newer versions mark it skipped.
       const legacySkipped = file.status === 'passed' && file.assertionResults.length > 0 &&
         file.assertionResults.every(item => item.status === 'pending')
-      if (file.status === 'skipped' && file.assertionResults.some(item => item.status === 'passed')) incomplete = true
       if (file.status === 'skipped' || legacySkipped) pendingSuites++
       else if (file.status === 'passed' || file.status === 'focused') passedSuites++
     }

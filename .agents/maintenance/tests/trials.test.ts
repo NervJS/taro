@@ -184,6 +184,31 @@ test('the fixed holdout can clear review but repeated rounds cannot replace an i
   assert.ok(reduced.pending.includes('insufficient-families'))
 })
 
+test('mixed settings across comparable pairs block scoring without privileging the first pair', () => {
+  for (const change of [{ model: 'other' }, { host: 'other' }, { settings: 'other' }, { tools: ['read'] }, { budget: 8192 }]) {
+    const { pairs, review } = fixture()
+    for (const arm of [pairs[0].baseline, pairs[0].candidate]) Object.assign(arm, change)
+    const result = review()
+    assert.ok(result.pending.includes('mixed-settings'))
+    assert.ok(result.rows.every(row => row.status === 'excluded' && row.firstDifference?.field === Object.keys(change)[0]))
+    assert.ok(Object.values(result.groups).every(group => group.paired === 0 && group.delta === null))
+    assert.equal(result.baseline.diagnosed, 0)
+    assert.equal(result.candidate.bytes, 0)
+  }
+})
+
+test('tool order and already excluded pairs do not invalidate comparable trials', () => {
+  const { pairs, review } = fixture()
+  pairs[0].baseline.tools = pairs[0].candidate.tools = settings.tools.toReversed()
+  assert.deepEqual(review().pending, [])
+  pairs[0].baseline.model = pairs[0].candidate.model = 'other'
+  pairs[0].candidate.status = 'skipped'
+  const result = review()
+  assert.equal(result.rows[0].candidate, 'skipped')
+  assert.ok(result.rows.slice(1).every(row => row.status === 'paired'))
+  assert.ok(!result.pending.includes('mixed-settings'))
+})
+
 test('acceptance separates diagnosis, test availability, regression, trigger and read cost', () => {
   const { pairs, review } = fixture()
   const calendarRun = pairs.find(row => row.id === calendar.id)

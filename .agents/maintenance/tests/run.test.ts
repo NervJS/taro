@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { execFile } from 'node:child_process'
-import { mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
@@ -86,6 +86,30 @@ test('reject stale writers, conflicting scopes and invalid paths without losing 
   assert.throws(() => update('resume'), /changed/)
   update('cancel', { reason: 'stale' })
   assert.ok(call('start', { ...other, id: 'replacement' }).writable)
+})
+
+test('a replayed snapshot cannot roll back a paused run or authorize a stale writer', t => {
+  const { call, update, options } = fixture(t)
+  const { owner, version } = call('start', start)
+  const paused = update('pause', { reason: 'blocked' })
+  assert.deepEqual(call('status', { id }), paused)
+  copyFileSync(join(options.directory, '1.json'), join(options.directory, '3.json'))
+  assert.throws(() => call('status', { id }), /Invalid checkpoint version/)
+  assert.throws(() => call('cancel', { id, actor: owner, version, reason: 'stale' }), /Invalid checkpoint version/)
+  assert.equal(existsSync(join(options.directory, '4.json')), false)
+})
+
+test('checkpoint versions advance independently across interleaved runs without gaps', t => {
+  const { call, update, options } = fixture(t)
+  call('start', start)
+  call('start', { ...start, id: 'other', name: 'review' })
+  update('pause', { reason: 'blocked' })
+  assert.equal(call('status', { id }).version, 2)
+  assert.equal(call('status', { id: 'other' }).version, 1)
+  const snapshot = join(options.directory, '3.json')
+  const saved = JSON.parse(readFileSync(snapshot, 'utf8'))
+  writeFileSync(snapshot, JSON.stringify({ ...saved, version: 3 }))
+  assert.throws(() => call('list', {}), /Invalid checkpoint version/)
 })
 
 test('malformed local snapshots and receipts fail before a new version can be published', t => {

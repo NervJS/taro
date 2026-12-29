@@ -33,6 +33,19 @@ test('count assertions separately from suite errors and require completion evide
   }
 })
 
+test('skipped suites cannot contribute passed assertions', () => {
+  for (const runner of ['jest', 'vitest'] as const) {
+    const data = { ...pass, testResults: [{ ...pass.testResults[0], status: 'skipped' }] }
+    assert.equal(testSummary({ runner, data, exitCode: 0 }).status, 'inconclusive')
+    assert.equal(testSummary({ runner, data, exitCode: 1 }).status, 'failed')
+    data.testResults = [
+      { status: 'passed', assertionResults: [{ status: 'passed' }] },
+      { status: 'skipped', assertionResults: [{ status: 'skipped' }, { status: 'todo' }] }
+    ]
+    assert.equal(testSummary({ runner, data, exitCode: 0 }).status, 'passed')
+  }
+})
+
 test('Jest suite counts must match the file results even when all assertions are present', () => {
   const suites = { numTotalTestSuites: 1, numPassedTestSuites: 1, numPendingTestSuites: 0 }
   const status = (change: object, runner: 'jest' | 'vitest' = 'jest') => testSummary({ runner, data: { ...pass, ...suites, ...change }, exitCode: 0 }).status

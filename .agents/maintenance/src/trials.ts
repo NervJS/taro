@@ -52,11 +52,15 @@ function trace (run: Settings) {
   return { host, model, settings, tools: [...tools].sort().join(','), budget, ...readTrace({ reads }) }
 }
 
+function settingsDifference (before: Trace, after: Trace) {
+  const fields = ['host', 'model', 'settings', 'tools', 'budget'] as const
+  return fields.find(key => before[key] !== after[key])
+}
+
 // Only the intervention skill may vary. Keep original step numbers even if it was skipped.
 function difference (before: Trace, after: Trace, skill?: string) {
-  for (const key of ['host', 'model', 'settings', 'tools', 'budget'] as const) {
-    if (before[key] !== after[key]) return { step: 0, field: key }
-  }
+  const field = settingsDifference(before, after)
+  if (field) return { step: 0, field }
   const shared = (run: Trace) => run.steps.filter(row => row.kind !== 'skill' || row.source !== skill)
   const left = shared(before)
   const right = shared(after)
@@ -217,7 +221,9 @@ export function trialReview ({ split, seed, rounds, suite, variant, pairs }: Rev
     last = position
     submitted.set(key, pair)
   }
-  const rows = plan.schedule.map(entry => {
+  let reference: Trace | undefined
+  let mixed: ReturnType<typeof settingsDifference>
+  const assessed = plan.schedule.map(entry => {
     const { id, round } = entry
     const pair = submitted.get(round + '/' + id)
     const row = registry.cases.find(row => row.id === id)
@@ -243,7 +249,15 @@ export function trialReview ({ split, seed, rounds, suite, variant, pairs }: Rev
         firstDifference: mismatch
       }
     }
+    reference ??= left.info
+    mixed ??= settingsDifference(reference, left.info)
     return { ...common, status: 'paired' as const, baseline: left.result, candidate: right.result }
+  })
+  // The plan does not prescribe a configuration, so no subset can be preferred when settings differ.
+  const rows = assessed.map(row => {
+    if (!mixed || row.status !== 'paired') return row
+    const firstDifference = { step: 0, field: mixed }
+    return { ...row, status: 'excluded' as const, baseline: 'mixed-settings', candidate: 'mixed-settings', firstDifference }
   })
   const groups = Object.fromEntries(Object.keys(skills).map(name => [name, stratum(rows.filter(row => row.domain === name))]))
   const matched = rows.flatMap(row => row.status === 'paired' ? [row] : [])
@@ -254,6 +268,7 @@ export function trialReview ({ split, seed, rounds, suite, variant, pairs }: Rev
   const newFalsePositives = matched.filter(row => row.candidate.extra.some(name => !row.baseline.extra.includes(name))).length
   const pending = []
   if (plan.split !== 'holdout') pending.push('development-only')
+  if (mixed) pending.push('mixed-settings')
   if (matched.length !== rows.length) pending.push('incomplete-pairs')
   if (Object.values(groups).some(group => group.families < 2)) pending.push('insufficient-families')
   if (!baseline.exposures || !candidate.exposures) pending.push('missing-exposure')
