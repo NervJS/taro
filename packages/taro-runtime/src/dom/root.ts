@@ -35,6 +35,10 @@ function findCustomWrapper (root: TaroRootElement, dataPathArr: string[]) {
 
     if (isUndefined(currentData)) return true
 
+    // Skyline rebinds list-builder rows from the owner's i.cn. A local patch
+    // below the list would be lost on the next update to a sibling row.
+    if (process.env.TARO_ENV === 'weapp' && currentData.nodeName === 'list-builder') return true
+
     if (currentData.nodeName === CUSTOM_WRAPPER) {
       const res = customWrapperCache.get(currentData.sid)
       if (res) {

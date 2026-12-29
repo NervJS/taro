@@ -22,7 +22,7 @@ import { urlToRequest } from 'loader-utils'
 import { SyncHook, SyncWaterfallHook } from 'tapable'
 
 import { normalizeAsyncSubPackageRules } from './asyncSubPackageConfig'
-import AsyncSubPackagePlugin from './asyncSubPackagePlugin'
+import AsyncSubPackagePlugin, { guardSplitChunksCacheGroups } from './asyncSubPackagePlugin'
 import { validatePrerenderPages } from './prerender'
 import { assertSharedRuntimeRootAvailable, SHARED_ASYNC_ROOT } from './sharedRuntimeConstants'
 import SubPackageIndiePlugin, { subPackageIndieCustomWrapperRootsKey } from './subPackageIndiePlugin'
@@ -295,6 +295,19 @@ export abstract class BaseMiniPlugin<
       )
     }
 
+    const combination = this.options?.combination
+    const config = combination?.config
+    const outputDir = combination?.outputDir
+    const request = config?.sharedRuntimeAsyncRequest || `${SHARED_ASYNC_ROOT}/index`
+    if (config?.sharedRuntime && outputDir && typeof request === 'string' && request) {
+      const entry = path.resolve(outputDir, request.replace(/\\/g, '/').replace(/\.js$/, ''))
+      for (const root of asyncRules.flatMap(rule => rule.roots)) {
+        if (path.relative(entry, path.resolve(outputDir, root, 'index')) === '') {
+          throw new Error(`[taro asyncSubPackage] 分包 "${root}" 会覆盖共享运行时入口 "${request}"`)
+        }
+      }
+    }
+
     if (asyncRootMap.size === 0 && asyncRules.length === 0 && !this.asyncSubPackagePlugin) { return }
     if (!this.asyncSubPackagePlugin) {
       this.asyncSubPackagePlugin = new AsyncSubPackagePlugin(this)
@@ -346,6 +359,12 @@ export abstract class BaseMiniPlugin<
     this.appEntry = this.getAppEntry(compiler)
 
     this.applySubPackageIndiePlugin()
+
+    if (this.isWeappSubPackageIndieEnabled()) {
+      guardSplitChunksCacheGroups(compiler, (module, context) =>
+        Boolean(this.asyncSubPackagePlugin?.shouldExcludeFromSyncSplitChunks(module, context))
+      )
+    }
 
     const { combination, newBlended } = this.options
     const { onCompilerMake, modifyBuildAssets } = combination.config
@@ -542,6 +561,12 @@ export abstract class BaseMiniPlugin<
     return compiler.modifiedFiles
   }
 
+  private getRuntimeAppConfig (): Record<string, any> {
+    const runtimeAppConfig = { ...(this.appConfig as Record<string, any>) }
+    delete runtimeAppConfig.asyncSubPackages
+    return runtimeAppConfig
+  }
+
   getEntryLoaderConfig (
     miniType: META_TYPE,
     entryName: string,
@@ -556,7 +581,7 @@ export abstract class BaseMiniPlugin<
           framework,
           loaderMeta,
           prerender: this.prerenderPages.size > 0,
-          config: this.appConfig,
+          config: this.getRuntimeAppConfig(),
           runtimePath: this.options.runtimePath,
           behaviorsName: this.options.behaviorsName,
           blended: this.options.blended,
@@ -589,7 +614,7 @@ export abstract class BaseMiniPlugin<
           name: entryName,
           prerender: this.prerenderPages.has(entryName),
           config: this.filesConfig,
-          appConfig: this.appConfig,
+          appConfig: this.getRuntimeAppConfig(),
           runtimePath: this.options.runtimePath,
           behaviorsName: this.options.behaviorsName,
           hot: this.options.hot

@@ -1,0 +1,16 @@
+.host-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.host-header {
+  font-size: 14px;
+  color: #4b5563;
+}
+
+.popup-wrapper {
+  padding: 12px;
+  border-radius: 12px;
+  background-color: #eef2ff;
+}

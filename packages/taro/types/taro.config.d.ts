@@ -352,24 +352,40 @@ declare module './index' {
   /** 源码模块匹配条件，类比 webpack module.rules 的 test/include/exclude */
   type AsyncResourceCondition = string | RegExp | AsyncResourcePredicate | Array<string | RegExp | AsyncResourcePredicate>
 
-  /** 顶层异步分包规则：匹配源码模块并指定其动态 import 产物的输出目录 */
+  /** 顶层异步分包规则：匹配源码或 node_modules 模块并指定其动态 import 产物的输出目录 */
   interface AsyncSubPackageRule {
     /**
-     * 匹配源码模块。
-     * resource 为相对于 sourceDir 的路径，分隔符统一为 /。
+     * 匹配模块路径（类比 webpack module.rules.test）。
+     * 支持匹配项目源码（src/...，同时向后兼容相对 sourceDir 的旧写法）与三方包（node_modules/<pkg>/...），分隔符统一为 /。
+     * 配置了 `minChunks` 时可省略，默认匹配所有符合阈值的纯异步 `src/` 与 `node_modules/` 模块。
      */
-    test: AsyncResourceCondition
+    test?: AsyncResourceCondition
     /** 可选：进一步限定匹配范围。 */
     include?: AsyncResourceCondition
     /** 可选：命中即排除当前规则。 */
     exclude?: AsyncResourceCondition
     /**
      * 异步子包根路径（相对于 outputRoot）。
+     * 支持前导 `../` 指向与 outputRoot 并列的外部异步分包（如 `'../cart-async'`），便于混合模式下将整个 dist/ 与异步分包作为两个并列分包集成到宿主小程序。
      * 字符串表示固定目标；数组表示有序候选目标，由 maxSize 预算分配算法选择。
      */
     root: string | string[]
-    /** 多条规则命中时较大的优先，默认 0。 */
+    /**
+     * 同层级规则同时命中时数值较大者优先，默认 0。
+     * 规则解析严格遵循分层顺序：常规规则（未配置 `minChunks`）> 共享规则（`minChunks >= 2`）> 兜底规则（`minChunks: 1`），`priority` 仅在同层级规则间比较。
+     */
     priority?: number
+    /**
+     * 可选：共享/兜底异步分包引用次数阈值（须为 >= 1 的整数，类比 webpack splitChunks.cacheGroups.minChunks）。
+     * - `minChunks >= 2`：抽离被多个不同异步分包（或不同消费分包根、及常规/直接消费混用场景）共同引用的纯异步模块（含 src / node_modules / json / 样式）。
+     * - `minChunks: 1`：作为最低优先级兜底规则，接收所有未命中常规 `test` 与 `minChunks >= 2` 规则的纯异步 chunk，防止漏配导致落入主包（`exclude` 对 chunk 内全部模块生效，`test`/`include` 匹配 chunk 根模块后私有样式与 helper 自动跟随）。
+     */
+    minChunks?: number
+    /**
+     * 可选：必须与 `minChunks` 配合使用的最小抽离体积（单位：字节，默认 0，且不能大于 `maxSize`）。
+     * 按异步分包内实际留存的 JS/JSON 模块体积估算（样式会搬迁回消费页；纯样式共享 chunk 不会生成空异步分包）。小于该体积的共享或兜底 chunk 不会被拆入该规则对应的异步分包。
+     */
+    minSize?: number
     /**
      * 每个物理目标的字节预算；归一化后存在多个不同 root 时必填。
      * 口径为 chunk 内模块的未压缩体积估算，不等于最终完整包体积。
@@ -561,12 +577,12 @@ declare module './index' {
      * @since 4.1.x
      */
     subPackageIndie?: SubPackageIndieConfig[]
-    /** 微信小程序异步分包规则（用于 newBlended 模式），按源码模块指定动态 import 产物目录；其他平台会忽略该配置
+    /** 微信小程序异步分包规则（用于 newBlended 模式），按源码或 node_modules 模块指定动态 import 产物目录；其他平台会忽略该配置
      * @example
      * ```js
      * asyncSubPackages: [
      *   { test: 'components/heavy-content/index', root: 'async/heavy' },
-     *   { test: /^components\/reports\//, root: ['async/reports', 'async/reports-2'], maxSize: 1500000 },
+     *   { test: [/^src\/components\/reports\//, /^node_modules\/@example\/biz-comp\//], root: ['async/reports', 'async/reports-2'], maxSize: 1500000 },
      * ]
      * ```
      * @since 4.3.x

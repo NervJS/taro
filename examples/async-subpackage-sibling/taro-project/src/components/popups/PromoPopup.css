@@ -1,0 +1,14 @@
+.cart-promo-popup {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid #52c41a;
+  border-radius: 8px;
+  background-color: #f6ffed;
+}
+
+.cart-promo-popup-title {
+  display: block;
+  font-size: 14px;
+  font-weight: 600;
+  color: #389e0d;
+}

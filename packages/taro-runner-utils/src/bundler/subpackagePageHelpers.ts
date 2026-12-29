@@ -38,9 +38,15 @@ export function hasSubPackageIndieAsyncConfig (appConfig: any): boolean {
 export function assertDeclaredPages (appConfig: any, options: { allowEmptyMainPages: boolean }): string[] {
   const mainPages = Array.isArray(appConfig?.pages) ? appConfig.pages : []
   const declared = collectDeclaredPagePaths(appConfig)
-  const allowEmpty = options.allowEmptyMainPages && hasSubPackageIndieAsyncConfig(appConfig)
-  if (!declared.length || (!mainPages.length && !allowEmpty)) {
+  const components = Array.isArray(appConfig?.components)
+    ? appConfig.components.filter((item: any) => typeof item === 'string' && item)
+    : []
+  const allowEmpty = options.allowEmptyMainPages && (hasSubPackageIndieAsyncConfig(appConfig) || components.length > 0)
+  const declaredEntries = components.length > 0
+    ? Array.from(new Set([...declared, ...components]))
+    : declared
+  if (!declaredEntries.length || (!mainPages.length && !allowEmpty)) {
     fail('全局配置缺少 pages 字段，请检查！')
   }
-  return declared
+  return declaredEntries
 }

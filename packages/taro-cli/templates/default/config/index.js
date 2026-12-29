@@ -1,8 +1,19 @@
 import { defineConfig{{#if typescript }}, type UserConfigExport{{/if}} } from '@tarojs/cli'
-{{#if typescript }}{{#unless (eq compiler "Vite")}}import TsconfigPathsPlugin from 'tsconfig-paths-webpack-plugin'{{/unless}}{{/if}}
+{{#if typescript }}{{#unless (eq compiler "Vite")}}import type { IMiniAppConfig } from '@tarojs/taro/types/compile'
+import TsconfigPathsPlugin from 'tsconfig-paths-webpack-plugin'{{/unless}}{{/if}}
 import devConfig from './dev'
 import prodConfig from './prod'
 
+{{#if typescript }}{{#unless (eq compiler "Vite")}}
+const configureTsPaths = ((chain) => {
+  if (typeof chain.resolve.plugin === 'function') {
+    chain.resolve.plugin('tsconfig-paths').use(TsconfigPathsPlugin)
+  } else {
+    // Rspack 原生支持 tsconfig 路径映射。
+    chain.resolve.set('tsConfig', require.resolve('../tsconfig.json'))
+  }
+}) satisfies IMiniAppConfig['webpackChain']
+{{/unless}}{{/if}}
 // https://taro-docs.jd.com/docs/next/config#defineconfig-辅助函数
 export default defineConfig{{#if typescript }}<'{{ to_lower_case compiler }}'>{{/if}}(async (merge, { command, mode }) => {
   const baseConfig{{#if typescript }}: UserConfigExport<'{{ to_lower_case compiler }}'>{{/if}} = {
@@ -50,7 +61,7 @@ export default defineConfig{{#if typescript }}<'{{ to_lower_case compiler }}'>{{
         }
       },{{#if typescript }}{{#unless (eq compiler "Vite")}}
       webpackChain(chain) {
-        chain.resolve.plugin('tsconfig-paths').use(TsconfigPathsPlugin)
+        configureTsPaths(chain)
       }{{/unless}}{{/if}}
     },{{/if}}{{#if (array_includes platforms "h5" "harmony-hybrid") }}
     h5: {
@@ -79,9 +90,7 @@ export default defineConfig{{#if typescript }}<'{{ to_lower_case compiler }}'>{{
           }
         }
       }{{#if typescript }},{{#unless (eq compiler "Vite")}}
-      webpackChain(chain) {
-        chain.resolve.plugin('tsconfig-paths').use(TsconfigPathsPlugin)
-      }{{/unless}}{{/if}}
+      webpackChain: configureTsPaths{{/unless}}{{/if}}
     },{{/if}}{{#if (array_includes platforms "rn") }}
     rn: {
       appName: 'taroDemo',
