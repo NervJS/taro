@@ -11,20 +11,34 @@ import { missingPlugins } from './vite-peers.ts'
 const packages = resolve('packages')
 const fixtures = resolve('tests/__tests__/fixtures')
 const cli = join(packages, 'taro-cli/bin/taro')
+const frameworks = ['react', 'vue3'] as const
+const compilers = ['webpack5', 'vite', 'rspack'] as const
+const isTarget = (value: string): value is keyof typeof templates => Object.hasOwn(templates, value)
 const target = process.argv[2] ?? 'weapp'
-assert.ok(Object.hasOwn(templates, target), 'Expected one of ' + Object.keys(templates).join(', '))
+assert.ok(isTarget(target), 'Expected one of ' + Object.keys(templates).join(', '))
+const extension = templates[target]
+
+function record (value: unknown): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
 
 // Replay only the same reviewed inputs as the exporter, never a supplied directory.
-const replay = process.argv[3] === '--repro' ? JSON.parse(readFileSync(0, 'utf8')) : null
-const plan = replay ? reproReport(replay) : null
-if (plan) assert.equal(replay.target, target)
+function readReplay () {
+  if (process.argv[3] !== '--repro') return null
+  const input: unknown = JSON.parse(readFileSync(0, 'utf8'))
+  assert.ok(record(input), 'Expected replay settings')
+  const { files } = reproReport(input)
+  assert.equal(input.target, target)
+  return { files, framework: input.framework, compiler: input.compiler, symptom: input.symptom }
+}
+const replay = readReplay()
 
-function build (framework, compiler) {
+function build (framework: typeof frameworks[number], compiler: typeof compilers[number]) {
   // Keep the fixture under tests so Babel and framework peers resolve as in the runner suites.
   const app = mkdtempSync(join(fixtures, '.tmp-runner-comparison-'))
   try {
-    if (plan) {
-      for (const [file, source] of Object.entries(plan.files)) {
+    if (replay) {
+      for (const [file, source] of Object.entries(replay.files)) {
         mkdirSync(join(app, file, '..'), { recursive: true })
         writeFileSync(join(app, file), source, { flag: 'wx' })
       }
@@ -44,11 +58,12 @@ function build (framework, compiler) {
     for (const file of ['index.js', 'package.json']) {
       copyFileSync(join(packages, 'taro', file), join(taro, file))
     }
-    const link = (source, name) => symlinkSync(realpathSync(source), join(modules, name), 'junction')
+    const link = (source: string, name: string) => symlinkSync(realpathSync(source), join(modules, name), 'junction')
     for (const dir of ['taro-' + compiler + '-runner', 'taro-framework-' + framework, 'taro-platform-' + target,
       'taro-components', 'taro-runtime', 'shared', 'taro-api', 'taro-react']) {
       const source = join(packages, dir)
-      link(source, JSON.parse(readFileSync(join(source, 'package.json'), 'utf8')).name)
+      const { name }: { name: string } = JSON.parse(readFileSync(join(source, 'package.json'), 'utf8'))
+      link(source, name)
     }
     if (framework === 'vue3') {
       link(join(packages, 'taro-framework-vue3/node_modules/vue'), 'vue')
@@ -67,18 +82,19 @@ function build (framework, compiler) {
       env: { ...process.env, TARO_OBSERVED_CLI: cli, NODE_ENV: 'production', npm_config_offline: 'true' },
       stdio: 'inherit'
     })
-    const loaded = JSON.parse(readFileSync(join(app, '.loaded-runners.json'), 'utf8'))
+    const loaded: unknown = JSON.parse(readFileSync(join(app, '.loaded-runners.json'), 'utf8'))
     assert.deepEqual(loaded, ['@tarojs/' + compiler + '-runner'], 'Cannot identify the selected runner')
     process.stdout.write(`LOADED ${target} ${framework} ${compiler} ${loaded[0]}\n`)
     const dist = join(app, 'dist')
-    const manifest = JSON.parse(readFileSync(join(dist, 'app.json'), 'utf8'))
+    const manifest: unknown = JSON.parse(readFileSync(join(dist, 'app.json'), 'utf8'))
+    assert.ok(record(manifest))
     assert.deepEqual(manifest.pages, ['pages/index/index'])
-    for (const file of ['app.js', 'pages/index/index.js', 'pages/index/index.' + templates[target]]) {
+    for (const file of ['app.js', 'pages/index/index.js', 'pages/index/index.' + extension]) {
       assert.ok(statSync(join(dist, file)).size > 0, file + ' is empty')
     }
     if (replay?.symptom === 'subpackages') {
       const groups = manifest.subPackages ?? manifest.subpackages
-      assert.ok(groups.some(group => group.root === 'packageA'))
+      assert.ok(Array.isArray(groups) && groups.some(group => record(group) && group.root === 'packageA'))
       for (const page of ['detail', 'my']) assert.ok(statSync(join(dist, 'packageA', page, 'index.js')).size)
     }
   } finally {
@@ -86,9 +102,9 @@ function build (framework, compiler) {
   }
 }
 
-for (const framework of ['react', 'vue3']) {
-  for (const compiler of ['webpack5', 'vite', 'rspack']) {
-    if (plan && (framework !== replay.framework || compiler !== replay.compiler)) continue
+for (const framework of frameworks) {
+  for (const compiler of compilers) {
+    if (replay && (framework !== replay.framework || compiler !== replay.compiler)) continue
     try {
       if (compiler === 'vite') {
         const missing = missingPlugins(packages, framework)
@@ -100,7 +116,7 @@ for (const framework of ['react', 'vue3']) {
       build(framework, compiler)
       process.stdout.write(`PASS ${target} ${framework} ${compiler}\n`)
     } catch (error) {
-      console.error('FAIL', target, framework, compiler, error.message)
+      console.error('FAIL', target, framework, compiler, error instanceof Error ? error.message : 'Build failed')
       process.exitCode = 1
     }
   }

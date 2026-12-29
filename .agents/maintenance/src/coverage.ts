@@ -30,9 +30,6 @@ type Alternative = { original: string, alternative: string, sources: string[], s
 type ProjectQuery = { graph: unknown, limit?: number } & (
   { route: string, component?: never } | { component: string, route?: never }
 )
-type PageResult =
-  | { status: 'found', selected: string, relatedPages: { total: number, items: { route: string, via: string, depth: number }[] } }
-  | { status: 'ambiguous' | 'unresolved' | 'missing' }
 export type SelectTestsOptions = {
   files: string[]
   failure?: TestRun
@@ -50,7 +47,7 @@ export type SelectionPlan = ReturnType<typeof scheduleChecks> & {
   consumers: number
   failureStatus: string | null
   unresolvedFailures: number
-  pages: PageResult | null
+  pages: ReturnType<typeof graphReport> | null
 }
 
 const required = (row: SelectionCheck) => row.reasons.some(reason => ['failed-suite', 'changed-test', 'changed-page'].includes(reason))
@@ -173,7 +170,7 @@ export function selectTests ({
       suite.chains.push(chain)
     }
   }
-  const pages: PageResult | null = project ? graphReport(project) : null
+  const pages = project ? graphReport(project) : null
   if (pages?.status === 'found') {
     if (project?.route) add('page', pages.selected, 'changed-page')
     for (const page of pages.relatedPages.items) add('page', page.route, 'component-use')
@@ -190,8 +187,6 @@ export function selectTests ({
     pages
   }
 }
-
-type ApiDeclaration = { at: string, supported: string[] }
 
 export function apiKnowledge ({ apis, targets = ['h5', 'weapp'] }: { apis: string[], targets?: string[] }) {
   const tracked = trackedSources()
@@ -211,15 +206,16 @@ export function apiKnowledge ({ apis, targets = ['h5', 'weapp'] }: { apis: strin
   const entries = []
   for (const { name, declarations, h5, weapp, review } of rows) {
     for (const { target, gaps } of selectedProfiles) {
-      const claimed: boolean = declarations.some((item: ApiDeclaration) => item.supported.includes(target))
-      const locations: string[] = declarations.map((item: ApiDeclaration) => item.at)
+      const claimed = declarations.some(item => item.supported.includes(target))
+      const locations = declarations.map(item => item.at)
       let implementation = 'untraced'
       if (target === 'h5') {
         implementation = h5.kind
         if (h5.at) locations.push(h5.at)
       } else if (target === 'weapp') {
         implementation = weapp.exclusion ? 'excluded' : weapp.assignments.length ? 'assignment' : 'check-native-dispatch'
-        locations.push(...[weapp.exclusion, weapp.condition, ...weapp.assignments, ...weapp.promiseLists, weappSources.dispatch].filter(Boolean))
+        const sources = [weapp.exclusion, weapp.condition, ...weapp.assignments, ...weapp.promiseLists, weappSources.dispatch]
+        locations.push(...sources.filter((path): path is string => !!path))
       }
       const trace = traces.entries.find(item => item.name === name && item.target === target)
       if (trace && trace.kind !== 'untraced') {
@@ -240,7 +236,7 @@ export function apiKnowledge ({ apis, targets = ['h5', 'weapp'] }: { apis: strin
         locations,
         gaps,
         ...(target === 'h5' && { capabilityKey: h5.capabilityKey }),
-        review: review.filter((reason: string) => {
+        review: review.filter(reason => {
           if (reason.includes('weapp')) return target === 'weapp'
           if (reason.includes('h5') || reason.includes('capability')) return target === 'h5'
           return true

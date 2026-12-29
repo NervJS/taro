@@ -6,7 +6,8 @@
     "moduleResolution": "Bundler",
     "allowImportingTsExtensions": true,
     "noEmit": true,
-    "strictNullChecks": false,
+    "strict": true,
+    "noImplicitAny": true,
     "types": ["node"]
   },
   "include": ["src/**/*.ts", "tests/**/*.ts", "../skills/*/scripts/*.ts"]

@@ -2,10 +2,14 @@ import assert from 'node:assert/strict'
 
 import { loadTypeScript } from './workspace-deps.ts'
 
+import type { Node } from 'typescript'
+
+type TestInput = { path: string, source: string }
+type Finding = { signal: string, line?: number }
 let ts: ReturnType<typeof loadTypeScript>
 
 // Follow the callee only. Calls inside test data or assertion arguments do not name the test.
-function chain (node) {
+function chain (node: Node): string[] {
   if (ts.isIdentifier(node)) return [node.text]
   if (ts.isPropertyAccessExpression(node)) return [...chain(node.expression), node.name.text]
   if (ts.isCallExpression(node)) return chain(node.expression)
@@ -13,13 +17,13 @@ function chain (node) {
   return []
 }
 
-function inspect (body) {
-  const assertions = []
+function inspect (body: Node) {
+  const assertions: ('snapshot' | 'spy' | 'constant' | 'other')[] = []
   let mocks = 0
-  function visit (node) {
+  function visit (node: Node) {
     if (ts.isCallExpression(node)) {
       const names = chain(node.expression)
-      const last = names.at(-1)
+      const last = names.at(-1) ?? ''
       if (['vi', 'jest'].includes(names[0]) && ['mock', 'doMock', 'fn', 'spyOn'].includes(last)) mocks++
       if (names[0] === 'assert' || (names[0] === 'expect' && /^to[A-Z]/.test(last))) {
         if (/Snapshot$/.test(last)) assertions.push('snapshot')
@@ -42,16 +46,16 @@ function inspect (body) {
   return signals
 }
 
-export function testQuality ({ files }: any) {
+export function testQuality ({ files }: { files: TestInput[] }): { path: string, cases: number, findings: Finding[] }[] {
   ts ??= loadTypeScript()
   assert.ok(Array.isArray(files) && files.length, 'Supply test files')
   return files.map(({ path, source }) => {
     assert.ok(typeof path === 'string' && path && typeof source === 'string', 'Expected path and source')
     if (path.endsWith('.snap')) return { path, cases: 0, findings: [{ signal: 'snapshot-file' }] }
     const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true)
-    const findings = []
+    const findings: Finding[] = []
     let cases = 0
-    function visit (node) {
+    function visit (node: Node) {
       if (ts.isCallExpression(node)) {
         const names = chain(node.expression)
         const [name] = names

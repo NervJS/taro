@@ -12,11 +12,15 @@ const options = {
   compiler: ['webpack5', 'vite', 'rspack'],
   target: Object.keys(templates),
   symptom: ['entry', 'watch', 'subpackages']
+} as const
+
+type Settings = {
+  [Key in keyof typeof options]: Key extends 'target' ? keyof typeof templates : typeof options[Key][number]
 }
 
-function manifest (framework, compiler, target) {
-  const { version } = JSON.parse(readFileSync(new URL('../../../packages/taro-cli/package.json', import.meta.url), 'utf8'))
-  const dependencies = {
+function manifest ({ framework, compiler, target }: Settings) {
+  const { version }: { version: string } = JSON.parse(readFileSync(new URL('../../../packages/taro-cli/package.json', import.meta.url), 'utf8'))
+  const dependencies: Record<string, string> = {
     '@babel/runtime': '^7.24.4',
     '@tarojs/components': version,
     '@tarojs/helper': version,
@@ -26,7 +30,7 @@ function manifest (framework, compiler, target) {
     ['@tarojs/plugin-framework-' + framework]: version,
     ['@tarojs/plugin-platform-' + target]: version
   }
-  const devDependencies = {
+  const devDependencies: Record<string, string> = {
     '@babel/core': '^7.24.4',
     '@babel/plugin-transform-class-properties': '7.25.9',
     '@tarojs/cli': version,
@@ -52,13 +56,17 @@ function manifest (framework, compiler, target) {
   return { name: 'taro-repro', private: true, dependencies, devDependencies }
 }
 
-// Only trusted fixture sources enter the project. Never interpolate issue prose.
-export function reproReport (input) {
+function validate (input: Record<string, unknown>): asserts input is Settings {
   assert.ok(input && typeof input === 'object' && Object.keys(input).every(key => Object.hasOwn(options, key)),
     'Supply only framework, compiler, target and symptom')
   for (const [key, values] of Object.entries(options)) {
-    assert.ok(values.includes(input[key]), 'Expected ' + key + ' from ' + values.join(', '))
+    assert.ok(values.some(value => value === input[key]), 'Expected ' + key + ' from ' + values.join(', '))
   }
+}
+
+// Only trusted fixture sources enter the project. Never interpolate issue prose.
+export function reproReport (input: Record<string, unknown>) {
+  validate(input)
   const { framework, compiler, target, symptom } = input
   const subpackages = symptom === 'subpackages'
   assert.ok(!subpackages || framework === 'react', 'The subpackages fixture requires React')
@@ -72,8 +80,8 @@ export function reproReport (input) {
     paths.push('src/pages/index/index.css')
   }
   const config = { projectName: 'taro-repro', framework, compiler, sourceRoot: 'src', outputRoot: 'dist' }
-  const files = {
-    'package.json': JSON.stringify(manifest(framework, compiler, target), null, 2) + '\n',
+  const files: Record<string, string> = {
+    'package.json': JSON.stringify(manifest(input), null, 2) + '\n',
     'config/index.js': 'module.exports = ' + JSON.stringify(config, null, 2) + '\n'
   }
   for (const path of paths) files[path] = readFileSync(new URL('../../../' + fixture + '/' + path, import.meta.url), 'utf8')
@@ -120,7 +128,7 @@ if (process.argv[1] && pathToFileURL(process.argv[1]).href === import.meta.url) 
       throw error
     }
   } catch (error) {
-    console.error(error instanceof SyntaxError ? 'Expected valid JSON' : error.message)
+    console.error(error instanceof SyntaxError ? 'Expected valid JSON' : error instanceof Error ? error.message : 'Export failed')
     process.exitCode = 1
   }
 }

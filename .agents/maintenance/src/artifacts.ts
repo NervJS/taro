@@ -8,21 +8,34 @@ import { loadFastGlob } from './workspace-deps.ts'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 
+export type ArtifactOutput = {
+  path: string
+  status: 'present' | 'missing' | 'empty' | 'invalid-wasm' | 'no-reference' | 'different' | 'source-newer'
+  reference?: string
+  newer?: string
+  platformPackageResolvable?: boolean
+}
+
 export function hostTarget (platform = process.platform, arch = process.arch) {
   const host = platform + '-' + arch
   if (host === 'linux-arm') return 'linux-arm-gnueabihf'
-  if (platform === 'linux') return host + ((process.report.getReport() as any).header.glibcVersionRuntime ? '-gnu' : '-musl')
+  if (platform === 'linux') {
+    const report = process.report.getReport()
+    const header = 'header' in report && report.header
+    const glibc = header && typeof header === 'object' && 'glibcVersionRuntime' in header && header.glibcVersionRuntime
+    return host + (glibc ? '-gnu' : '-musl')
+  }
   return platform === 'win32' ? host + '-msvc' : host
 }
 
 // Check local outputs without importing JS, loading native code or running builds.
 export function artifacts (cwd = root, target = hostTarget()) {
-  const outputs = []
-  const stat = file => statSync(join(cwd, file), { throwIfNoEntry: false })
-  const bytes = file => readFileSync(join(cwd, file))
-  function inspect (path, sources, reference?: any) {
+  const outputs: ArtifactOutput[] = []
+  const stat = (file: string) => statSync(join(cwd, file), { throwIfNoEntry: false })
+  const bytes = (file: string) => readFileSync(join(cwd, file))
+  function inspect (path: string, sources: string[], reference?: string) {
     const file = stat(path)
-    const result: Record<string, any> = { path, status: 'present' }
+    const result: ArtifactOutput = { path, status: 'present' }
     outputs.push(result)
     if (!file?.isFile()) result.status = 'missing'
     else if (!file.size) result.status = 'empty'
@@ -30,14 +43,20 @@ export function artifacts (cwd = root, target = hostTarget()) {
     else if (reference && !stat(reference)?.isFile()) result.status = 'no-reference'
     else if (reference && !bytes(path).equals(bytes(reference))) result.status = 'different'
     else {
-      const newer = sources.find(source => stat(source)?.mtimeMs > file.mtimeMs)
-      if (newer) Object.assign(result, { status: 'source-newer', newer })
+      const newer = sources.find(source => {
+        const input = stat(source)
+        return input && input.mtimeMs > file.mtimeMs
+      })
+      if (newer) {
+        result.status = 'source-newer'
+        result.newer = newer
+      }
     }
     if (reference) result.reference = reference
     return result
   }
 
-  const entries = {
+  const entries: Record<string, string[]> = {
     'project-graph': ['cli.js'],
     'taro-cli': ['cli.js'],
     'taro-helper': ['index.js'],
@@ -54,7 +73,7 @@ export function artifacts (cwd = root, target = hostTarget()) {
     entries['taro-' + adapter] = ['index.js']
   }
   const glob = loadFastGlob()
-  const inputs = patterns => glob.sync(patterns, {
+  const inputs = (patterns: string[]) => glob.sync(patterns, {
     cwd, followSymbolicLinks: false, ignore: ['**/__tests__/**', '**/node_modules/**']
   }).sort()
   for (const [name, files] of Object.entries(entries)) {
@@ -81,11 +100,11 @@ export function artifacts (cwd = root, target = hostTarget()) {
       createRequire(join(cwd, native, 'binding.js')).resolve('@tarojs/binding-' + target)
       binding.platformPackageResolvable = true
     } catch (error) {
-      if (error.code !== 'MODULE_NOT_FOUND') throw error
+      if (!(error instanceof Error && 'code' in error && error.code === 'MODULE_NOT_FOUND')) throw error
       binding.platformPackageResolvable = false
     }
   }
-  const missingVitePeers = Object.fromEntries(['react', 'vue3'].map(framework =>
-    [framework, missingPlugins(join(cwd, 'packages'), framework)]))
+  const packages = join(cwd, 'packages')
+  const missingVitePeers = { react: missingPlugins(packages, 'react'), vue3: missingPlugins(packages, 'vue3') }
   return { target, checked: outputs.length, attention: outputs.filter(item => item.status !== 'present').length, missingVitePeers, outputs }
 }

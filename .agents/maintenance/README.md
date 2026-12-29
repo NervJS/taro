@@ -21,18 +21,12 @@ workspace dependencies, including `ajv` from ESLint,
 `fast-glob` and `js-yaml` from `project-graph` and
 `picomatch` from `taro-runner-utils`.
 
-The [strict project](tsconfig.strict.json) enables TypeScript's full
-`strict` mode for each listed module and its imports. Run
-`pnpm exec tsc -p .agents/maintenance/tsconfig.strict.json` to check it.
-The [type check test](tests/strict.test.ts) applies the same strict options
-to individual entry points awaiting migration. Run both checks with
-`node --test .agents/maintenance/tests/strict.test.ts`.
-
-When a report still imports modules awaiting migration, add its path to
-`entryPoints` in the test. TypeScript resolves the real imports and checks
-diagnostics for that file. Move the path into the strict project once the
-whole dependency tree passes. Keep the full maintenance check above for
-all other modules.
+The [maintenance project](tsconfig.json) uses TypeScript's full `strict`
+mode for all report sources, tests and TypeScript skill scripts. The
+[type check test](tests/strict.test.ts) checks that these files stay in
+the project. Run it with `node --test .agents/maintenance/tests/strict.test.ts`.
+The previous [strict project](tsconfig.strict.json) inherits the same settings
+and file list for compatibility.
 
 See the [agent guide](../README.md) for discovery, path routing and the
 versioned JSON interface.

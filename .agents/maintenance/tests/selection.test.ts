@@ -248,6 +248,10 @@ test('timing rejects invalid paths before launch and rejects failed or mismatche
   }
   assert.equal(calls, 0)
   assert.throws(() => measure([file], () => result(1, 'other.spec.ts')))
+  const unnamed = result(1)
+  assert.throws(() => measure([file], () => ({
+    ...unnamed, data: { ...unnamed.data, testResults: [{ ...unnamed.data.testResults[0], name: null }] }
+  })), /Expected exactly the requested passing test file/)
   assert.throws(() => measure([file], () => result(NaN)))
   const failed = result(1)
   failed.data.success = false

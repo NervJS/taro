@@ -5,10 +5,11 @@ import { buildDiff, lifecycle, normalizePath, routes, watchAssets } from '../src
 import { runnerMatrix } from '../src/runners.ts'
 
 test('two raw logs retain absent, skipped and failed cells and separate runner overrides', () => {
-  const input = (revision, log) => ({ revision, log, environment: 'node24' })
+  const input = (revision: string, log: string) => ({ revision, log, environment: 'node24' })
   const baseline = input('a123456', 'LOADED weapp react vite custom\nPASS weapp react vite\nPASS weapp react rspack')
   const candidate = input('b123456', 'LOADED weapp react vite @tarojs/vite-runner\nPASS weapp react vite\nFAIL weapp react rspack\nSKIP weapp react webpack5')
   const { rows, regressions } = runnerMatrix({ baseline, candidate })
+  assert.ok(rows[0].before && rows[0].after)
   assert.equal(rows[0].before.statuses.webpack5, 'Open')
   assert.equal(rows[0].after.statuses.webpack5, 'Blocked')
   assert.equal(rows[0].after.statuses.rspack, 'Failed')
@@ -39,6 +40,7 @@ test('normalize roots and drive letters while preserving protocol, package order
   candidate.subpackages[0].entries.reverse()
   candidate.subpackages[0].dependencies.push('runtime.js')
   const result = buildDiff({ baseline, candidate })
+  assert.deepEqual(result.changed, ['entries', 'components', 'subpackages'])
   assert.deepEqual(result.missing, ['home.js'])
   assert.deepEqual(result.references, ['card'])
   assert.deepEqual(result.leaks, [{ root: 'pkg', path: 'runtime.js' }])
@@ -50,7 +52,9 @@ test('two edits of each asset expose stale second emissions', () => {
   const icon = structuredClone(theme)
   assert.ok(watchAssets({ theme, icon }).matched)
   icon[2].emitted = 'one'
-  assert.equal(watchAssets({ theme, icon }).rows.at(-1).status, 'stale')
+  assert.equal(watchAssets({ theme, icon }).rows.at(-1)?.status, 'stale')
+  const missing = [...icon.slice(0, 2), { source: 'two', emitted: null }]
+  assert.equal(watchAssets({ theme, icon: missing }).rows.at(-1)?.status, 'missing')
   assert.throws(() => watchAssets({ theme, icon: [] }))
 })
 

@@ -7,6 +7,7 @@ import { historyAt } from './history.ts'
 import { testSummary } from './results.ts'
 import { firstPass } from './test-ranking.ts'
 
+import type { ArtifactOutput } from './artifacts.ts'
 import type { TestRun } from './results.ts'
 
 export type SelectionStrategy = 'focused' | 'ranked'
@@ -206,7 +207,6 @@ export function stability ({ runs }: { runs: (RunContext & TestRun)[] }) {
 }
 
 type ArtifactLoad = { entry: string, consumer: string }
-type ArtifactOutput = { path: string, status: string, newer?: string }
 
 export function loadedArtifacts ({ loads }: { loads: ArtifactLoad[] }) {
   assert.ok(Array.isArray(loads))

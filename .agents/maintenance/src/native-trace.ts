@@ -5,8 +5,13 @@ const shared = 'shared/src/native-apis.ts'
 const harmony = 'taro-platform-harmony/src/apis/'
 const rn = 'taro-rn/src/lib/'
 
+type Anchor = [file: string, text: string]
+type Kind = 'bridge' | 'implementation' | 'stub' | 'forward' | 'excluded' | 'override'
+type Samples = Record<string, [kind: Kind, first: Anchor, ...rest: Anchor[]]>
+type Trace = { target: string, name: string, kind: Kind | 'review' | 'untraced', locations: (string | null)[] }
+
 // Curated anchors. If an implementation moves, lose the classification until it is reviewed.
-const samples = {
+const samples: Record<'harmony' | 'rn', Samples> = {
   harmony: {
     getStorage: ['bridge', [harmony + 'storage/index.ts', 'export function getStorage<'], [harmony + 'storage/index.ts', "from '@ohos.data.distributedKVStore'"]],
     showToast: ['implementation', [harmony + 'ui/interaction/index.ts', 'export function showToast ']],
@@ -19,9 +24,9 @@ const samples = {
   }
 }
 
-function mini (target) {
+function mini (target: 'weapp' | 'alipay'): Samples {
   const file = 'taro-platform-' + target + '/src/apis.ts'
-  const dispatch = [file, 'processApis(taro, ' + (target === 'weapp' ? 'wx' : 'my') + ',']
+  const dispatch: Anchor = [file, 'processApis(taro, ' + (target === 'weapp' ? 'wx' : 'my') + ',']
   const removed = target === 'weapp' ? 'lanDebug' : 'confirm'
   return {
     getNetworkType: ['forward', dispatch, [shared, "'getNetworkType'"], [shared, 'task = global[key](']],
@@ -32,18 +37,22 @@ function mini (target) {
   }
 }
 
-export function nativeTrace ({ apis, targets = ['weapp', 'alipay', 'harmony', 'rn'] }: any) {
+export function nativeTrace ({ apis, targets = ['weapp', 'alipay', 'harmony', 'rn'] }: { apis: string[], targets?: string[] }) {
   assert.ok(Array.isArray(apis) && apis.length <= 100 && apis.every(api => typeof api === 'string' && /^[\w$]+$/.test(api)))
-  const sources = { ...samples, weapp: mini('weapp'), alipay: mini('alipay') }
-  const entries = []
-  const cache = new Map()
+  const sources: Record<string, Samples> = { ...samples, weapp: mini('weapp'), alipay: mini('alipay') }
+  const entries: Trace[] = []
+  const cache = new Map<string, string[]>()
   for (const target of targets) {
     assert.ok(Object.hasOwn(sources, target))
     for (const name of apis) {
-      const [kind, ...anchors] = Object.hasOwn(sources[target], name) ? sources[target][name] : ['untraced']
+      const [kind, ...anchors] = Object.hasOwn(sources[target], name) ? sources[target][name] : ['untraced'] as const
       const locations = anchors.map(([file, anchor]) => {
-        if (!cache.has(file)) cache.set(file, readFileSync(new URL('../../../packages/' + file, import.meta.url), 'utf8').split('\n'))
-        const line = cache.get(file).findIndex(text => text.includes(anchor))
+        let lines = cache.get(file)
+        if (!lines) {
+          lines = readFileSync(new URL('../../../packages/' + file, import.meta.url), 'utf8').split('\n')
+          cache.set(file, lines)
+        }
+        const line = lines.findIndex(text => text.includes(anchor))
         return line < 0 ? null : 'packages/' + file + ':' + (line + 1)
       })
       entries.push({ target, name, kind: locations.includes(null) ? 'review' : kind, locations })
@@ -52,8 +61,11 @@ export function nativeTrace ({ apis, targets = ['weapp', 'alipay', 'harmony', 'r
   return { runtimeVerified: false, entries }
 }
 
-export function deviceEvidence ({ expected, observations }: any) {
-  const fields = ['version', 'target', 'baseLibrary', 'build', 'api']
+const fields = ['version', 'target', 'baseLibrary', 'build', 'api'] as const
+type Device = Record<typeof fields[number], string>
+type Observation = Partial<Device> & { outcome: string }
+
+export function deviceEvidence ({ expected, observations }: { expected: Device, observations: Observation[] }) {
   assert.ok(fields.every(key => typeof expected[key] === 'string' && expected[key].trim()) && Array.isArray(observations))
   const matched = []
   const excluded = []

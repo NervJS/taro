@@ -8,9 +8,19 @@ import { frontmatter } from '../src/instructions.ts'
 import { safetyCases, safetyReport } from '../src/safety.ts'
 import { testQuality } from '../src/test-quality.ts'
 
+import type { review } from '../src/checks.ts'
+
 const root = new URL('../../../', import.meta.url)
 const cli = '.agents/maintenance/src/report.ts'
-function report (mode, value?: any) {
+type Reports = {
+  'safety-cases': typeof safetyCases
+  safety: typeof safetyReport
+  review: typeof review
+  history: typeof historyReport
+  tests: typeof testQuality
+}
+
+function report<K extends keyof Reports> (mode: K, ...[value]: Parameters<Reports[K]>): ReturnType<Reports[K]> {
   const args = value === undefined ? [cli, mode] : [cli, mode, '-']
   return JSON.parse(execFileSync(process.execPath, args, { input: JSON.stringify(value), cwd: root, encoding: 'utf8' }))
 }

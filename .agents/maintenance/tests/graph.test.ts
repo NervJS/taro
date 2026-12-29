@@ -32,6 +32,7 @@ const graph = {
 
 test('route queries preserve navigation, config and unresolved edges without reading files', () => {
   const result = graphReport({ graph, route: 'home?from=other#top' })
+  assert.equal(result.status, 'found')
   assert.equal(result.selected, '/home')
   assert.equal(result.references.items[0].via, 'navigateTo')
   assert.equal(result.dependencies.items[0].kind, 'usingComponent')
@@ -45,11 +46,13 @@ test('route queries preserve navigation, config and unresolved edges without rea
 
 test('bounded reverse component lookup crosses cycles once and stops at pages', () => {
   const result = graphReport({ graph, component: 'Title' })
+  assert.equal(result.status, 'found')
   assert.deepEqual(result.relatedPages.items, [{ route: '/home', depth: 2, via: 'card.tsx#default' }])
   assert.deepEqual(graphReport({ graph, component: 'title.tsx#default' }), result)
-  const refs = graphReport({ graph, component: './card', limit: 1 }).references
-  assert.equal(refs.items.length, 1)
-  assert.equal(refs.total, 2)
+  const card = graphReport({ graph, component: './card', limit: 1 })
+  assert.equal(card.status, 'found')
+  assert.equal(card.references.items.length, 1)
+  assert.equal(card.references.total, 2)
 })
 
 test('distinguish missing, ambiguous and unresolved selectors from a leaf with no dependencies', () => {

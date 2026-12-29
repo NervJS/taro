@@ -41,7 +41,7 @@ const targets = [
   }
 ]
 
-function status (path, allowEmpty = false) {
+function status (path: string, allowEmpty = false) {
   const file = statSync(path, { throwIfNoEntry: false })
   if (!file?.isFile()) return 'missing'
   return file.size || allowEmpty ? 'present' : 'empty'
@@ -61,7 +61,8 @@ export function platformReport (cwd = root) {
         // Metro identifies this tracked zero-byte marker by path in taroResolver.ts.
         return { name, status: status(require.resolve(name), name === '@tarojs/rn-supporter/entry-file.js') }
       } catch (error) {
-        if (!['MODULE_NOT_FOUND', 'ERR_PACKAGE_PATH_NOT_EXPORTED'].includes(error.code)) throw error
+        if (!error || typeof error !== 'object' || !('code' in error) ||
+          (error.code !== 'MODULE_NOT_FOUND' && error.code !== 'ERR_PACKAGE_PATH_NOT_EXPORTED')) throw error
         return { name, status: 'unresolved' }
       }
     })

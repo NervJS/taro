@@ -86,10 +86,10 @@ test('separate missing, empty, older, invalid and mismatched outputs in a tempor
   assert.equal(first['crates/native_binding/taro.test.node'], 'source-newer')
   put('target/wasm32-wasip1/release/swc_plugin_compile_mode.wasm', 'other')
   assert.equal(status()['packages/taro-helper/swc/swc_plugin_compile_mode.wasm'], 'different')
-  const local = report('artifacts')
+  const local: ReturnType<typeof artifacts> = report('artifacts')
   assert.ok(local.checked > 0)
   assert.deepEqual(Object.keys(local.missingVitePeers), ['react', 'vue3'])
-  for (const [framework, names] of Object.entries(local.missingVitePeers) as [string, string[]][]) {
+  for (const [framework, names] of Object.entries(local.missingVitePeers)) {
     const pkg = JSON.parse(readFileSync(new URL('packages/taro-framework-' + framework + '/package.json', root), 'utf8'))
     for (const name of names) assert.ok(Object.hasOwn(pkg.peerDependencies, name))
   }
