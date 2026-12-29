@@ -46,15 +46,14 @@ const NAPI_TRIPLE_TO_PLATFORM = {
  * - reviewCondition: 复查条件
  */
 const APPROVED_EXCEPTIONS = [
-  // 示例结构（当前无已审批例外）：
-  // {
-  //   name: 'eslint-config-taro',
-  //   expected: '^20.19.0 || >=22.13.0',
-  //   reason: 'PR #19782 引入 eslint-visitor-keys@5.0.1，22.12.0 严格安装报 EBADENGINE',
-  //   owner: '@maintainer',
-  //   approvedBy: 'G0/G1 decision record',
-  //   reviewCondition: '上游依赖放宽或 4.x 最低版本提升后复查'
-  // }
+  {
+    name: 'eslint-config-taro',
+    expected: '^20.19.0 || ^22.13.0 || >=24',
+    reason: '#19782 的 typescript-eslint 8 引入 eslint-visitor-keys@5，严格安装不支持 Node 22.12 和 23',
+    owner: 'eslint-config-taro 维护者',
+    approvedBy: 'docs/taro-4.4.0-node/migration-guide.md#eslint-config-taro（随该例外合入生效）',
+    reviewCondition: 'eslint-visitor-keys 放宽 Node 要求或 Taro 核心范围变更时复查'
+  }
 ]
 
 /**
