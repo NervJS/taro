@@ -59,6 +59,9 @@ JSON line for transport.
 - `unresolvedFailures` counts all failed JS assertions, suite errors and
   failed Rust suites without a tracked stack frame or suite path. Lowering
   the failure detail limit does not change this count.
+- A failed Jest or Vitest suite must resolve to a tracked test. If the
+  suite name is missing or invalid, selection uses the first recognized
+  test in the stack and keeps the first source frame for diagnosis.
 
 ```sh
 printf '%s\n' '{"limit":5}' | node .agents/maintenance/src/report.ts recall -
@@ -70,7 +73,8 @@ printf '%s\n' '{"limit":5,"sample":"validation"}' | node .agents/maintenance/src
 The default sample uses the curated cases. The optional recent sample
 examines up to 500 local non-merge fix candidates, taking up to 50 patches
 of at most 30 files that modify package source and existing tests. Stable
-patch IDs exclude backports and curated fixes. It samples different patches
+patch IDs exclude backports and curated fixes after checking the exact
+added and removed lines, including whitespace. It samples different patches
 but can include overlapping packages and defects.
 
 The selection samples are separate from the skill benchmark.
@@ -126,9 +130,10 @@ rows, recall and review decisions stay unchanged.
 - `deduplicated` counts the first scored case per stable patch in the
   sample after ignoring the root `pnpm-lock.yaml`. Check `duplicates` for
   the retained case ID.
-- `adjusted` also removes likely incidental test edits from both hits
-  and misses. Inspect `weak` for blank-line-only changes and changes
-  limited to numeric timeouts on inline `test` or `it` calls. A zero
+- `adjusted` also removes likely incidental JS and TS test edits from both
+  hits and misses. Inspect `weak` for changes limited to blank lines outside
+  literals and JSX text or numeric timeouts on inline `test` or `it` calls.
+  Rust tests and unparseable files retain their labels. A zero
   denominator gives null recall. Review these hints against the patch
   before drawing conclusions about coverage.
 

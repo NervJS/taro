@@ -27,16 +27,19 @@ const path = /^(packages|tests|crates)\/[\w./-]+\.(?:[cm]?[jt]sx?|rs)$/
 // Keep the pilot families fixed. New families enter development until explicitly reserved.
 const reserved = new Set(['windows-component', 'vite-filter', 'alipay-text', 'node-contains', 'calendar-time', 'video-context'])
 
-function git (args: string[], input?: string) {
+function gitBytes (args: string[], input?: string) {
   return execFileSync('git', ['--no-replace-objects', ...args], {
     cwd: root,
     input,
-    encoding: 'utf8',
     timeout: 10000,
     maxBuffer: 8 * 1024 * 1024,
     env: { ...process.env, LC_ALL: 'C', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
     stdio: ['pipe', 'pipe', 'pipe']
   })
+}
+
+function git (args: string[], input?: string) {
+  return gitBytes(args, input).toString('utf8')
 }
 
 function missingObject (error: unknown) {
@@ -69,7 +72,7 @@ function validate (item: unknown): asserts item is ReplayCase {
   }
 }
 
-function inspectFix (item: ReplayCase) {
+function inspectFix (item: ReplayCase, identify: PatchReader) {
   const parents = git(['rev-list', '--parents', '-n', '1', item.revision + '^{commit}']).trim().split(' ')
   const [revision, base] = parents
   if (!base) return null
@@ -78,27 +81,85 @@ function inspectFix (item: ReplayCase) {
   const changed = new Map<string, string>()
   for (let i = 0; i < diff.length - 1; i += 2) changed.set(diff[i + 1], diff[i])
   assert.ok([...item.source, ...item.test].every(file => changed.has(file)), 'Reference outside the fix')
-  const patchId = stablePatch(base, revision)
+  const patchId = identify(base, revision)
   const existing = item.test.filter(file => changed.get(file) === 'M')
   const added = item.test.filter(file => changed.get(file) === 'A')
   return { revision, base, patchId, existing, added }
 }
 
-function stablePatch (base: string, revision: string, ignoreLockfile = false) {
-  const patch = git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--diff-algorithm=myers',
-    '--unified=3', '--src-prefix=a/', '--dst-prefix=b/', base, revision, '--', ...(ignoreLockfile ? [':(exclude)pnpm-lock.yaml'] : [])])
-  const patchId = git(['patch-id', '--stable'], patch).split(' ')[0]
-  assert.match(patchId, /^[a-f0-9]{40,64}$/)
-  return patchId
+type PatchReader = (base: string, revision: string, ignoreLockfile?: boolean) => string
+
+// One index per replay. Keep existing Git IDs unless two different edits share
+// one: --stable strips spaces even inside strings. Ignore hunk offsets on backports.
+export function patchReader (): PatchReader {
+  const first = new Map<string, string>()
+  const reusable = new Map<string, string>()
+  return (base, revision, ignoreLockfile = false) => {
+    assert.ok([base, revision].every(value => /^[a-f0-9]{40,64}$/.test(value)))
+    const key = base + ':' + revision
+    const cached = reusable.get(key)
+    if (cached) return cached
+    const patch = git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--diff-algorithm=myers',
+      '--unified=3', '--src-prefix=a/', '--dst-prefix=b/', base, revision, '--', ...(ignoreLockfile ? [':(exclude)pnpm-lock.yaml'] : [])])
+    const stable = git(['patch-id', '--stable'], patch).split(' ')[0]
+    assert.match(stable, /^[a-f0-9]{40,64}$/)
+    const edits = contentId(stable, (patch.match(/^[+-][^\n]*/gm) ?? []).join('\n'))
+    if (!first.has(stable)) first.set(stable, edits)
+    const id = first.get(stable) === edits ? stable : edits
+    if (!ignoreLockfile && !/^diff --git a\/pnpm-lock\.yaml b\/pnpm-lock\.yaml$/m.test(patch)) reusable.set(key, id)
+    return id
+  }
+}
+
+type Label = { id: string, file: string, before: string, after: string, hit: boolean }
+
+// Git reports byte lengths. Decode each blob only after slicing its complete frame.
+function readBlobs (tests: Label[]) {
+  const refs = new Set(tests.flatMap(test => [test.before, test.after]))
+  const bytes = gitBytes(['cat-file', '--batch'], [...refs].join('\n') + '\n')
+  const blobs = new Map<string, string>()
+  let offset = 0
+  for (const ref of refs) {
+    const end = bytes.indexOf(10, offset)
+    const header = /^[a-f0-9]{40,64} blob (\d+)$/.exec(bytes.toString('utf8', offset, end))
+    assert.ok(end >= 0 && header, 'Expected a historical test blob')
+    offset = end + 1 + Number(header[1])
+    assert.equal(bytes[offset], 10, 'Truncated historical test blob')
+    blobs.set(ref, bytes.toString('utf8', end + 1, offset))
+    offset++
+  }
+  assert.equal(offset, bytes.length)
+  return (ref: string) => blobs.get(ref)!
+}
+
+// Smaller batches preserve the per-process buffer limit without retaining all
+// decoded files for a large replay. A single pair can still need two reads.
+function inspectLabels (tests: Label[], inspect: (test: Label, before: string, after: string) => void) {
+  if (!tests.length) return
+  let read: (ref: string) => string
+  try {
+    read = readBlobs(tests)
+  } catch (error) {
+    if (!(error instanceof Error) || !('code' in error) || error.code !== 'ENOBUFS') throw error
+    if (tests.length > 1) {
+      const middle = Math.floor(tests.length / 2)
+      inspectLabels(tests.slice(0, middle), inspect)
+      inspectLabels(tests.slice(middle), inspect)
+      return
+    }
+    read = ref => git(['cat-file', 'blob', ref])
+  }
+  for (const test of tests) inspect(test, read(test.before), read(test.after))
 }
 
 type ScoredCase = { id: string, base: string, hits: string[], missed: string[] }
 
 // Inspect historical labels only after ranking. Keep the first occurrence regardless of its score.
-export function labelAudit (rows: ScoredCase[], revisions = new Map<string, string>()) {
+export function labelAudit (rows: ScoredCase[], revisions = new Map<string, string>(), identify = patchReader()) {
   const seen = new Map<string, string>()
+  const tests: Label[] = []
   const duplicates = []
-  const weak = []
+  const weak: { id: string, path: string, reason: string }[] = []
   let hits = 0
   let total = 0
   let weakHits = 0
@@ -108,7 +169,7 @@ export function labelAudit (rows: ScoredCase[], revisions = new Map<string, stri
     const labels = [...row.hits, ...row.missed]
     if (!labels.length) continue
     assert.ok([base, revision].every(value => /^[a-f0-9]{40,64}$/.test(value)))
-    const patch = stablePatch(base, revision, true)
+    const patch = identify(base, revision, true)
     const duplicateOf = seen.get(patch)
     if (duplicateOf) {
       duplicates.push({ id, duplicateOf })
@@ -119,13 +180,17 @@ export function labelAudit (rows: ScoredCase[], revisions = new Map<string, stri
     total += labels.length
     for (const file of labels) {
       assert.ok(path.test(file) && !file.split('/').includes('..') && testFile.test(file))
-      const read = (ref: string) => git(['cat-file', 'blob', ref + ':' + file])
-      const reason = weakTestChange(file, read(base), read(revision))
-      if (!reason) continue
-      weak.push({ id, path: file, reason })
-      if (row.hits.includes(file)) weakHits++
+      const before = base + ':' + file
+      const after = revision + ':' + file
+      tests.push({ id, file, before, after, hit: row.hits.includes(file) })
     }
   }
+  inspectLabels(tests, ({ id, file, hit }, before, after) => {
+    const reason = weakTestChange(file, before, after)
+    if (!reason) return
+    weak.push({ id, path: file, reason })
+    if (hit) weakHits++
+  })
   const score = (hits: number, total: number) => ({ hits, total, recall: total ? hits / total : null })
   return { duplicates, weak, deduplicated: score(hits, total), adjusted: score(hits - weakHits, total - weak.length) }
 }
@@ -145,8 +210,8 @@ function fixLog (missing: Map<string, string[]>, range: string, revision: string
   }
 }
 
-export function recentCases (cases: Patch[], patches?: Set<string>, missing = new Map<string, string[]>()) {
-  return selectRecentCases(fixLog(missing, '-500', 'HEAD'), cases, stablePatch, patches, missing)
+export function recentCases (cases: Patch[], patches?: Set<string>, missing = new Map<string, string[]>(), identify = patchReader()) {
+  return selectRecentCases(fixLog(missing, '-500', 'HEAD'), cases, identify, patches, missing)
 }
 
 // Frozen before scoring. Only revisions are pinned, never the expected tests.
@@ -196,20 +261,20 @@ const validation = [
   '4dfb3a51fac4973de314d2e2357c5519975b6609'
 ]
 
-export function holdoutCases (cases: Patch[], sample: unknown = 'holdout', missing = new Map<string, string[]>()) {
+export function holdoutCases (cases: Patch[], sample: unknown = 'holdout', missing = new Map<string, string[]>(), identify = patchReader()) {
   assert.ok(sample === 'holdout' || sample === 'validation')
   const patches = new Set(cases.map(row => row.patchId))
-  const recent = recentCases(cases, patches, missing)
+  const recent = recentCases(cases, patches, missing, identify)
   const sources = new Set([...replayCases, ...recent].flatMap(row => row.source))
-  const original = frozenCases(holdout, patches, sources, missing)
+  const original = frozenCases(holdout, patches, sources, missing, identify)
   if (sample === 'holdout') return original
   for (const row of original.rows) {
     for (const file of row.source) sources.add(file)
   }
-  return frozenCases(validation, patches, sources, missing)
+  return frozenCases(validation, patches, sources, missing, identify)
 }
 
-function frozenCases (revisions: string[], patches: Set<string>, sources: Set<string>, missing: Map<string, string[]>) {
+function frozenCases (revisions: string[], patches: Set<string>, sources: Set<string>, missing: Map<string, string[]>, identify: PatchReader) {
   // A partial clone may still reveal the source paths of an unreadable patch.
   for (const files of missing.values()) {
     for (const file of files) sources.add(file)
@@ -219,7 +284,7 @@ function frozenCases (revisions: string[], patches: Set<string>, sources: Set<st
   const excluded = []
   for (const id of revisions) {
     const log = fixLog(missing, '--no-walk', id)
-    const [row] = selectRecentCases(log, [], stablePatch, patches, missing)
+    const [row] = selectRecentCases(log, [], identify, patches, missing)
     if (!log || missing.has(id)) {
       if (!missing.has(id)) missing.set(id, [])
       unavailable.push(id)
@@ -232,7 +297,7 @@ function frozenCases (revisions: string[], patches: Set<string>, sources: Set<st
 }
 
 export function selectRecentCases (
-  log: string, cases: Patch[], identify: typeof stablePatch,
+  log: string, cases: Patch[], identify: PatchReader,
   seen = new Set(cases.map(row => row.patchId)), missing = new Map<string, string[]>()
 ) {
   const rows = []
@@ -279,7 +344,7 @@ function origins (item: ReplayCase) {
 }
 
 // Group by patch before splitting. A backport retains its provenance but gets no extra vote.
-export function caseCheck (input: { drafts?: unknown[] }, inspect = inspectFix) {
+export function caseCheck (input: { drafts?: unknown[] }, inspect = inspectFix, identify = patchReader()) {
   const { drafts = [], ...extra } = input
   assert.ok(typeof input === 'object' && !Array.isArray(input) && !Object.keys(extra).length, 'Supply drafts only')
   assert.ok(Array.isArray(drafts) && drafts.length <= 30, 'Supply up to 30 drafts')
@@ -299,7 +364,7 @@ export function caseCheck (input: { drafts?: unknown[] }, inspect = inspectFix) 
     ids.add(item.id)
     let fix
     try {
-      fix = inspect(item)
+      fix = inspect(item, identify)
     } catch (error) {
       // Partial clones may lack trees or blobs needed to compute the patch.
       if (!missingObject(error)) throw error
@@ -339,17 +404,23 @@ export function blindCheck ({ id, materials }: { id: string, materials: string[]
   const item = replayCases.find(row => row.id === id)
   assert.ok(item && Array.isArray(materials) && materials.length && materials.every(value => typeof value === 'string'), 'Invalid blind materials')
   const cause = clean(item.causes[item.cause - 1])
-  const answerIndex = new RegExp(String.raw`(?:answer|cause|答案|正确选项)["'\s]*[:=：]\s*(["']?)${item.cause}(?!\d)\1`)
+  const key = String.raw`(?:\b(?:answer|cause)|答案|正确选项)["']?`
+  const incompleteKey = new RegExp(String.raw`${key}\s*[:=]?$`)
+  const answerIndex = new RegExp(String.raw`${key}\s*[:=]\s*(["']?)${item.cause}(?!\d|\.\d)\1`)
   const words = cause.split(' ')
   const excerpts = words.length < 4 ? [cause] : words.slice(3).map((_, i) => words.slice(i, i + 4).join(' '))
   const findings: { index: number, line: number, kind: string }[] = []
   for (const [index, material] of materials.entries()) {
     let previous = ''
+    let pending = ''
     for (const [line, raw] of material.split(/\r?\n/).entries()) {
       const value = clean(raw).replaceAll('\\', '/')
       const flag = (kind: string) => findings.push({ index, line: line + 1, kind })
       if (value.includes(item.revision.slice(0, 7))) flag('fix-revision')
-      if (answerIndex.test(value)) flag('answer-index')
+      // Carry only an unfinished field across lines and report the line containing its value.
+      const answer = (pending + ' ' + value.replace(/\*\*|__|`/g, '')).trim()
+      if (answerIndex.test(answer)) flag('answer-index')
+      pending = answer.match(incompleteKey)?.[0] ?? ''
       if ([...item.source, ...item.test].some(file => value.includes(clean(file)))) flag('answer-path')
       const window = (previous + ' ' + value).trim()
       if (excerpts.some(part => window.includes(part))) flag('answer-excerpt')

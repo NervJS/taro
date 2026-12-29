@@ -6,12 +6,13 @@ import { fileURLToPath } from 'node:url'
 
 import { measure } from '../../skills/taro-performance/scripts/measure-vitest.ts'
 import { overloadConflict } from '../src/api.ts'
-import { caseCheck, holdoutCases, labelAudit, recentCases } from '../src/benchmark.ts'
+import { caseCheck, holdoutCases, labelAudit, patchReader, recentCases } from '../src/benchmark.ts'
 import { apiKnowledge, scheduleChecks, selectTests } from '../src/coverage.ts'
 import { replayCases } from '../src/evaluation.ts'
 import { deviceEvidence, nativeTrace } from '../src/native-trace.ts'
 import { testSummary } from '../src/results.ts'
 import { matchArtifacts, recall, selectionAudit, stability, testBudget } from '../src/selection.ts'
+import { weakTestChange } from '../src/test-quality.ts'
 
 test('every consumer suite including deferred checks has a finite path from a changed package', () => {
   const { selected, deferred } = selectTests({ files: ['packages/shared/src/native-apis.ts'], limit: 1 })
@@ -245,11 +246,62 @@ test('missing recent blobs stay visible and their sources cannot enter a frozen 
   assert.throws(() => recall({ sample: 'recent' }), /git diff failed/)
 })
 
+test('blank lines inside literals, snapshots and JSX are real test data', () => {
+  const path = 'packages/app/tests/demo.spec.tsx'
+  for (const before of [
+    'expect(text).toBe(`first\n\nlast`)',
+    `expect(text).toMatchInlineSnapshot(\`first \${value}\n\nlast\`)`,
+    'const element = <p>first\n\nlast</p>'
+  ]) {
+    assert.equal(weakTestChange(path, before, '\n' + before), 'blank-lines-only')
+    assert.equal(weakTestChange(path, before, before.replace('\n\n', '\n')), null)
+  }
+  assert.equal(weakTestChange(path, 'test(\n\n', 'test(\n'), null)
+  assert.equal(weakTestChange('tests/one.rs', 'assert_eq!(s, "a\n\nb");', 'assert_eq!(s, "a\nb");'), null)
+})
+
+test('replay keeps distinct assertions when stable patch IDs ignore spaces inside strings', t => {
+  const base = 'a'.repeat(40)
+  const [first, second, copy, locked] = ['b', 'c', 'd', 'e'].map(id => id.repeat(40))
+  const file = 'packages/app/tests/a.spec.ts'
+  const log = [first, second, copy, locked].map(id => '\0' + id + ' ' + base +
+    ' fix: space\0\nM\0packages/app/src/a.ts\0M\0' + file + '\0').join('')
+  const git = childProcess.execFileSync
+  let diffs = 0
+  const mock = t.mock.method(childProcess, 'execFileSync', (command: string, args: string[], options: { input?: string }) => {
+    if (args[1] === 'log') return log
+    if (args[1] === 'patch-id') return git(command, args, options)
+    assert.equal(args[1], 'diff')
+    diffs++
+    const exclude = args.at(-1) === ':(exclude)pnpm-lock.yaml'
+    const id = args.at(exclude ? -3 : -2)
+    const line = id === copy ? 2 : 1
+    const diff = ['diff --git a/' + file + ' b/' + file, '--- a/' + file, '+++ b/' + file,
+      '@@ -' + line + ' +' + line + ' @@', '-expect(value).toBe("old")',
+      '+expect(value).toBe("' + (id === first ? 'ab' : 'a b') + '")', ''].join('\n')
+    if (id !== locked || exclude) return diff
+    return diff + 'diff --git a/pnpm-lock.yaml b/pnpm-lock.yaml\n--- a/pnpm-lock.yaml\n+++ b/pnpm-lock.yaml\n@@ -1 +1 @@\n-old\n+new\n'
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    mock.mock.restore()
+    syncBuiltinESMExports()
+  })
+  const identify = patchReader()
+  assert.deepEqual(recentCases([], undefined, undefined, identify).map(row => row.id), [first, second, locked])
+  assert.notEqual(identify(base, first, true), identify(base, second, true))
+  assert.equal(diffs, 4)
+  assert.equal(identify(base, second, true), identify(base, locked, true))
+  assert.equal(diffs, 5)
+})
+
 test('label audit removes lockfile variants and weak hits and misses only from supplementary scores', t => {
   const base = 'a'.repeat(40)
   const [first, copy, distinct] = ['b', 'c', 'd'].map(id => id.repeat(40))
   const [timing, blank, assertion] = ['timing', 'blank', 'assertion'].map(name => 'packages/app/tests/' + name + '.spec.ts')
-  const original = "test('check', () => { expect(value).toBe(1) })"
+  const original = "test('检查', () => { expect(value).toBe(1) })"
+  let reads = 0
+  let capacity = Infinity
   const mock = t.mock.method(childProcess, 'execFileSync', (_: string, args: string[], options: { input?: string }) => {
     if (args[1] === 'diff') {
       assert.equal(args.at(-1), ':(exclude)pnpm-lock.yaml')
@@ -257,11 +309,18 @@ test('label audit removes lockfile variants and weak hits and misses only from s
     }
     if (args[1] === 'patch-id') return options.input
     assert.equal(args[1], 'cat-file')
-    const [id, path] = args.at(-1)!.split(':')
-    if (id === base) return original
-    if (path === blank) return '\n   \n' + original
-    const changed = original.slice(0, -1) + ', 30000)'
-    return path === timing ? changed : changed.replace('toBe(1)', 'toBe(2)')
+    reads++
+    assert.ok(args.includes('--batch'))
+    const refs = options.input!.trimEnd().split('\n')
+    assert.equal(refs.length, new Set(refs).size)
+    if (refs.length > capacity) throw Object.assign(new Error('large batch'), { code: 'ENOBUFS' })
+    return Buffer.from(refs.map(ref => {
+      const [id, path] = ref.split(':')
+      const changed = original.slice(0, -1) + ', 30000)'
+      const body = id === base ? original : path === blank ? '\n   \n' + original
+        : path === timing ? changed : changed.replace('toBe(1)', 'toBe(2)')
+      return base + ' blob ' + Buffer.byteLength(body) + '\n' + body + '\n'
+    }).join(''))
   })
   syncBuiltinESMExports()
   t.after(() => {
@@ -269,7 +328,9 @@ test('label audit removes lockfile variants and weak hits and misses only from s
     syncBuiltinESMExports()
   })
   const row = { id: first, base, hits: [blank], missed: [timing, assertion] }
-  const audit = labelAudit([row, { ...row, id: copy }, { id: distinct, base, hits: [assertion], missed: [] }])
+  const rows = [row, { ...row, id: copy }, { id: distinct, base, hits: [assertion], missed: [] }]
+  const audit = labelAudit(rows)
+  assert.equal(reads, 1)
   assert.deepEqual(audit.duplicates, [{ id: copy, duplicateOf: first }])
   assert.deepEqual(audit.deduplicated, { hits: 2, total: 4, recall: 0.5 })
   assert.deepEqual(audit.weak, [
@@ -278,6 +339,8 @@ test('label audit removes lockfile variants and weak hits and misses only from s
   ])
   assert.deepEqual(audit.adjusted, { hits: 1, total: 2, recall: 0.5 })
   assert.deepEqual(labelAudit([{ ...row, missed: [timing] }]).adjusted, { hits: 0, total: 0, recall: null })
+  capacity = 2
+  assert.deepEqual(labelAudit(rows), audit)
 })
 
 test('proxy misses require explicit review and unlabelled cases cannot create false positives', () => {

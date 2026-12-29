@@ -7,6 +7,7 @@ import { stripVTControlCharacters } from 'node:util'
 
 import { impact } from './impact.ts'
 import { inspectTestRun } from './results.ts'
+import { testFile } from './test-files.ts'
 import { loadTypeScript } from './workspace-deps.ts'
 
 import type { CompilerHost, Identifier, Node, Symbol as TsSymbol } from 'typescript'
@@ -15,6 +16,7 @@ import type { TestRun } from './results.ts'
 type Position = { file: string, line: number, column: number }
 type SymbolQuery = { files: string[], symbol: string, limit?: number, at?: Position }
 type FailureQuery = { failure: TestRun, files: string[], radius?: number, maxBytes?: number }
+type FailureLocation = { location: { file: string, line: number, column?: number } | null, testFile?: string }
 
 const root = realpathSync(fileURLToPath(new URL('../../../', import.meta.url)))
 const source = /^(?:packages|tests|crates|\.agents)\/.*\.(?:[cm]?[jt]sx?|rs)$/
@@ -126,30 +128,34 @@ export function symbols ({ files, symbol, limit = 20, at }: SymbolQuery) {
   }
 }
 
-function locate (text: string, tracked: Set<string>) {
+function locate (text: string, tracked: Set<string>, findSuite: boolean): FailureLocation {
   const clean = stripVTControlCharacters(text).replaceAll('\\', '/')
   // A checkout prefix may itself contain a directory named tests or packages.
   const frames = clean.matchAll(/(?:^|[\s(/])(?=((?:packages|tests|crates|\.agents)\/[^\r\n():]+?):(\d+)(?::(\d+))?)/gm)
+  let location = null
   for (const [, file, line, column] of frames) {
     if (tracked.has(file) && Number.isSafeInteger(+line) && +line > 0) {
-      return { file, line: +line, ...(Number.isSafeInteger(+column) && +column > 0 && { column: +column }) }
+      // A production frame can precede the calling test. Retain both for their distinct purposes.
+      location ??= { file, line: +line, ...(Number.isSafeInteger(+column) && +column > 0 && { column: +column }) }
+      if (!findSuite) break
+      if (testFile.test(file) && !file.endsWith('.rs')) return { location, testFile: file }
     }
   }
-  return null
+  return { location }
 }
 
 export function failures (input: TestRun) {
   const tracked = trackedSources()
   const failedFiles = new Set<string>()
-  const locations: { location: ReturnType<typeof locate>, testFile?: string }[] = []
+  const locations: FailureLocation[] = []
   let unresolvedFailures = 0
   const { summary } = inspectTestRun(input, (detailed, stack, name) => {
-    const testFile = typeof name === 'string' ? locate(name + ':1', tracked)?.file : undefined
-    if (testFile) failedFiles.add(testFile)
-    if (!detailed && testFile) return
-    const location = locate(stack, tracked)
-    if (!location && !testFile) unresolvedFailures++
-    if (detailed) locations.push({ location, ...(testFile && { testFile }) })
+    const suite = typeof name === 'string' ? locate(name + ':1', tracked, true).testFile : undefined
+    const detail = detailed || !suite ? locate(stack, tracked, !suite && input.runner !== 'rust') : { location: null }
+    if (suite) detail.testFile = suite
+    if (detail.testFile) failedFiles.add(detail.testFile)
+    if (!detail.location && !detail.testFile) unresolvedFailures++
+    if (detailed) locations.push(detail)
   })
   const details = summary.failures.map((failure, index) => ({ ...failure, ...locations[index] }))
   return { ...summary, failures: details, failedFiles: [...failedFiles], unresolvedFailures }

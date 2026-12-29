@@ -3,6 +3,7 @@ import { readFileSync } from 'node:fs'
 
 import { tasks } from './catalog.ts'
 import { contentId, knownIds, matchingInstructions, validationPlan } from './instructions.ts'
+import { testFile } from './test-files.ts'
 
 const decisions: [heading: string, pattern: RegExp][] = [
   ['Watch dependencies', /miniPlugin\.ts|mini-e2e\.spec/i],
@@ -121,9 +122,14 @@ const surfaces: [area: string, pattern: RegExp, check: string][] = [
     'Review lockfile changes, minimum tool versions and a clean install.']
 ]
 
+export function isProductionPath (path: string) {
+  return !/^(?:\.agents|\.github)\/|\.md$/i.test(path) &&
+    !/(?:^|\/)(?:tests?|__tests__|__snapshots__|__mocks__|__fixtures__)\//i.test(path) &&
+    !testFile.test(path.toLowerCase())
+}
+
 export function releaseReport ({ files }: { files: string[] }) {
-  const production = validate(files).filter(path =>
-    !/^(?:\.agents|\.github|tests)\/|\/(?:tests|__tests__|__snapshots__)\/|\.(?:spec|test)\.[jt]sx?$|\.md$/i.test(path))
+  const production = validate(files).filter(isProductionPath)
   const plan = validationPlan(production)
   const risks = []
   const flagged = new Set<string>()

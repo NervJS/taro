@@ -17,12 +17,31 @@ function chain (node: Node): string[] {
   return []
 }
 
+function parseTest (path: string, source: string) {
+  ts ??= loadTypeScript()
+  const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest)
+  if ('parseDiagnostics' in tree && Array.isArray(tree.parseDiagnostics) && !tree.parseDiagnostics.length) return tree
+}
+
+// Blank lines can be part of an inline snapshot, tagged template or JSX child.
+function literalData (path: string, source: string) {
+  const tree = parseTest(path, source)
+  if (!tree) return null
+  const values: string[] = []
+  function visit (node: Node) {
+    if (ts.isJsxText(node)) values.push(node.getFullText(tree))
+    else if (ts.isStringLiteral(node) || ts.isTemplateLiteralToken(node)) values.push(node.getText(tree))
+    else ts.forEachChild(node, visit)
+  }
+  visit(tree)
+  return JSON.stringify(values)
+}
+
 // Ignore only a numeric timeout on an inline test, never a delay or number in its body.
 function withoutTimeouts (path: string, source: string) {
   if (!/,\s*\d[\d_]*\s*,?\s*\)/.test(source)) return source
-  ts ??= loadTypeScript()
-  const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest)
-  if ('parseDiagnostics' in tree && Array.isArray(tree.parseDiagnostics) && tree.parseDiagnostics.length) return source
+  const tree = parseTest(path, source)
+  if (!tree) return source
   const ranges: [number, number][] = []
   function visit (node: Node) {
     ts.forEachChild(node, visit)
@@ -39,10 +58,13 @@ function withoutTimeouts (path: string, source: string) {
 }
 
 export function weakTestChange (path: string, before: string, after: string) {
-  if (before === after || before.includes('\0') || after.includes('\0')) return null
+  if (before === after || before.includes('\0') || after.includes('\0') || path.endsWith('.rs')) return null
   const nonempty = (text: string) => text.split(/\r?\n/).filter(line => line.trim()).join('\n')
-  if (nonempty(before) === nonempty(after)) return 'blank-lines-only'
-  if (!path.endsWith('.rs') && withoutTimeouts(path, before) === withoutTimeouts(path, after)) return 'timeout-only'
+  if (nonempty(before) === nonempty(after)) {
+    const data = literalData(path, before)
+    return data !== null && data === literalData(path, after) ? 'blank-lines-only' : null
+  }
+  if (withoutTimeouts(path, before) === withoutTimeouts(path, after)) return 'timeout-only'
   return null
 }
 

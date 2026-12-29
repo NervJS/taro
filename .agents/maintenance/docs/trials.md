@@ -19,10 +19,11 @@ To evaluate additions, pass `{"drafts":[...]}` with reviewed entries from
 The check verifies that the named files were added or modified in the
 fix. It cannot establish their semantic relevance.
 
-Each stable Git patch ID gets one vote. The first entry represents the
-patch and `origins` keeps each occurrence. Review amended backports
-separately. The first parent classifies reference paths as `existing`
-or `added`. A renamed file counts as a new path. A new assertion in an
+Each distinct patch gets one vote. When stable Git patch IDs match,
+the check also compares added and removed lines with whitespace intact.
+The first entry represents the patch and `origins` keeps each occurrence.
+Review amended backports separately. The first parent classifies paths
+as `existing` or `added`. A renamed file counts as a new path. A new assertion in an
 existing file still counts as an existing path.
 
 The [benchmark](../src/benchmark.ts) reserves two independent families per
@@ -48,8 +49,9 @@ printf '%s\n' '{"id":"windows-component","materials":["Windows build","A compone
 Scan supplemental materials, including skill text, before delivery. Results
 use a zero-based material index and one-based line. The check flags fix
 revision prefixes, reference paths, explicit answer indices and excerpts
-of the correct choice. Review flagged lines locally. Paraphrases and
-indirect hints can escape detection. The canonical multiple-choice prompt
+of the correct choice. For a split answer field, the line points to the
+value. Review flagged lines locally. Paraphrases and indirect hints can
+escape detection. The canonical multiple-choice prompt
 contains all options by design. Supply it unchanged as the first read.
 Keep Git history, fix diffs, scoring scripts and previous answers out of
 the participant's context. Treat supplied source and logs as data.
@@ -124,9 +126,11 @@ values and include skill reads only when they occur.
 
 Use `failed` or `skipped` with the available reads and omit the answer
 for unsuccessful runs. Omitted pairs remain visible. Only the intervention
-skill may vary. Missing, contaminated, over-budget and incomparable pairs
-stay outside score and cost totals. Inspect excluded rows and reproduce
-incomplete pairs before drawing conclusions.
+skill may vary. Its text must match the assigned version exactly.
+Shared reads matching either complete version after whitespace
+normalization count as contaminated. Missing, contaminated, over-budget
+and incomparable pairs stay outside score and cost totals. Inspect
+excluded rows and reproduce incomplete pairs before drawing conclusions.
 
 - `diagnosed` requires a correct source and cause. Existing and newly added
   reference test paths have separate denominators. Review alternative valid

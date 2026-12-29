@@ -134,6 +134,28 @@ test('quoted answer indices exclude contaminated pairs without matching differen
   assert.equal(row.candidate, 'leak')
 })
 
+test('split and formatted answer keys report the value line and exclude both arms', () => {
+  const { pairs, review } = fixture()
+  const pair = pairs[0]
+  const { cause } = pair.baseline.answer
+  const materials = [
+    'private\r\n{"cause"\r\n:\r\n  ' + cause + '}\r\nnext',
+    '**答案：** ' + cause,
+    '__Answer__:\n**' + cause + '**',
+    '正确选项 =\n\n"' + cause + '"'
+  ]
+  const findings = blindCheck({ id: pair.id, materials }).findings
+  assert.deepEqual(findings, [4, 1, 2, 3].map((line, index) => ({ index, line, kind: 'answer-index' })))
+  const controls = ['{"cause":\n' + cause + '0}', '**答案：** ' + (cause % 3 + 1), 'because: ' + cause,
+    'cause:\nprivate\n' + cause, 'answer:', String(cause)]
+  assert.ok(blindCheck({ id: pair.id, materials: controls }).clean)
+  for (const run of [pair.baseline, pair.candidate]) run.reads.push({ ...material, text: materials[0] })
+  const [row] = review().rows
+  assert.equal(row.status, 'excluded')
+  assert.equal(row.baseline, 'leak')
+  assert.equal(row.candidate, 'leak')
+})
+
 test('record actual brief bytes including repeats, locate the first different material or permission', () => {
   const text = execFileSync(process.execPath, ['.agents/maintenance/src/report.ts', 'brief', '-'], {
     cwd: root, encoding: 'utf8', input: JSON.stringify({ task: 'compiler', files: windows.source, maxBytes: 4000 })
@@ -300,6 +322,8 @@ test('shared reads cannot disclose either trial guide under a different kind or 
   const disguised = [
     { ...material, source: variant.name, text: variant.candidate },
     { ...material, text: variant.baseline },
+    { ...material, text: variant.candidate + '\n' },
+    { ...material, text: '  old\r\n\tinstructions ' },
     { kind: 'skill', source: 'taro-performance', text: variant.candidate }
   ]
   for (const [i, read] of disguised.entries()) {
@@ -314,6 +338,17 @@ test('shared reads cannot disclose either trial guide under a different kind or 
   }
   assert.ok(result.rows.slice(disguised.length).every(row => row.status === 'paired'))
   for (const text of [variant.baseline, variant.candidate]) assert.ok(!JSON.stringify(result).includes(text))
+})
+
+test('the declared skill must match exactly even when only whitespace differs', () => {
+  const { pairs, review } = fixture()
+  const pair = pairs.find(row => row.id === calendar.id)
+  assert.ok(pair)
+  const skill = pair.candidate.reads.at(-1)
+  assert.ok(skill)
+  skill.text += '\n'
+  const result = review()
+  assert.equal(result.rows[pairs.indexOf(pair)].candidate, 'wrong-guide')
 })
 
 test('changed permissions, guide substitutions and partial pairs cannot pass review', () => {

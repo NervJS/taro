@@ -77,6 +77,23 @@ test('a production change with no selected tests requires manual validation', ()
   assert.ok(result.checks.some(check => check.includes('manual validation')))
 })
 
+test('fixtures and automation neither create production risk nor cover a real source change', () => {
+  const files = [
+    'packages/taro-rn-runner/__tests__/mock/src/app.tsx',
+    'packages/project-graph/src/__tests__/__mocks__/app-basic/app.config.ts',
+    'packages/taro-cli/src/__tests__/fixtures/default/types/index.d.ts',
+    'packages/taro-h5/__mocks__/platform.ts',
+    '.agents/maintenance/src/report.ts'
+  ]
+  const fixtures = prPlan({ pr: { ...pr, files } })
+  assert.equal(fixtures.risk.level, 'low')
+  assert.deepEqual(fixtures.untested, [])
+  const mixed = prPlan({ pr: { ...pr, files: [...files, 'packages/taro-rn-runner/src/index.ts'] } })
+  assert.deepEqual(mixed.untested, ['packages/taro-rn-runner/'])
+  assert.ok(mixed.risk.reasons.includes('no-test-change'))
+  assert.ok(mixed.risk.reasons.includes('missing-evidence'))
+})
+
 test('both sides of a rename guide review, only the current test is suggested', () => {
   const from = 'packages/taro-h5/__tests__/base/index.test.ts'
   const result = prPlan({

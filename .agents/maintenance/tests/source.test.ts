@@ -125,6 +125,44 @@ test('checkout directories named tests or packages do not mask tracked suite and
   assert.ok(selection.selected[0].reasons.includes('failed-suite'))
 })
 
+test('recover tracked JS suites from the stack without replacing the first diagnostic frame', () => {
+  const other = 'packages/taro-runtime/tests/class.spec.ts'
+  const data = {
+    success: false,
+    numTotalTests: 1,
+    numFailedTestSuites: 4,
+    numFailedTests: 1,
+    numPendingTests: 0,
+    numPassedTests: 0,
+    numTodoTests: 0,
+    testResults: [
+      {
+        name: 'redacted',
+        status: 'failed',
+        assertionResults: [{
+          status: 'failed',
+          failureMessages: ['at pay (/private/' + payment + ':4:11)\n at /private/' + testFile + ':8:2']
+        }]
+      },
+      { name: payment, status: 'failed', message: 'at /private/' + other + ':2:3', assertionResults: [] },
+      { status: 'failed', message: 'at /private/' + testFile + ':3:4', assertionResults: [] },
+      { name: utils, status: 'failed', message: 'at /private/packages/unknown.test.ts:1', assertionResults: [] }
+    ]
+  }
+  for (const runner of ['jest', 'vitest'] as const) {
+    const result = failures({ runner, data, limit: 4 })
+    assert.deepEqual(result.failures[0].location, { file: payment, line: 4, column: 11 })
+    assert.deepEqual(result.failures.map(row => row.testFile), [testFile, other, testFile, undefined])
+    assert.deepEqual(result.failedFiles, [testFile, other])
+    assert.equal(result.unresolvedFailures, 1)
+    const selection = selectTests({ files: ['README.md'], failure: { runner, data, limit: 1 }, limit: 1 })
+    assert.equal(selection.selected[0].value, testFile)
+    assert.ok(selection.selected[0].reasons.includes('failed-suite'))
+    assert.ok(selection.requiredGaps.some(row => row.value === other && row.reasons.includes('failed-suite')))
+    assert.equal(selection.unresolvedFailures, 1)
+  }
+})
+
 test('unresolved failure counts include omitted assertions, suite errors and Rust suites', () => {
   const data = {
     success: false,

@@ -7,7 +7,7 @@ import { testFile } from './benchmark.ts'
 import { isApiPath } from './catalog.ts'
 import { review } from './checks.ts'
 import { selectTests } from './coverage.ts'
-import { releaseReport } from './planning.ts'
+import { isProductionPath, releaseReport } from './planning.ts'
 import { owner } from './test-ranking.ts'
 import { loadPicomatch } from './workspace-deps.ts'
 
@@ -138,8 +138,8 @@ export function prPlan (
   const { risks, downstream, inspect } = releaseReport({ files })
   const suggested = reviewers(files, repositoryOwners ?? codeowners, contributions, pr.author)
   const tests = testPlan(current, removed)
-  const sources = files.filter(path => /\/(?:src|types)\//.test(path) && !testFile.test(path) && !/\.md$/i.test(path))
-  const production = risks.length || inspect.length || sources.length
+  const sources = files.filter(path => /\/(?:src|types)\//.test(path) && isProductionPath(path))
+  const production = risks.length || inspect.length
   const reasons: RiskReason[] = []
   if (sources.some(path => /^packages\/[^/]+\/types\//.test(path) || isApiPath(path))) {
     reasons.push('public-api')

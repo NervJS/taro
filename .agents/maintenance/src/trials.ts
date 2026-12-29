@@ -116,9 +116,11 @@ export function trialPlan (input: PlanInput, registry = caseCheck({})) {
   return prepare(input, registry)
 }
 
+const compact = (text: string) => text.trim().replace(/\s+/g, ' ')
+
 function assessment (
   run: Run, item: typeof replayCases[number], row: Registry['cases'][number], prompt: string,
-  variant: ReviewInput['variant'], arm: Arm, names: string[]
+  variant: ReviewInput['variant'] & { normalized: Set<string> }, arm: Arm, names: string[]
 ) {
   const info = trace(run)
   if (run.status !== 'answered') return { info, issue: run.status }
@@ -132,9 +134,9 @@ function assessment (
       assert.ok(names.includes(read.source), 'Unknown skill')
       selected.add(read.source)
     }
-    // Shared materials must not reveal either version of the intervention.
+    // Only normalize shared materials. The assigned intervention must match byte for byte.
     const intervention = read.kind === 'skill' && read.source === variant.name
-    if (intervention ? read.text !== variant[arm] : arms.some(key => read.text === variant[key])) {
+    if (intervention ? read.text !== variant[arm] : variant.normalized.has(compact(read.text))) {
       return { info, issue: 'wrong-guide', step: i + 1 }
     }
     const { findings } = blindCheck({ id: item.id, materials: [read.text, read.source] })
@@ -211,6 +213,7 @@ export function trialReview ({ split, seed, rounds, suite, variant, pairs }: Rev
   const names = discover([], []).skills.map(skill => skill.name)
   assert.ok(names.includes(variant?.name) && arms.every(arm => typeof variant[arm] === 'string' && variant[arm].trim()) &&
     variant.baseline !== variant.candidate, 'Supply two distinct versions of one skill')
+  const guides = { ...variant, normalized: new Set(arms.map(arm => compact(variant[arm]))) }
   assert.ok(Array.isArray(pairs) && pairs.length <= plan.schedule.length, 'Invalid trial pairs')
   const submitted = new Map<string, Pair>()
   let last = -1
@@ -239,8 +242,8 @@ export function trialReview ({ split, seed, rounds, suite, variant, pairs }: Rev
     if (!pair?.baseline || !pair.candidate) {
       return { ...common, status: 'missing' as const, baseline: pair?.baseline?.status ?? 'missing', candidate: pair?.candidate?.status ?? 'missing' }
     }
-    const left = assessment(pair.baseline, item, row, question.prompt, variant, 'baseline', names)
-    const right = assessment(pair.candidate, item, row, question.prompt, variant, 'candidate', names)
+    const left = assessment(pair.baseline, item, row, question.prompt, guides, 'baseline', names)
+    const right = assessment(pair.candidate, item, row, question.prompt, guides, 'candidate', names)
     const mismatch = difference(left.info, right.info, variant.name)
     if (!left.result || !right.result || mismatch) {
       return {

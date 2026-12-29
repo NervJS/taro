@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { artifacts } from './artifacts.ts'
-import { caseCheck, holdoutCases, labelAudit, recentCases } from './benchmark.ts'
+import { caseCheck, holdoutCases, labelAudit, patchReader, recentCases } from './benchmark.ts'
 import { replayCases } from './evaluation.ts'
 import { historyAt } from './history.ts'
 import { inspectTestRun } from './results.ts'
@@ -82,10 +82,11 @@ export function recall ({ limit = 5, sample = 'cases', strategy = 'focused', rev
   assert.ok(Number.isInteger(limit) && limit >= 1 && limit <= 10)
   assert.ok(['cases', 'recent', 'holdout', 'validation'].includes(sample))
   assert.ok(Number.isInteger(minFiles) && minFiles >= 1 && minFiles <= limit)
-  const { cases, unavailable } = caseCheck({})
+  const identify = patchReader()
+  const { cases, unavailable } = caseCheck({}, undefined, identify)
   const missing = new Map<string, string[]>()
-  const holdout = ['holdout', 'validation'].includes(sample) ? holdoutCases(cases, sample, missing) : null
-  const cohort: ReplayCase[] = holdout ? holdout.rows : sample === 'recent' ? recentCases(cases, undefined, missing) : cases.map(({ id, origins, existing, added }) => {
+  const holdout = ['holdout', 'validation'].includes(sample) ? holdoutCases(cases, sample, missing, identify) : null
+  const cohort: ReplayCase[] = holdout ? holdout.rows : sample === 'recent' ? recentCases(cases, undefined, missing, identify) : cases.map(({ id, origins, existing, added }) => {
     const replay = replayCases.find(item => item.id === id)
     assert.ok(replay, 'Missing replay case')
     return { id, base: origins[0].base, source: replay.source, existing, added }
@@ -145,7 +146,7 @@ export function recall ({ limit = 5, sample = 'cases', strategy = 'focused', rev
     minFiles,
     rows,
     audit: selectionAudit(rows, reviews),
-    labelAudit: labelAudit(rows, new Map(cases.map(row => [row.id, row.origins[0].revision]))),
+    labelAudit: labelAudit(rows, new Map(cases.map(row => [row.id, row.origins[0].revision])), identify),
     unavailable: holdout ? [...missing.keys()] : [...unavailable, ...missing.keys()],
     excluded: holdout?.excluded ?? [],
     hits,
