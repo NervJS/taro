@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { selectTests } from '../src/coverage.ts'
 import { delta } from '../src/delta.ts'
 import { failures, symbols } from '../src/source.ts'
 
@@ -92,6 +93,72 @@ test('Rust failures use frames from their own suite and retain summary line poin
   assert.equal(result.failures[1].location, null)
   assert.ok('line' in result.failures[1])
   assert.equal(result.failures[1].line, 4)
+})
+
+test('checkout directories named tests or packages do not mask tracked suite and stack paths', () => {
+  const data = {
+    success: false,
+    numTotalTests: 0,
+    numFailedTestSuites: 2,
+    numFailedTests: 0,
+    numPendingTests: 0,
+    numPassedTests: 0,
+    numTodoTests: 0,
+    testResults: [
+      {
+        name: '/private/tests/checkout/' + testFile,
+        status: 'failed',
+        assertionResults: [],
+        message: ('at pay (C:/work/packages/checkout/' + payment + ':4:11)').replaceAll('/', '\\')
+      },
+      { name: '/private/tests/checkout/other' + testFile, status: 'failed', assertionResults: [], message: 'private' }
+    ]
+  }
+  const failure = { runner: 'jest' as const, data }
+  const result = failures(failure)
+  assert.deepEqual(result.failedFiles, [testFile])
+  assert.deepEqual(result.failures[0].location, { file: payment, line: 4, column: 11 })
+  assert.equal(result.failures[1].testFile, undefined)
+  assert.ok(!JSON.stringify(result).includes('private'))
+  const selection = selectTests({ files: [utils], failure, limit: 1 })
+  assert.equal(selection.selected[0].value, testFile)
+  assert.ok(selection.selected[0].reasons.includes('failed-suite'))
+})
+
+test('unresolved failure counts include omitted assertions, suite errors and Rust suites', () => {
+  const data = {
+    success: false,
+    numTotalTests: 22,
+    numFailedTestSuites: 3,
+    numFailedTests: 22,
+    numPendingTests: 0,
+    numPassedTests: 0,
+    numTodoTests: 0,
+    testResults: [
+      { name: testFile, status: 'failed', assertionResults: Array(20).fill({ status: 'failed' }) },
+      {
+        name: '/private/unknown.ts',
+        status: 'failed',
+        assertionResults: [
+          { status: 'failed', failureMessages: ['private'] },
+          { status: 'failed', failureMessages: [payment + ':4:1'] }
+        ]
+      },
+      { status: 'failed', message: 'private', assertionResults: [] }
+    ]
+  }
+  const summary = 'test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out'
+  const rust = ['crates/native_binding/src/lib.rs:1', summary, 'private', summary, 'private', summary].join('\n')
+  for (const input of [{ runner: 'vitest', data }, { runner: 'rust', data: rust }] as const) {
+    for (const limit of [1, 20]) {
+      const failure = { ...input, limit }
+      const result = failures(failure)
+      assert.equal(result.failures.length, Math.min(limit, input.runner === 'rust' ? 3 : 23))
+      assert.equal(result.unresolvedFailures, 2)
+      assert.ok(!JSON.stringify(result).includes('private'))
+      assert.equal(selectTests({ files: ['README.md'], failure }).unresolvedFailures, 2)
+    }
+  }
 })
 
 test('shorthand properties refer to their value declaration', () => {

@@ -295,6 +295,27 @@ test('failed, contaminated, skipped and missing rounds stay visible and never co
   assert.throws(() => review({ pairs: [pairs[0], pairs[0]] }))
 })
 
+test('shared reads cannot disclose either trial guide under a different kind or source', () => {
+  const { pairs, review } = fixture()
+  const disguised = [
+    { ...material, source: variant.name, text: variant.candidate },
+    { ...material, text: variant.baseline },
+    { kind: 'skill', source: 'taro-performance', text: variant.candidate }
+  ]
+  for (const [i, read] of disguised.entries()) {
+    for (const run of [pairs[i].baseline, pairs[i].candidate]) run.reads.push(read)
+  }
+  const result = review()
+  assert.ok(result.pending.includes('incomplete-pairs'))
+  for (const row of result.rows.slice(0, disguised.length)) {
+    assert.equal(row.status, 'excluded')
+    assert.equal(row.baseline, 'wrong-guide')
+    assert.equal(row.candidate, 'wrong-guide')
+  }
+  assert.ok(result.rows.slice(disguised.length).every(row => row.status === 'paired'))
+  for (const text of [variant.baseline, variant.candidate]) assert.ok(!JSON.stringify(result).includes(text))
+})
+
 test('changed permissions, guide substitutions and partial pairs cannot pass review', () => {
   const { pairs, review } = fixture()
   const skill = pairs.find(row => row.id === calendar.id)?.candidate.reads.at(-1)

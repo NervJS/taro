@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 
 import { artifacts } from './artifacts.ts'
-import { caseCheck, holdoutCases, recentCases } from './benchmark.ts'
+import { caseCheck, holdoutCases, labelAudit, recentCases } from './benchmark.ts'
 import { replayCases } from './evaluation.ts'
 import { historyAt } from './history.ts'
 import { inspectTestRun } from './results.ts'
@@ -145,6 +145,7 @@ export function recall ({ limit = 5, sample = 'cases', strategy = 'focused', rev
     minFiles,
     rows,
     audit: selectionAudit(rows, reviews),
+    labelAudit: labelAudit(rows, new Map(cases.map(row => [row.id, row.origins[0].revision]))),
     unavailable: holdout ? [...missing.keys()] : [...unavailable, ...missing.keys()],
     excluded: holdout?.excluded ?? [],
     hits,

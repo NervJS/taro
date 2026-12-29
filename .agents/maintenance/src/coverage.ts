@@ -180,7 +180,7 @@ export function selectTests ({
     unowned: impact.unowned,
     consumers: impact.consumers.length,
     failureStatus: failed?.status ?? null,
-    unresolvedFailures: frames.filter(row => !row.location && !row.testFile).length,
+    unresolvedFailures: failed?.unresolvedFailures ?? 0,
     pages
   }
 }

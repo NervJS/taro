@@ -56,6 +56,9 @@ JSON line for transport.
 - `select-tests` includes package chains for direct and indirect suites, even
   when deferred. [File selection](improvement.md#test-selection) and
   `recall` share the same ranker. Run each sample separately.
+- `unresolvedFailures` counts all failed JS assertions, suite errors and
+  failed Rust suites without a tracked stack frame or suite path. Lowering
+  the failure detail limit does not change this count.
 
 ```sh
 printf '%s\n' '{"limit":5}' | node .agents/maintenance/src/report.ts recall -
@@ -114,6 +117,20 @@ package commands and page checks stay outside the denominator. A co-change
 is a proxy for relevance. Shallow history limits the available evidence.
 After tuning on missed cases, treat results on those patches as regression
 checks. Use fresh, unseen fixes to estimate how well the rules generalize.
+
+### Review recall labels
+
+`labelAudit` adds two supplementary scores after selection. The original
+rows, recall and review decisions stay unchanged.
+
+- `deduplicated` counts the first scored case per stable patch in the
+  sample after ignoring the root `pnpm-lock.yaml`. Check `duplicates` for
+  the retained case ID.
+- `adjusted` also removes likely incidental test edits from both hits
+  and misses. Inspect `weak` for blank-line-only changes and changes
+  limited to numeric timeouts on inline `test` or `it` calls. A zero
+  denominator gives null recall. Review these hints against the patch
+  before drawing conclusions about coverage.
 
 ### Review possible false positives
 

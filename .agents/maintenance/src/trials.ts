@@ -118,7 +118,7 @@ export function trialPlan (input: PlanInput, registry = caseCheck({})) {
 
 function assessment (
   run: Run, item: typeof replayCases[number], row: Registry['cases'][number], prompt: string,
-  variant: { name: string, text: string }, names: string[]
+  variant: ReviewInput['variant'], arm: Arm, names: string[]
 ) {
   const info = trace(run)
   if (run.status !== 'answered') return { info, issue: run.status }
@@ -130,8 +130,12 @@ function assessment (
     if (!i) continue
     if (read.kind === 'skill') {
       assert.ok(names.includes(read.source), 'Unknown skill')
-      if (read.source === variant.name && read.text !== variant.text) return { info, issue: 'wrong-guide' }
       selected.add(read.source)
+    }
+    // Shared materials must not reveal either version of the intervention.
+    const intervention = read.kind === 'skill' && read.source === variant.name
+    if (intervention ? read.text !== variant[arm] : arms.some(key => read.text === variant[key])) {
+      return { info, issue: 'wrong-guide', step: i + 1 }
     }
     const { findings } = blindCheck({ id: item.id, materials: [read.text, read.source] })
     if (findings.length) return { info, issue: 'leak', step: i + 1 }
@@ -235,8 +239,8 @@ export function trialReview ({ split, seed, rounds, suite, variant, pairs }: Rev
     if (!pair?.baseline || !pair.candidate) {
       return { ...common, status: 'missing' as const, baseline: pair?.baseline?.status ?? 'missing', candidate: pair?.candidate?.status ?? 'missing' }
     }
-    const left = assessment(pair.baseline, item, row, question.prompt, { name: variant.name, text: variant.baseline }, names)
-    const right = assessment(pair.candidate, item, row, question.prompt, { name: variant.name, text: variant.candidate }, names)
+    const left = assessment(pair.baseline, item, row, question.prompt, variant, 'baseline', names)
+    const right = assessment(pair.candidate, item, row, question.prompt, variant, 'candidate', names)
     const mismatch = difference(left.info, right.info, variant.name)
     if (!left.result || !right.result || mismatch) {
       return {

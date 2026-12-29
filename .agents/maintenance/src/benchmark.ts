@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process'
 import { replayCases } from './evaluation.ts'
 import { contentId } from './instructions.ts'
 import { testFile } from './test-files.ts'
+import { weakTestChange } from './test-quality.ts'
 
 export { testFile }
 
@@ -83,12 +84,50 @@ function inspectFix (item: ReplayCase) {
   return { revision, base, patchId, existing, added }
 }
 
-function stablePatch (base: string, revision: string) {
+function stablePatch (base: string, revision: string, ignoreLockfile = false) {
   const patch = git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--diff-algorithm=myers',
-    '--unified=3', '--src-prefix=a/', '--dst-prefix=b/', base, revision, '--'])
+    '--unified=3', '--src-prefix=a/', '--dst-prefix=b/', base, revision, '--', ...(ignoreLockfile ? [':(exclude)pnpm-lock.yaml'] : [])])
   const patchId = git(['patch-id', '--stable'], patch).split(' ')[0]
   assert.match(patchId, /^[a-f0-9]{40,64}$/)
   return patchId
+}
+
+type ScoredCase = { id: string, base: string, hits: string[], missed: string[] }
+
+// Inspect historical labels only after ranking. Keep the first occurrence regardless of its score.
+export function labelAudit (rows: ScoredCase[], revisions = new Map<string, string>()) {
+  const seen = new Map<string, string>()
+  const duplicates = []
+  const weak = []
+  let hits = 0
+  let total = 0
+  let weakHits = 0
+  for (const row of rows) {
+    const { id, base } = row
+    const revision = revisions.get(id) ?? id
+    const labels = [...row.hits, ...row.missed]
+    if (!labels.length) continue
+    assert.ok([base, revision].every(value => /^[a-f0-9]{40,64}$/.test(value)))
+    const patch = stablePatch(base, revision, true)
+    const duplicateOf = seen.get(patch)
+    if (duplicateOf) {
+      duplicates.push({ id, duplicateOf })
+      continue
+    }
+    seen.set(patch, id)
+    hits += row.hits.length
+    total += labels.length
+    for (const file of labels) {
+      assert.ok(path.test(file) && !file.split('/').includes('..') && testFile.test(file))
+      const read = (ref: string) => git(['cat-file', 'blob', ref + ':' + file])
+      const reason = weakTestChange(file, read(base), read(revision))
+      if (!reason) continue
+      weak.push({ id, path: file, reason })
+      if (row.hits.includes(file)) weakHits++
+    }
+  }
+  const score = (hits: number, total: number) => ({ hits, total, recall: total ? hits / total : null })
+  return { duplicates, weak, deduplicated: score(hits, total), adjusted: score(hits - weakHits, total - weak.length) }
 }
 
 // A second cohort independent of the curated fix IDs. Select cases by change

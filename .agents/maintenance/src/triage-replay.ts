@@ -6,7 +6,7 @@ import { triageMetrics } from './triage-metrics.ts'
 
 import type { IssueSnapshot } from './intake.ts'
 
-type Snapshot = Omit<IssueSnapshot, 'search'> & {
+type Snapshot = IssueSnapshot & {
   confirmedLabels?: string[]
   confirmedRelated?: number[]
   aiOrder?: unknown
@@ -43,9 +43,10 @@ function outcome (related: number[], { aiOrder: order, confirmedRelated: confirm
 
 export function triageReplay ({ cases }: { cases: Snapshot[] }) {
   assert.ok(Array.isArray(cases) && cases.length, 'Supply a nonempty issue window')
-  const observations = cases.map(({ repo, issue, candidates, confirmedLabels, confirmedRelated, provenance }) => {
+  const observations = cases.map(({ repo, issue, candidates, confirmedLabels, confirmedRelated, provenance, search = provenance?.search }) => {
     // Never use judgments or a recorded model response to construct the baseline.
-    const { labels, related, missingInfo } = issuePlan({ repo, issue, candidates, search: provenance?.search })
+    assert.ok(provenance?.search === undefined || provenance.search === search, 'Conflicting search statuses')
+    const { labels, related, missingInfo } = issuePlan({ repo, issue, candidates, search })
     assert.ok(repo.toLowerCase() === cases[0].repo.toLowerCase(), 'Use one repository per replay')
     return { number: issue.number, labels: labels.suggested, related, missingInfo, confirmedLabels, confirmedRelated }
   })

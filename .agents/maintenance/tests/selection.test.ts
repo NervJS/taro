@@ -6,7 +6,7 @@ import { fileURLToPath } from 'node:url'
 
 import { measure } from '../../skills/taro-performance/scripts/measure-vitest.ts'
 import { overloadConflict } from '../src/api.ts'
-import { caseCheck, holdoutCases, recentCases } from '../src/benchmark.ts'
+import { caseCheck, holdoutCases, labelAudit, recentCases } from '../src/benchmark.ts'
 import { apiKnowledge, scheduleChecks, selectTests } from '../src/coverage.ts'
 import { replayCases } from '../src/evaluation.ts'
 import { deviceEvidence, nativeTrace } from '../src/native-trace.ts'
@@ -32,7 +32,9 @@ test('score only pre-existing tests against parent history', () => {
   assert.throws(() => recall({ limit: 11 }))
   // @ts-expect-error Unknown strategies are invalid at both boundaries.
   assert.throws(() => recall({ strategy: 'unknown' }))
-  const { rows, total, hits, unavailable, baseline, gained, lost, ranked, recommendations, saved, lostHits, belowLimit, notRecommended, audit } = recall({})
+  const { rows, total, hits, unavailable, baseline, gained, lost, ranked, recommendations, saved, lostHits, belowLimit, notRecommended, audit, labelAudit } = recall({})
+  assert.equal(labelAudit.adjusted.total + labelAudit.weak.length, labelAudit.deduplicated.total)
+  assert.ok(labelAudit.deduplicated.total <= total)
   assert.equal(lostHits + belowLimit + notRecommended, total - hits)
   assert.equal(audit.scored + audit.unlabelled, recommendations)
   assert.equal(audit.unmatched + hits, audit.scored)
@@ -241,6 +243,41 @@ test('missing recent blobs stay visible and their sources cannot enter a frozen 
   }
   error.stderr = 'fatal: not a git repository'
   assert.throws(() => recall({ sample: 'recent' }), /git diff failed/)
+})
+
+test('label audit removes lockfile variants and weak hits and misses only from supplementary scores', t => {
+  const base = 'a'.repeat(40)
+  const [first, copy, distinct] = ['b', 'c', 'd'].map(id => id.repeat(40))
+  const [timing, blank, assertion] = ['timing', 'blank', 'assertion'].map(name => 'packages/app/tests/' + name + '.spec.ts')
+  const original = "test('check', () => { expect(value).toBe(1) })"
+  const mock = t.mock.method(childProcess, 'execFileSync', (_: string, args: string[], options: { input?: string }) => {
+    if (args[1] === 'diff') {
+      assert.equal(args.at(-1), ':(exclude)pnpm-lock.yaml')
+      return args.at(-3) === distinct ? distinct : first
+    }
+    if (args[1] === 'patch-id') return options.input
+    assert.equal(args[1], 'cat-file')
+    const [id, path] = args.at(-1)!.split(':')
+    if (id === base) return original
+    if (path === blank) return '\n   \n' + original
+    const changed = original.slice(0, -1) + ', 30000)'
+    return path === timing ? changed : changed.replace('toBe(1)', 'toBe(2)')
+  })
+  syncBuiltinESMExports()
+  t.after(() => {
+    mock.mock.restore()
+    syncBuiltinESMExports()
+  })
+  const row = { id: first, base, hits: [blank], missed: [timing, assertion] }
+  const audit = labelAudit([row, { ...row, id: copy }, { id: distinct, base, hits: [assertion], missed: [] }])
+  assert.deepEqual(audit.duplicates, [{ id: copy, duplicateOf: first }])
+  assert.deepEqual(audit.deduplicated, { hits: 2, total: 4, recall: 0.5 })
+  assert.deepEqual(audit.weak, [
+    { id: first, path: blank, reason: 'blank-lines-only' },
+    { id: first, path: timing, reason: 'timeout-only' }
+  ])
+  assert.deepEqual(audit.adjusted, { hits: 1, total: 2, recall: 0.5 })
+  assert.deepEqual(labelAudit([{ ...row, missed: [timing] }]).adjusted, { hits: 0, total: 0, recall: null })
 })
 
 test('proxy misses require explicit review and unlabelled cases cannot create false positives', () => {

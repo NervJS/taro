@@ -17,6 +17,35 @@ function chain (node: Node): string[] {
   return []
 }
 
+// Ignore only a numeric timeout on an inline test, never a delay or number in its body.
+function withoutTimeouts (path: string, source: string) {
+  if (!/,\s*\d[\d_]*\s*,?\s*\)/.test(source)) return source
+  ts ??= loadTypeScript()
+  const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest)
+  if ('parseDiagnostics' in tree && Array.isArray(tree.parseDiagnostics) && tree.parseDiagnostics.length) return source
+  const ranges: [number, number][] = []
+  function visit (node: Node) {
+    ts.forEachChild(node, visit)
+    if (!ts.isCallExpression(node) || node.arguments.length !== 3 ||
+      !ts.isIdentifier(node.expression) || !['test', 'it'].includes(node.expression.text)) return
+    const [, callback, timeout] = node.arguments
+    if ((ts.isArrowFunction(callback) || ts.isFunctionExpression(callback)) && ts.isNumericLiteral(timeout)) {
+      ranges.push([callback.end, timeout.end])
+    }
+  }
+  visit(tree)
+  for (const [start, end] of ranges.reverse()) source = source.slice(0, start) + source.slice(end)
+  return source
+}
+
+export function weakTestChange (path: string, before: string, after: string) {
+  if (before === after || before.includes('\0') || after.includes('\0')) return null
+  const nonempty = (text: string) => text.split(/\r?\n/).filter(line => line.trim()).join('\n')
+  if (nonempty(before) === nonempty(after)) return 'blank-lines-only'
+  if (!path.endsWith('.rs') && withoutTimeouts(path, before) === withoutTimeouts(path, after)) return 'timeout-only'
+  return null
+}
+
 function inspect (body: Node) {
   const assertions: ('snapshot' | 'spy' | 'constant' | 'other')[] = []
   let mocks = 0

@@ -128,7 +128,8 @@ export function symbols ({ files, symbol, limit = 20, at }: SymbolQuery) {
 
 function locate (text: string, tracked: Set<string>) {
   const clean = stripVTControlCharacters(text).replaceAll('\\', '/')
-  const frames = clean.matchAll(/(?:^|[\s(/])((?:packages|tests|crates|\.agents)\/[^\r\n():]+?):(\d+)(?::(\d+))?/gm)
+  // A checkout prefix may itself contain a directory named tests or packages.
+  const frames = clean.matchAll(/(?:^|[\s(/])(?=((?:packages|tests|crates|\.agents)\/[^\r\n():]+?):(\d+)(?::(\d+))?)/gm)
   for (const [, file, line, column] of frames) {
     if (tracked.has(file) && Number.isSafeInteger(+line) && +line > 0) {
       return { file, line: +line, ...(Number.isSafeInteger(+column) && +column > 0 && { column: +column }) }
@@ -138,30 +139,20 @@ function locate (text: string, tracked: Set<string>) {
 }
 
 export function failures (input: TestRun) {
-  const { summary, lines, suites } = inspectTestRun(input)
   const tracked = trackedSources()
-  const suiteFile = (suite: typeof suites[number]) => typeof suite.name === 'string' ? locate(suite.name + ':1', tracked)?.file : undefined
-  // Keep mandatory reruns independent of the bounded, redacted stack details.
-  const failedFiles = suites
-    .filter(suite => suite.status === 'failed' || suite.assertionResults.some(item => item.status === 'failed'))
-    .map(suiteFile).filter((file): file is string => file !== undefined)
-  let previous = 0
-  type LocatedFailure = typeof summary.failures[number] & { location: ReturnType<typeof locate>, testFile?: string }
-  const locations: LocatedFailure[] = summary.failures.map(failure => {
-    if ('line' in failure) {
-      const log = lines.slice(previous, failure.line - 1)
-      previous = failure.line
-      const start = log.findLastIndex(line => line.startsWith('test result:'))
-      return { ...failure, location: locate(log.slice(start + 1).join('\n'), tracked) }
-    }
-    const suite = suites[failure.suite]
-    const test = failure.index === undefined ? undefined : suite.assertionResults[failure.index]
-    const stack = test ? test.failureMessages?.join('\n') : suite.message
-    const location = locate(stack ?? '', tracked)
-    const file = suiteFile(suite)
-    return { ...failure, location, ...(file && { testFile: file }) }
+  const failedFiles = new Set<string>()
+  const locations: { location: ReturnType<typeof locate>, testFile?: string }[] = []
+  let unresolvedFailures = 0
+  const { summary } = inspectTestRun(input, (detailed, stack, name) => {
+    const testFile = typeof name === 'string' ? locate(name + ':1', tracked)?.file : undefined
+    if (testFile) failedFiles.add(testFile)
+    if (!detailed && testFile) return
+    const location = locate(stack, tracked)
+    if (!location && !testFile) unresolvedFailures++
+    if (detailed) locations.push({ location, ...(testFile && { testFile }) })
   })
-  return { ...summary, failures: locations, failedFiles: [...new Set<string>(failedFiles)] }
+  const details = summary.failures.map((failure, index) => ({ ...failure, ...locations[index] }))
+  return { ...summary, failures: details, failedFiles: [...failedFiles], unresolvedFailures }
 }
 
 // Only caller-approved paths may disclose source. Preserve the order of first failures.

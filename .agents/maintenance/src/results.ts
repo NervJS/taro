@@ -4,6 +4,7 @@ import { stripVTControlCharacters } from 'node:util'
 import { diagnose } from './diagnose.ts'
 
 export type TestRun = { runner: 'jest' | 'vitest' | 'rust', data: unknown, exitCode?: number, limit?: number }
+type VisitFailure = (detailed: boolean, stack: string, suiteName?: unknown) => void
 
 type Assertion = { status?: string | null, failureMessages?: string[] | null }
 type Suite = {
@@ -35,7 +36,7 @@ function count (number: unknown) {
 }
 
 // Point back to the supplied report by array index, never echo test names, paths or logs.
-function javascript (runner: 'jest' | 'vitest', data: unknown, limit: number) {
+function javascript (runner: 'jest' | 'vitest', data: unknown, limit: number, visit?: VisitFailure) {
   assert.ok(record(data) && Array.isArray(data.testResults) && typeof data.success === 'boolean', 'Expected Jest or Vitest JSON')
   const suites: unknown[] = data.testResults
   assert.ok(suites.every(isSuite), 'Expected test assertions')
@@ -44,6 +45,16 @@ function javascript (runner: 'jest' | 'vitest', data: unknown, limit: number) {
   const skipped = count(data.numPendingTests) + count(data.numTodoTests)
   const failedSuites = count(data.numFailedTestSuites)
   const failures: { suite: number, index?: number, category: string }[] = []
+  const failure = (suite: number, index?: number) => {
+    const detailed = failures.length < limit
+    if (!detailed && !visit) return
+    const file = suites[suite]
+    const stack = index === undefined ? file.message ?? '' : file.assertionResults[index].failureMessages?.join('\n') ?? ''
+    visit?.(detailed, stack, file.name)
+    if (!detailed) return
+    const category = diagnose(stack).category ?? (index === undefined ? 'suite' : 'unknown')
+    failures.push(index === undefined ? { suite, category } : { suite, index, category })
+  }
   let passedCases = 0
   let skippedCases = 0
   let passedSuites = 0
@@ -68,14 +79,11 @@ function javascript (runner: 'jest' | 'vitest', data: unknown, limit: number) {
       else if (item.status !== 'failed') incomplete = true
       if (item.status !== 'failed') continue
       failedCases++
-      if (failures.length < limit) {
-        const reason = diagnose((item.failureMessages ?? []).join('\n'))
-        failures.push({ suite, index, category: reason.category ?? 'unknown' })
-      }
+      failure(suite, index)
     }
     if (file.status === 'failed' && failedCases === before) {
       suiteError = true
-      if (failures.length < limit) failures.push({ suite, category: diagnose(file.message ?? '').category ?? 'suite' })
+      failure(suite)
     }
   }
   // Jest counts files, while Vitest also counts nested suites.
@@ -91,10 +99,11 @@ function javascript (runner: 'jest' | 'vitest', data: unknown, limit: number) {
   return { passed, failed, skipped, failedSuites, failures, complete, error, suites, lines: [] }
 }
 
-function rust (data: unknown, limit: number) {
+function rust (data: unknown, limit: number, visit?: VisitFailure) {
   assert.ok(typeof data === 'string', 'Expected a complete libtest log')
   const lines = stripVTControlCharacters(data).split(/\r?\n/)
   const suites: Suite[] = []
+  let suiteStart = 0
   const failures: { line: number, category: string }[] = []
   const totals = { passed: 0, failed: 0, skipped: 0, filtered: 0, failedSuites: 0, failures }
   let summaries = 0
@@ -119,18 +128,20 @@ function rust (data: unknown, limit: number) {
     totals.filtered = count(totals.filtered + Number(filtered))
     if (status === 'FAILED' || Number(failed)) {
       totals.failedSuites++
+      visit?.(totals.failures.length < limit, lines.slice(suiteStart, index).join('\n'))
       if (totals.failures.length < limit) totals.failures.push({ line: index + 1, category: 'suite' })
     }
+    suiteStart = index + 1
   }
   return { ...totals, complete: summaries > 0 && !incomplete && running === undefined, error: totals.failedSuites > 0, lines, suites }
 }
 
-// Keep raw suites and log lines local to failure location lookup.
-export function inspectTestRun ({ runner, data, exitCode, limit = 3 }: TestRun) {
+// Visit every failure for location accounting, but retain only bounded, redacted details.
+export function inspectTestRun ({ runner, data, exitCode, limit = 3 }: TestRun, visit?: VisitFailure) {
   assert.ok(['jest', 'vitest', 'rust'].includes(runner), 'Unknown runner')
   assert.ok(Number.isInteger(limit) && limit >= 1 && limit <= 20, 'Invalid failure limit')
   if (exitCode !== undefined) count(exitCode)
-  const { complete, error, lines, suites, ...summary } = runner === 'rust' ? rust(data, limit) : javascript(runner, data, limit)
+  const { complete, error, lines, suites, ...summary } = runner === 'rust' ? rust(data, limit, visit) : javascript(runner, data, limit, visit)
   const failed = error || summary.failed > 0 || (exitCode !== undefined && exitCode !== 0)
   const status = failed ? 'failed' : complete && exitCode === 0 && summary.passed > 0 ? 'passed' : 'inconclusive'
   return { summary: { runner, status, ...summary }, complete, lines, suites }

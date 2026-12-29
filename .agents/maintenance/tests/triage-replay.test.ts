@@ -50,6 +50,32 @@ test('replay recomputes the local rules and scores first-result gains and losses
   assert.deepEqual(triageReplay({ cases }), replay)
 })
 
+test('replay preserves search failures in both issue snapshots and legacy provenance', () => {
+  const sample = { ...snapshot(42), confirmedRelated: [9] }
+  for (const search of ['incomplete', 'unavailable', 'skipped'] as const) {
+    const recorded = { ...provenance, search }
+    for (const row of [
+      { ...sample, search, provenance: undefined },
+      { ...sample, provenance: recorded },
+      { ...sample, search, provenance: recorded }
+    ]) {
+      const replay = triageReplay({ cases: [row] })
+      assert.deepEqual(replay.results[0].related, [])
+      assert.equal(replay.metrics.related.recall, 0)
+      assert.equal(replay.comparison.paired, 0)
+    }
+  }
+  const available = triageReplay({ cases: [{ ...sample, search: 'available', provenance: { ...provenance, search: 'available' } }] })
+  assert.equal(available.comparison.improved, 1)
+})
+
+test('conflicting search statuses cannot silently change replay metrics', () => {
+  const sample = { ...snapshot(42), confirmedRelated: [9] }
+  assert.throws(() => triageReplay({
+    cases: [{ ...sample, search: 'incomplete', provenance: { ...provenance, search: 'available' } }]
+  }), /Conflicting search/)
+})
+
 test('unreviewed, unpaired and malformed orders cannot change the paired denominator', () => {
   const cases = [
     snapshot(41),
