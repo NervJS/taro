@@ -67,7 +67,9 @@ test('review attempts and judged findings have separate denominators', () => {
   assert.equal(metrics([]).quotaFailureRate, null)
   assert.equal(metrics([data[1]]).usefulRate, null)
   assert.throws(() => metrics([...data, data[0]]), /repeated/)
+  assert.throws(() => metrics([{ ...data[1], status: 'constructor' }]), /Invalid review/)
   assert.throws(() => metrics([{ ...data[0], status: 'quota' }]), /Failed attempts/)
+  assert.throws(() => metrics([{ ...data[0], outcomes: ['__proto__'] }]), /Invalid finding/)
   assert.throws(() => metrics([{ ...data[0], outcomes: ['unknown'] }]), /Invalid finding/)
 })
 
@@ -122,5 +124,6 @@ test('reject repeated cells, unknown targets, absent evidence and missing revisi
   assert.throws(() => compatibility(line + '\n' + line, 'abcdef1'), /Repeated/)
   assert.throws(() => compatibility('PASS unknown react vite', 'abcdef1'), /Invalid/)
   assert.throws(() => compatibility('Starting', 'abcdef1'), /No compare-mini/)
+  assert.throws(() => compatibility('constructor weapp react vite', 'abcdef1'), /No compare-mini/)
   assert.throws(() => compatibility(line), /SHA/)
 })

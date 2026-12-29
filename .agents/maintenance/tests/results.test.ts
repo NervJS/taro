@@ -35,7 +35,7 @@ test('count assertions separately from suite errors and require completion evide
 
 test('Jest suite counts must match the file results even when all assertions are present', () => {
   const suites = { numTotalTestSuites: 1, numPassedTestSuites: 1, numPendingTestSuites: 0 }
-  const status = (change, runner: 'jest' | 'vitest' = 'jest') => testSummary({ runner, data: { ...pass, ...suites, ...change }, exitCode: 0 }).status
+  const status = (change: object, runner: 'jest' | 'vitest' = 'jest') => testSummary({ runner, data: { ...pass, ...suites, ...change }, exitCode: 0 }).status
   assert.equal(status({}), 'passed')
   assert.equal(status({ numTotalTestSuites: 2 }), 'inconclusive')
   assert.equal(status({ numTotalTestSuites: 2, numPassedTestSuites: 2 }), 'inconclusive')
@@ -83,10 +83,17 @@ test('cap failure details and omit untrusted names and stack traces', () => {
   assert.throws(() => testSummary({ runner: 'jest', data: { ...data, numFailedTests: -1 } }))
 })
 
+test('reject malformed suites and assertion messages before locating failures', () => {
+  for (const suite of [null, {}, { assertionResults: [null] }, { assertionResults: [{ failureMessages: [42] }] }]) {
+    const data = { ...pass, testResults: [suite] }
+    assert.throws(() => testSummary({ runner: 'jest', data }), /Expected test assertions/)
+  }
+})
+
 test('Rust suite summaries retain skipped and filtered counts and flag incomplete or failed runs', () => {
   const ok = 'test result: ok. 2 passed; 0 failed; 1 ignored; 0 measured; 3 filtered out; finished in 0.00s'
   const failed = 'test result: FAILED. 0 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out'
-  const summary = (data, exitCode = 0) => testSummary({ runner: 'rust', data, exitCode })
+  const summary = (data: string, exitCode = 0) => testSummary({ runner: 'rust', data, exitCode })
   assert.equal(summary(ok).status, 'passed')
   assert.equal(summary(ok, 101).status, 'failed')
   assert.equal(summary('running 2 tests').status, 'inconclusive')

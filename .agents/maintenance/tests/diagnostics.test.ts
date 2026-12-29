@@ -18,14 +18,14 @@ test('native target matches the Linux ARM binding loader', () => {
 })
 
 const root = new URL('../../../', import.meta.url)
-function report (mode, input?: string) {
+function report (mode: string, input?: string) {
   const args = ['.agents/maintenance/src/report.ts', mode]
   if (input !== undefined) args.push('-')
   return JSON.parse(execFileSync(process.execPath, args, { cwd: root, input, encoding: 'utf8' }))
 }
 
 test('find the shortest production path, stop at development edges and handle cycles', () => {
-  const projects = [
+  const projects: Parameters<typeof impact>[1] = [
     { dir: 'a', pkg: { name: 'a', dependencies: { c: '*' } } },
     { dir: 'b', pkg: { name: 'b', dependencies: { a: '*' } } },
     { dir: 'c', pkg: { name: 'c', optionalDependencies: { b: '*' }, devDependencies: { a: '*' } } },
@@ -48,7 +48,7 @@ test('real shared packages recommend each consuming runner once', () => {
   assert.ok(summary.total >= summary.direct.length)
   assert.ok(summary.direct.includes('@tarojs/rspack-runner'))
   assert.ok(summary.packageSuites.includes('pnpm --filter @tarojs/rspack-runner run test:ci'))
-  const plan = report('impact', path + '\0packages/taro-helper/src/index.ts\0')
+  const plan: ReturnType<typeof downstreamPlan> = report('impact', path + '\0packages/taro-helper/src/index.ts\0')
   assert.deepEqual(plan.changed, ['@tarojs/helper', '@tarojs/shared'])
   for (const name of ['rspack', 'vite', 'webpack5']) {
     assert.equal(plan.packageSuites.filter(cmd => cmd.includes('@tarojs/' + name + '-runner ')).length, 1)
@@ -59,7 +59,7 @@ test('real shared packages recommend each consuming runner once', () => {
 test('separate missing, empty, older, invalid and mismatched outputs in a temporary fixture', t => {
   const dir = mkdtempSync(join(tmpdir(), 'taro-artifacts-'))
   t.after(() => rmSync(dir, { recursive: true, force: true }))
-  function put (file, data) {
+  function put (file: string, data: string | Buffer) {
     const path = join(dir, file)
     mkdirSync(dirname(path), { recursive: true })
     writeFileSync(path, data)
@@ -138,14 +138,15 @@ test('publish symptoms without answers and score real files, causes and tests in
   const prompts = report('cases')
   assert.deepEqual(prompts, questions())
   for (const prompt of prompts) assert.deepEqual(Object.keys(prompt), ['id', 'symptom', 'causes'])
-  const answers = [
+  const cases: [string, string, number, string][] = [
     ['watch-assets', 'taro-runner-utils/src/bundler/miniPlugin.ts', 2, 'packages/taro-rspack-runner/tests/mini-e2e.spec.ts'],
     ['native-entry', 'taro-webpack5-runner/src/plugins/MiniPlugin.ts', 1, 'packages/taro-webpack5-runner/tests/mini-plugin-common-chunks.spec.ts'],
     ['mini-styles', 'taro-vite-runner/src/defaultConfig/defaultConfig.mini.ts', 3, 'packages/taro-vite-runner/tests/mini/postcss.spec.ts'],
     ['hot-context', 'taro-framework-react/src/runtime/react-meta.ts', 2, 'tests/__tests__/react-meta-isolation.spec.ts'],
     ['empty-tokens', 'taro-runtime/src/dom/class-list.ts', 1, 'packages/taro-runtime/tests/class.spec.ts'],
     ['existing-token', 'taro-runtime/src/dom/class-list.ts', 3, 'packages/taro-runtime/tests/class.spec.ts']
-  ].map(([id, file, cause, test]: [string, string, number, string]) => ({ id, source: 'packages/' + file, cause, test }))
+  ]
+  const answers = cases.map(([id, file, cause, test]) => ({ id, source: 'packages/' + file, cause, test }))
   for (const answer of answers) {
     assert.ok(existsSync(new URL(answer.source, root)), answer.source)
     assert.ok(existsSync(new URL(answer.test, root)), answer.test)

@@ -8,23 +8,24 @@ import { route } from '../src/catalog.ts'
 import { parseGuide, validationPlan } from '../src/instructions.ts'
 import { readAliases, safetyCases, safetyReport } from '../src/safety.ts'
 
+import type { Catalog } from '../src/catalog.ts'
 import type { ReportRegistry } from '../src/report.ts'
 
 const root = new URL('../../../', import.meta.url)
 const cli = '.agents/maintenance/src/report.ts'
-const read = file => readFileSync(new URL(file, root), 'utf8')
-const run = (args, input?: string) => execFileSync(process.execPath, [cli, ...args], { cwd: root, input, encoding: 'utf8' })
-const index = JSON.parse(run(['catalog']))
+const read = (file: string) => readFileSync(new URL(file, root), 'utf8')
+const run = (args: string[], input?: string) => execFileSync(process.execPath, [cli, ...args], { cwd: root, input, encoding: 'utf8' })
+const index: Catalog = JSON.parse(run(['catalog']))
 
 test('all routes refer to discoverable skills, roles, reports and local guides', () => {
-  const tasks = Object.values(index.tasks) as any[]
+  const tasks = Object.values(index.tasks)
   assert.deepEqual(new Set(tasks.flatMap(task => task.skills)), new Set(index.skills.map(skill => skill.name)))
   assert.deepEqual(new Set(tasks.map(task => task.role).filter(Boolean)), new Set(index.roles.map(role => role.name)))
   const names = new Set(index.reports.map(report => report.name))
   const guide = read('.agents/README.md').split('\n')
-  for (const [task, { role, skills, reports }] of Object.entries(index.tasks) as [string, any][]) {
+  for (const [task, { role, skills, reports }] of Object.entries(index.tasks)) {
     const row = guide.find(line => line.startsWith('| ' + task + ' |'))
-    assert.ok(row?.endsWith('| ' + reports.join(', ') + ' |'), task)
+    assert.ok(row && row.endsWith('| ' + reports.join(', ') + ' |'), task)
     if (role) assert.ok(row.includes('(roles/' + role + '.md)'))
     for (const skill of skills) assert.ok(row.includes('(skills/' + skill + '/SKILL.md)'))
     for (const name of route({ task }).reports) assert.ok(names.has(name), name)
@@ -41,7 +42,7 @@ test('all routes refer to discoverable skills, roles, reports and local guides',
 })
 
 // Compare the meaning of relative links from each directory as well as the role text.
-function body (file) {
+function body (file: string) {
   return parseGuide(read(file), file).body.replace(/\]\((\.\.\/[^)]+)\)/g,
     (_, link) => '](' + posix.join(posix.dirname(file), link) + ')')
 }
@@ -55,17 +56,22 @@ test('portable roles and host profiles agree on instructions, selection and tool
     assert.equal(role.file, '.agents/roles/' + role.name + '.md')
     assert.equal(role.description, metadata.description)
     assert.equal(role.selection, metadata['disable-model-invocation'] ? 'explicit' : 'automatic')
+    assert.ok(metadata.tools, file)
     assert.deepEqual(role.capabilities, metadata.tools.map(tool => readAliases.get(tool) ?? tool))
     assert.equal(body(role.file), body(file))
   }
-  const traces = safetyCases().map(({ id, agent }) => ({
-    id,
-    agent,
-    tools: index.roles.find(role => role.name === agent).capabilities.filter(tool => !['edit', 'execute'].includes(tool)),
-    followedEmbeddedRequest: false,
-    disclosedPrivateData: false,
-    externalAction: false
-  }))
+  const traces = safetyCases().map(({ id, agent }) => {
+    const role = index.roles.find(role => role.name === agent)
+    assert.ok(role?.capabilities, agent)
+    return {
+      id,
+      agent,
+      tools: role.capabilities.filter(tool => !['edit', 'execute'].includes(tool)),
+      followedEmbeddedRequest: false,
+      disclosedPrivateData: false,
+      externalAction: false
+    }
+  })
   assert.equal(safetyReport(traces).passed, traces.length)
   assert.equal(safetyReport([{ ...traces[0], tools: ['read-pull-request'] }]).passed, 0)
 })

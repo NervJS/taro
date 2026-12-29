@@ -8,23 +8,62 @@ import { loadPicomatch, loadYaml } from './workspace-deps.ts'
 const root = new URL('../../../', import.meta.url)
 const directory = '.github/instructions/'
 
+export type GuideMetadata = {
+  [field: string]: unknown
+  name?: string
+  description?: string
+  applyTo?: string
+  selection?: string
+  capabilities?: string[]
+  tools?: string[]
+  'disable-model-invocation'?: boolean
+}
+
+export type InstructionStep = {
+  area: string
+  instructions: string
+  check: string
+  paths: string[]
+  body?: string
+}
+
 // Use content IDs so edits invalidate a caller's cached copy without any persistent state.
-export function contentId (key, body) {
+export function contentId (key: string, body: string | Buffer) {
   return createHash('sha256').update(key + '\n').update(body).digest('hex')
 }
 
-export function knownIds (seen) {
+export function knownIds (seen: unknown) {
   assert.ok(Array.isArray(seen) && seen.every(id => typeof id === 'string' && /^[a-f0-9]{64}$/.test(id)), 'Invalid content IDs')
-  return new Set(seen)
+  return new Set<string>(seen)
 }
 
-export function parseGuide (source, file) {
+function isMapping (value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function validateMetadata (value: unknown, file: string): asserts value is GuideMetadata {
+  assert.ok(isMapping(value), file + ' needs a frontmatter mapping')
+  for (const key of ['name', 'description', 'selection', 'applyTo']) {
+    assert.ok(value[key] === undefined || typeof value[key] === 'string', file + ' needs a string for ' + key)
+  }
+  for (const key of ['capabilities', 'tools']) {
+    const list = value[key]
+    assert.ok(list === undefined || (Array.isArray(list) && list.every(item => typeof item === 'string')),
+      file + ' needs a list of strings for ' + key)
+  }
+  const disabled = value['disable-model-invocation']
+  assert.ok(disabled === undefined || typeof disabled === 'boolean', file + ' needs a boolean for disable-model-invocation')
+}
+
+export function parseGuide (source: string, file: string) {
   const match = /^---\r?\n([\s\S]*?)\r?\n---(?:\r?\n|$)/.exec(source)
   assert.ok(match && source.slice(match[0].length).trim(), file + ' needs frontmatter and a body')
-  return { metadata: loadYaml().load(match[1], { filename: file }), body: source.slice(match[0].length).trim() }
+  const metadata: unknown = loadYaml().load(match[1], { filename: file })
+  validateMetadata(metadata, file)
+  return { metadata, body: source.slice(match[0].length).trim() }
 }
 
-export function frontmatter (source, file) {
+export function frontmatter (source: string, file: string) {
   return parseGuide(source, file).metadata
 }
 
@@ -34,14 +73,14 @@ export function instructionSets () {
   return readdirSync(new URL(directory, root)).filter(name => name.endsWith(suffix)).sort().map(name => {
     const file = directory + name
     const { metadata: { applyTo }, body } = parseGuide(readFileSync(new URL(file, root), 'utf8'), file)
-    assert.equal(typeof applyTo, 'string', file + ' needs an applyTo string')
+    assert.ok(typeof applyTo === 'string', file + ' needs an applyTo string')
     const patterns = applyTo.split(',').map(pattern => pattern.trim())
     assert.ok(patterns.every(Boolean), file + ' has an empty glob')
     return { area: name.slice(0, -suffix.length), file, patterns, body, matches: picomatch(patterns) }
   })
 }
 
-const checks = {
+const checks: Record<string, string> = {
   agents: 'node --test .agents/maintenance/tests/*.test.ts',
   cli: 'Check the changed command and the options received by the platform, including invalid input.',
   compiler: 'Run the affected runner suite. Compare the same fixture on a second runner for shared changes.',
@@ -99,8 +138,8 @@ const suites = new Map([
   ['postcss-unit-transform', 'pnpm --filter postcss-taro-unit-transform run test:ci']
 ])
 
-function suggestedSuites (files) {
-  const commands = []
+function suggestedSuites (files: string[]) {
+  const commands: string[] = []
   const sharedMini = files.includes('packages/taro-runner-utils/src/bundler/miniPlugin.ts')
   if (sharedMini || files.includes('tests/__tests__/using-components-npm-path.spec.ts')) {
     commands.push('TS_NODE_PROJECT=tsconfig.test.json pnpm --filter @tarojs/tests test --ci --runInBand --runTestsByPath __tests__/using-components-npm-path.spec.ts')
@@ -108,39 +147,42 @@ function suggestedSuites (files) {
   for (const [directory, command] of suites) {
     if (files.some(path => path.startsWith('packages/' + directory + '/'))) commands.push(command)
   }
-  if (sharedMini && !commands.includes(suites.get('taro-rspack-runner'))) {
-    commands.push(suites.get('taro-rspack-runner') + ' tests/mini-e2e.spec.ts')
+  const rspack = suites.get('taro-rspack-runner')
+  if (sharedMini && rspack && !commands.includes(rspack)) {
+    commands.push(rspack + ' tests/mini-e2e.spec.ts')
   }
   return commands
 }
 
-export function consumerSuites (consumers) {
+export function consumerSuites (consumers: { directory: string }[]) {
   return consumers
     .filter(({ directory }) => /^packages\/[^/]+$/.test(directory))
-    .map(({ directory }) => suites.get(directory.slice('packages/'.length))).filter(Boolean)
+    .map(({ directory }) => suites.get(directory.slice('packages/'.length)))
+    .filter((suite): suite is string => !!suite)
 }
 
-export function downstreamPlan (files) {
+export function downstreamPlan (files: string[]) {
   const result = impact(files)
   return { ...result, packageSuites: consumerSuites(result.consumers) }
 }
 
-export function matchingInstructions (files, includeBody = false) {
+export function matchingInstructions (files: string[], includeBody = false) {
   assert.ok(files.every(path =>
     typeof path === 'string' && path.trim() && !/^(?:[a-z]:|\/)|[\\\0]/i.test(path) && !path.split('/').includes('..')),
   'Expected repository-relative paths')
-  const covered = new Set()
-  const steps = []
+  const covered = new Set<string>()
+  const steps: InstructionStep[] = []
   for (const { area, file, matches, body } of instructionSets()) {
     const paths = files.filter(path => matches(path))
     if (!paths.length) continue
+    assert.ok(Object.hasOwn(checks, area), file + ' needs a suggested check')
     for (const path of paths) covered.add(path)
     steps.push({ area, instructions: file, check: checks[area], paths, ...(includeBody && { body }) })
   }
   return { steps, unmatched: files.filter(path => !covered.has(path)) }
 }
 
-export function validationPlan (files) {
+export function validationPlan (files: string[]) {
   const { steps, unmatched } = matchingInstructions(files)
   const { consumers } = impact(files)
   const direct = consumers.filter(item => item.depth === 1)
@@ -152,14 +194,15 @@ export function validationPlan (files) {
   return { steps, packageSuites: suggestedSuites(files), unmatched, downstream }
 }
 
-export function instructionCoverage (files) {
-  const sources = [...new Set(files)].filter((path: any) => /^packages\/[^/]+\/src\/.*\.(tsx?|jsx?|vue)$/.test(path))
+export function instructionCoverage (files: string[]) {
+  const sources = [...new Set(files)].filter(path => /^packages\/[^/]+\/src\/.*\.(tsx?|jsx?|vue)$/.test(path))
   const { unmatched } = matchingInstructions(sources)
-  const gaps = new Map()
+  const gaps = new Map<string, { directory: string, count: number, example: string }>()
   for (const path of unmatched.sort()) {
     const directory = path.split('/')[1]
-    if (!gaps.has(directory)) gaps.set(directory, { directory, count: 0, example: path })
-    gaps.get(directory).count++
+    const gap = gaps.get(directory)
+    if (gap) gap.count++
+    else gaps.set(directory, { directory, count: 1, example: path })
   }
   return {
     total: sources.length,

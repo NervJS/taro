@@ -35,6 +35,7 @@ test('resolve actual TS imports to definitions and report downstream package con
   const query = { files: [payment, utils], symbol: 'temporarilyNotSupport' }
   const graph = symbols(query)
   const call = graph.references.find(ref => ref.file === payment && ref.line > 1)
+  assert.ok(call?.definition)
   assert.equal(call.definition.file, utils)
   assert.ok(call.definition.line > 0)
   assert.ok(graph.directConsumers.includes('@tarojs/plugin-platform-h5'))
@@ -45,6 +46,14 @@ test('resolve actual TS imports to definitions and report downstream package con
   assert.throws(() => symbols({ ...query, files: ['../outside.ts'] }))
   assert.throws(() => symbols({ ...query, files: ['packages/not-a-package/secrets.ts'] }))
   assert.throws(() => symbols({ ...query, symbol: '.*' }))
+})
+
+test('keep unresolved references when their definition is outside the supplied files', () => {
+  const query = { files: [payment], symbol: 'temporarilyNotSupport' }
+  const call = symbols(query).references.find(ref => ref.line > 1)
+  assert.ok(call)
+  assert.equal(call.definition, null)
+  assert.throws(() => symbols({ ...query, at: call }), /No local declaration/)
 })
 
 test('map assertion and suite failures to tracked stack frames without disclosing paths or messages', () => {
@@ -65,7 +74,7 @@ test('map assertion and suite failures to tracked stack frames without disclosin
       }]
     }, { status: 'failed', message: 'private setup', assertionResults: [] }]
   }
-  for (const runner of ['vitest', 'jest']) {
+  for (const runner of ['vitest', 'jest'] as const) {
     const result = failures({ runner, data, exitCode: 1 })
     assert.deepEqual(result.failures[0].location, { file: payment, line: 4, column: 11 })
     assert.equal(result.failures[0].testFile, testFile)
@@ -81,6 +90,7 @@ test('Rust failures use frames from their own suite and retain summary line poin
   const result = failures({ runner: 'rust', data, exitCode: 101 })
   assert.deepEqual(result.failures[0].location, { file, line: 5, column: 9 })
   assert.equal(result.failures[1].location, null)
+  assert.ok('line' in result.failures[1])
   assert.equal(result.failures[1].line, 4)
 })
 
@@ -88,7 +98,9 @@ test('shorthand properties refer to their value declaration', () => {
   const file = '.agents/maintenance/src/source.ts'
   const { references } = symbols({ files: [file], symbol: 'symbol' })
   const shorthand = references.at(-1)
+  assert.ok(shorthand?.definition)
   assert.ok(shorthand.definition.line < shorthand.line)
   const focused = symbols({ files: [file], symbol: 'symbol', at: shorthand })
+  assert.ok(focused.excerpt)
   assert.equal(focused.excerpt.line, shorthand.definition.line)
 })

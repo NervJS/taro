@@ -3,7 +3,10 @@ import { stripVTControlCharacters } from 'node:util'
 
 import { performanceReport } from './checks.ts'
 
-const signals = [
+import type { Measurements } from './checks.ts'
+
+type Signal = [category: string, pattern: RegExp, check: string]
+const signals: Signal[] = [
   ['lockfile', /ERR_PNPM_(?:OUTDATED_LOCKFILE|FROZEN_LOCKFILE_WITH_OUTDATED_LOCKFILE|LOCKFILE_CONFIG_MISMATCH)/i,
     'Compare workspace manifests with the lockfile using the repository pnpm version.'],
   ['toolchain', /ERR_PNPM_UNSUPPORTED_ENGINE|Unsupported environment.*(?:Node|pnpm)/i,
@@ -29,7 +32,7 @@ const signals = [
 ]
 
 // Refine resolution failures only when the same line identifies an input.
-const resolution = [
+const resolution: Signal[] = [
   ['wasm', /\.wasm\b/i, 'Compare installed SWC plugins with local builds and backups in the artifacts report.'],
   ['binding', /\.node\b|@tarojs\/binding\b/i, 'Check the binding loader and host platform package.'],
   ['vite-peer', /@vitejs\/plugin-(?:react|vue)\b/i, 'Check missingVitePeers in the artifacts report for the framework.'],
@@ -37,14 +40,18 @@ const resolution = [
   ['resolution', /./, 'Check dependency declarations and resolution from the importing package.']
 ]
 
-export function diagnose (log) {
+function assertLog (log: unknown): asserts log is string {
   assert.equal(typeof log, 'string', 'Supply a redacted text log')
+}
+
+export function diagnose (log: unknown) {
+  assertLog(log)
   const lines = stripVTControlCharacters(log).split(/\r\n?|\n/)
   for (const [index, line] of lines.entries()) {
     if (/^\s*(?:SKIP|WARN(?:ING)?|Run |\$ |##\[command\])/i.test(line)) continue
     const missing = /cannot find (?:module|package)|ERR_MODULE_NOT_FOUND|ENOENT|failed to resolve import|can't resolve/i.exec(line)
     const target = missing ? line.slice(missing.index).split(/ (?:from|imported by) /i, 1)[0] : line
-    const match = (missing ? resolution : signals).find(([, pattern]: any) => pattern.test(target))
+    const match = (missing ? resolution : signals).find(([, pattern]) => pattern.test(target))
     if (match) {
       const [category, , check] = match
       return { status: 'candidate', category, line: index + 1, check }
@@ -53,21 +60,31 @@ export function diagnose (log) {
   return { status: 'unknown', check: 'Inspect the first failing step and its preceding diagnostics in the original log.' }
 }
 
-const units = { buildMs: 'ms', peakRssBytes: 'bytes', outputBytes: 'bytes' }
-const text = value => typeof value === 'string' && value.trim()
-function measurements ({ samples }) {
+const units = [['buildMs', 'ms'], ['peakRssBytes', 'bytes'], ['outputBytes', 'bytes']] as const
+type Metric = typeof units[number][0]
+type BuildSample = { status: 'verified' | 'failed' } & Partial<Record<Metric, number>>
+type BuildRun = Measurements<BuildSample>
+
+const text = (value: unknown) => typeof value === 'string' && value.trim()
+function measurements ({ samples }: BuildRun) {
   assert.ok(Array.isArray(samples), 'Supply an array of build samples')
   for (const sample of samples) {
     assert.ok(['verified', 'failed'].includes(sample?.status), 'Expected a verified or failed build')
-    for (const key of Object.keys(units)) {
-      if (Object.hasOwn(sample, key)) assert.ok(Number.isFinite(sample[key]) && sample[key] >= 0, 'Invalid ' + key)
+    for (const [key] of units) {
+      if (!Object.hasOwn(sample, key)) continue
+      const value = sample[key]
+      assert.ok(typeof value === 'number' && Number.isFinite(value) && value >= 0, 'Invalid ' + key)
     }
   }
   return samples.filter(sample => sample.status === 'verified')
 }
 
-export function budgetReport ({ baseline, candidate, thresholdPercent }: any) {
-  for (const key of ['workload', 'environment']) {
+export function budgetReport ({ baseline, candidate, thresholdPercent }: {
+  baseline: BuildRun
+  candidate: BuildRun
+  thresholdPercent: Record<Metric, number>
+}) {
+  for (const key of ['workload', 'environment'] as const) {
     assert.ok(text(baseline?.[key]) && baseline[key] === candidate?.[key], 'Missing or different ' + key)
   }
   assert.ok(text(baseline.revision) && text(candidate.revision) &&
@@ -75,11 +92,11 @@ export function budgetReport ({ baseline, candidate, thresholdPercent }: any) {
   const before = measurements(baseline)
   const after = measurements(candidate)
   const failed = { baseline: baseline.samples.length - before.length, candidate: candidate.samples.length - after.length }
-  const metrics = Object.entries(units).map(([metric, unit]) => {
+  const metrics = units.map(([metric, unit]) => {
     const threshold = thresholdPercent?.[metric]
     assert.ok(Number.isFinite(threshold) && threshold >= 0, 'Expected a percentage budget for ' + metric)
-    const left = before.map(row => row[metric]).filter(value => value !== undefined)
-    const right = after.map(row => row[metric]).filter(value => value !== undefined)
+    const left = before.map(row => row[metric]).filter((value): value is number => value !== undefined)
+    const right = after.map(row => row[metric]).filter((value): value is number => value !== undefined)
     const counts = { baseline: left.length, candidate: right.length }
     if (!left.length || !right.length || left.length !== before.length || right.length !== after.length) {
       return { metric, unit, counts, result: 'missing' }

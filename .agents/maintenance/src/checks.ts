@@ -3,12 +3,28 @@ import assert from 'node:assert/strict'
 import { validationPlan } from './instructions.ts'
 import { evidenceReport } from './intake.ts'
 
-const text = value => typeof value === 'string' && value.trim().length > 0
-const positiveId = value => Number.isSafeInteger(value) && value > 0
+import type { EvidenceRecord } from './intake.ts'
 
-export function review ({ pr, related = [] }: any) {
+export type PullRequest = {
+  number: number
+  title: string
+  base: string
+  files: string[]
+  issues: number[]
+  body?: string
+  author?: string
+  renames?: { from: string, to: string }[]
+  evidence?: EvidenceRecord
+}
+export type ReviewInput = { pr: PullRequest & { body: string }, related?: PullRequest[] }
+export type ReviewAttempt = { id: string, pr: number, status: string, outcomes: string[] }
+
+const text = (value: unknown) => typeof value === 'string' && value.trim().length > 0
+const positiveId = (value: number) => Number.isSafeInteger(value) && value > 0
+
+export function review ({ pr, related = [] }: ReviewInput) {
   assert.ok(Array.isArray(related) && typeof pr.body === 'string')
-  const seen = new Set()
+  const seen = new Set<number>()
   for (const item of [pr, ...related]) {
     assert.ok(positiveId(item.number) && text(item.title) && text(item.base), 'Invalid PR metadata')
     assert.ok(Array.isArray(item.files) && item.files.length && item.files.every(text), 'Expected changed paths')
@@ -27,7 +43,7 @@ export function review ({ pr, related = [] }: any) {
       return answer && !/^(?:todo|tbd|待填写|待补充|\.{3}|…)[.。]?$/i.test(answer)
     })
   })
-  const title = item => item.title.trim().toLowerCase().replace(/\s+/g, ' ')
+  const title = (item: PullRequest) => item.title.trim().toLowerCase().replace(/\s+/g, ' ')
   const overlaps = []
   for (const item of related) {
     const issues = item.issues.filter(id => pr.issues.includes(id))
@@ -43,21 +59,25 @@ export function review ({ pr, related = [] }: any) {
   return { number: pr.number, areas, missing, compared: related.length, overlaps, validation, evidence }
 }
 
-export function metrics (reviews) {
+export function counterKey<T extends object> (counts: T, key: string): key is keyof T & string {
+  return text(key) && Object.hasOwn(counts, key)
+}
+
+export function metrics (reviews: ReviewAttempt[]) {
   assert.ok(Array.isArray(reviews))
-  const ids = new Set()
-  const prs = new Set()
+  const ids = new Set<string>()
+  const prs = new Set<number>()
   const attempts = { completed: 0, quota: 0, failed: 0 }
   const findings = { useful: 0, duplicate: 0, dismissed: 0, falsePositive: 0, pending: 0 }
   for (const { id, pr, status, outcomes } of reviews) {
     assert.ok(text(id) && !ids.has(id) && positiveId(pr), 'Invalid or repeated review ID or invalid PR')
     ids.add(id)
     prs.add(pr)
-    assert.ok(text(status) && Object.hasOwn(attempts, status) && Array.isArray(outcomes), 'Invalid review')
+    assert.ok(counterKey(attempts, status) && Array.isArray(outcomes), 'Invalid review')
     assert.ok(status === 'completed' || !outcomes.length, 'Failed attempts cannot score findings')
     attempts[status]++
     for (const outcome of outcomes) {
-      assert.ok(text(outcome) && Object.hasOwn(findings, outcome), 'Invalid finding outcome')
+      assert.ok(counterKey(findings, outcome), 'Invalid finding outcome')
       findings[outcome]++
     }
   }
@@ -74,18 +94,25 @@ export function metrics (reviews) {
   }
 }
 
-function summarize ({ revision, samples }) {
+export type Measurements<T> = { revision: string, workload: string, environment: string, samples: T[] }
+type PerformanceRun = Measurements<unknown> & { metric: string, unit: string }
+
+function summarize ({ revision, samples }: PerformanceRun) {
   assert.ok(text(revision) && Array.isArray(samples) && samples.length >= 3, 'Supply a revision and at least three samples')
-  assert.ok(samples.every(value => Number.isFinite(value) && value >= 0), 'Invalid measurement')
+  assert.ok(samples.every((value): value is number => typeof value === 'number' && Number.isFinite(value) && value >= 0), 'Invalid measurement')
   const sorted = [...samples].sort((a, b) => a - b)
   const mid = Math.floor(sorted.length / 2)
   const median = sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2
-  return { revision, median, min: sorted[0], max: sorted.at(-1), count: sorted.length }
+  return { revision, median, min: sorted[0], max: sorted[sorted.length - 1], count: sorted.length }
 }
 
-export function performanceReport ({ baseline, candidate, thresholdPercent }: any) {
+export function performanceReport ({ baseline, candidate, thresholdPercent }: {
+  baseline: PerformanceRun
+  candidate: PerformanceRun
+  thresholdPercent: number
+}) {
   assert.ok(Number.isFinite(thresholdPercent) && thresholdPercent >= 0, 'Expected a nonnegative percentage')
-  for (const key of ['workload', 'environment', 'metric', 'unit']) {
+  for (const key of ['workload', 'environment', 'metric', 'unit'] as const) {
     assert.ok(text(baseline[key]) && baseline[key] === candidate[key], 'Missing or different ' + key)
   }
   assert.ok(baseline.revision !== candidate.revision, 'Compare distinct revisions')

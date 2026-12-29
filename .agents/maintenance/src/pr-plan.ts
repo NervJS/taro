@@ -11,25 +11,12 @@ import { releaseReport } from './planning.ts'
 import { owner } from './test-ranking.ts'
 import { loadPicomatch } from './workspace-deps.ts'
 
+import type { ReviewInput } from './checks.ts'
 import type { SelectionCheck } from './coverage.ts'
-import type { EvidenceRecord } from './intake.ts'
 
-type PullRequest = {
-  number: number
-  title: string
-  base: string
-  files: string[]
-  issues: number[]
-  body?: string
-  author?: string
-  renames?: { from: string, to: string }[]
-  evidence?: EvidenceRecord
-}
 type Contribution = { author: string, files: string[] }
 
-export type PrPlanInput = {
-  pr: PullRequest & { body: string }
-  related?: PullRequest[]
+export type PrPlanInput = ReviewInput & {
   codeowners?: string
   contributions?: Contribution[]
 }

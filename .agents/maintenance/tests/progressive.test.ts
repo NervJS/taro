@@ -8,13 +8,16 @@ import { contextReport } from '../src/planning.ts'
 import { validateWorkflows, workflow } from '../src/workflows.ts'
 import { loadYaml } from '../src/workspace-deps.ts'
 
+import type { Catalog, discover } from '../src/catalog.ts'
+import type { Workflows } from '../src/workflows.ts'
+
 const root = new URL('../../../', import.meta.url)
 const cli = '.agents/maintenance/src/report.ts'
-const invoke = (args, input) => execFileSync(process.execPath, [cli, ...args], {
+const invoke = (args: string[], input: unknown) => execFileSync(process.execPath, [cli, ...args], {
   cwd: root, encoding: 'utf8', input: JSON.stringify(input)
 })
-const run = (report, input?: any) => JSON.parse(invoke(['--json'], { version: 1, report, input })).result
-const index = run('catalog')
+const run = (report: string, input?: unknown) => JSON.parse(invoke(['--json'], { version: 1, report, input })).result
+const index: Catalog = run('catalog')
 const files = [
   'packages/taro-runner-utils/src/bundler/miniPlugin.ts',
   'packages/taro-h5/src/api/payment/index.ts',
@@ -23,7 +26,7 @@ const files = [
 ]
 
 test('compact discovery covers the registry and looks up only trusted entries', () => {
-  const small = run('discover')
+  const small: ReturnType<typeof discover> = run('discover')
   assert.ok(JSON.stringify(small).length < JSON.stringify(index).length / 3)
   assert.deepEqual(small.reports, index.reports.map(item => item.name))
   assert.deepEqual(small.tasks, Object.keys(index.tasks))
@@ -74,7 +77,7 @@ test('rank by task then distinct path count and reuse only exact notes', () => {
 
 test('both interfaces honor exact UTF-8 budgets including framing and never drop required paths', () => {
   for (const machine of [true, false]) {
-    const request = input => machine
+    const request = (input: unknown) => machine
       ? invoke(['--json'], { version: 1, report: 'context', input })
       : invoke(['context', '-'], input)
     const options = { files, task: 'api', limit: 7 }
@@ -91,17 +94,19 @@ test('both interfaces honor exact UTF-8 budgets including framing and never drop
     assert.equal(reduced.selected.length + reduced.deferred.length, all.selected.length)
     for (const note of reduced.selected) assert.ok(all.selected.some(item => item.guidance === note.guidance))
   }
-  for (const maxBytes of [0, 1, 0.5, '2000']) assert.throws(() => contextReport({ files, maxBytes }))
+  for (const maxBytes of [0, 1, 0.5]) assert.throws(() => contextReport({ files, maxBytes }))
+  assert.throws(() => run('context', { files, maxBytes: '2000' }))
 })
 
 test('each workflow has concrete evidence and rejects invalid references or excess access', () => {
   const yaml = loadYaml()
-  const flows = yaml.load(readFileSync(new URL('.agents/workflows/maintenance.yml', root), 'utf8'))
+  const flows: Workflows = yaml.load(readFileSync(new URL('.agents/workflows/maintenance.yml', root), 'utf8'))
   assert.deepEqual(run('workflow', {}).validated, run('discover').workflows)
   assert.equal(Object.keys(flows).length, 7)
-  for (const [name, flow] of Object.entries(flows) as [string, Record<string, any>][]) assert.deepEqual(workflow({ name }, index), { name, ...flow })
+  for (const [name, flow] of Object.entries(flows)) assert.deepEqual(workflow({ name }, index), { name, ...flow })
   assert.throws(() => workflow({ name: '__proto__' }, index))
-  assert.throws(() => workflow({ name: 'review', command: 'run' }, index))
+  const unsafe = { name: 'review', command: 'run' }
+  assert.throws(() => workflow(unsafe, index), /Unknown workflow field/)
   for (const change of [
     { requires: ['inspect'] }, { requires: ['scope'] }, { id: 'inspect' }, { access: 'test' }, { role: 'compiler-expert' }, { command: 'run' },
     { reports: ['unknown'] }, { evidence: ' ' }, { skill: 'unknown' }

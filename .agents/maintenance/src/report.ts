@@ -45,6 +45,8 @@ import { compareReads, readTrace, trialPlan, trialReview } from './trials.ts'
 import { triggerCases, triggerLanguages, triggers } from './triggers.ts'
 import { workflow, workflowNames } from './workflows.ts'
 
+import type { ReportDescriptor } from './catalog.ts'
+
 const [mode, file, revision] = process.argv.slice(2)
 
 type Guide = `${string}.md` | `${string}.md#${string}`
@@ -93,7 +95,7 @@ const reports = {
   'trial-review': ['json', 'docs/trials.md#acceptance', trialReview],
   'case-drafts': ['json', 'docs/improvement.md#case-drafts', caseDrafts],
   coach: ['json', 'docs/improvement.md#skill-feedback', coach],
-  brief: ['json', 'docs/improvement.md#budgeted-brief', (input: object) => brief(input, responseSize('brief'))],
+  brief: ['json', 'docs/improvement.md#budgeted-brief', (input: Parameters<typeof brief>[0]) => brief(input, responseSize('brief'))],
   'select-tests': ['json', 'docs/improvement.md#test-selection', selectTests],
   'api-knowledge': ['json', 'docs/improvement.md#api-knowledge', apiKnowledge],
   'runner-matrix': ['json', 'docs/improvement.md#runner-matrix', runnerMatrix],
@@ -107,10 +109,10 @@ const reports = {
   symbols: ['json', 'docs/sessions.md#source-references', symbols],
   failures: ['json', 'docs/sessions.md#failure-locations', failures],
   discover: ['none', 'docs/progressive.md#discovery', (): ReturnType<typeof discover> => discover(Object.keys(reports), workflowNames)],
-  describe: ['json', 'docs/progressive.md#details', (query: object) => describe(query, reportIndex())],
-  workflow: ['json', 'docs/progressive.md#workflows', (query: object) => workflow(query, catalog(reportIndex()))],
+  describe: ['json', 'docs/progressive.md#details', (query: Parameters<typeof describe>[0]): ReturnType<typeof describe> => describe(query, reportIndex())],
+  workflow: ['json', 'docs/progressive.md#workflows', (query: object): ReturnType<typeof workflow> => workflow(query, catalog(reportIndex()))],
   'test-summary': ['json', 'docs/progressive.md#test-results', testSummary],
-  catalog: ['none', '../README.md#discovery', () => catalog(reportIndex())],
+  catalog: ['none', '../README.md#discovery', (): ReturnType<typeof catalog> => catalog(reportIndex())],
   route: ['json', '../README.md#routing', route],
   plan: ['paths', 'README.md#plan', validationPlan],
   coverage: ['paths', 'README.md#coverage', instructionCoverage],
@@ -119,7 +121,7 @@ const reports = {
   artifacts: ['none', 'README.md#artifacts', artifacts],
   budgets: ['json', 'docs/diagnose.md#build-budgets', budgetReport],
   cases: ['none', 'README.md#historical-cases', questions],
-  context: ['json', 'docs/planning.md#context', (input: object) => contextReport(input, responseSize('context'))],
+  context: ['json', 'docs/planning.md#context', (input: Parameters<typeof contextReport>[0]) => contextReport(input, responseSize('context'))],
   diagnose: ['text', 'docs/diagnose.md#failure-triage', diagnose],
   graph: ['json', 'docs/graph.md', graphReport],
   migration: ['json', 'docs/planning.md#migration', migrationReport],
@@ -144,13 +146,6 @@ const reports = {
 
 export type ReportRegistry = typeof reports
 type ReportName = keyof ReportRegistry
-type ReportDescriptor = {
-  name: ReportName
-  input: Exclude<ReportDefinition[0], 'text+revision'>
-  guide: string
-  output: 'json' | 'markdown'
-  requiresRevision: boolean
-}
 
 function isReport (name: unknown): name is ReportName {
   return typeof name === 'string' && Object.hasOwn(reports, name)
@@ -166,7 +161,7 @@ function responseSize (report: 'brief' | 'context') {
   }
 }
 
-export function reportIndex (): ReportDescriptor[] {
+export function reportIndex (): ReportDescriptor<ReportName>[] {
   return Object.keys(reports).filter(isReport).map(name => {
     const [kind, guide] = reports[name]
     const requiresRevision = kind === 'text+revision'

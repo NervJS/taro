@@ -7,8 +7,12 @@ import { contentId, knownIds } from './instructions.ts'
 import { contextReport } from './planning.ts'
 import { sources, trackedSources } from './source.ts'
 
+type Fingerprint = { file: string, id: string | null }
+type Snapshot = { files: Fingerprint[], rules: string[], notes: string[] }
+type DeltaInput = { files: string[], task?: string, previous?: Snapshot }
+
 // Only pair unique, identical content. A file leaving the task can still exist on disk.
-export function pathChanges (before, after, deletedPaths) {
+export function pathChanges (before: Fingerprint[], after: Fingerprint[], deletedPaths: Set<string>) {
   const current = new Map(after.map(item => [item.file, item.id]))
   const original = new Map(before.map(item => [item.file, item.id]))
   const gone = before.filter(item => item.id && !current.get(item.file) && deletedPaths.has(item.file))
@@ -29,7 +33,7 @@ export function pathChanges (before, after, deletedPaths) {
   return { moves, deleted }
 }
 
-function deletions (previous, tracked) {
+function deletions (previous: Fingerprint[], tracked: Set<string>) {
   const output = execFileSync('git', ['ls-files', '--deleted', '-z'], {
     cwd: new URL('../../../', import.meta.url),
     encoding: 'utf8',
@@ -42,7 +46,7 @@ function deletions (previous, tracked) {
 
 // Only carry fingerprints for guidance still applicable to this task. A caller that
 // loses the corresponding bodies must omit the previous snapshot.
-export function delta ({ files, task, previous = { files: [], rules: [], notes: [] } }: any) {
+export function delta ({ files, task, previous = { files: [], rules: [], notes: [] } }: DeltaInput) {
   assert.ok(Array.isArray(files) && files.length <= 50 && files.every(file => typeof file === 'string' && file.length <= 1024), 'Invalid files')
   assert.ok(Array.isArray(previous.files) && previous.files.length <= 50 &&
     previous.files.every(item => typeof item?.file === 'string' && (item.id === null || (typeof item.id === 'string' && /^[0-9a-f]{64}$/.test(item.id)))), 'Invalid snapshot')
@@ -50,20 +54,24 @@ export function delta ({ files, task, previous = { files: [], rules: [], notes: 
   knownIds(previous.rules)
   knownIds(previous.notes)
   const unique = [...new Set(files)]
-  const current = unique.length ? route({ task, files: unique, seen: previous.rules }) : { steps: [], unmatched: [] }
+  const current = unique.length ? route({ task, files: unique, seen: previous.rules }) : undefined
+  const steps = current?.steps ?? []
   const notes = unique.length
     ? contextReport({ task, files: unique, seen: [], limit: 7 }).selected
     : []
   const tracked = trackedSources()
   const contents = sources(unique.filter(file => tracked.has(file)), tracked, true)
   const old = new Map(previous.files.map(item => [item.file, item.id]))
-  const snapshot = {
-    files: unique.map(file => ({ file, id: contents.has(file) ? contentId('source', contents.get(file)) : null })),
-    rules: current.steps.map(step => step.id),
+  const snapshot: Snapshot = {
+    files: unique.map(file => {
+      const source = contents.get(file)
+      return { file, id: source === undefined ? null : contentId('source', source) }
+    }),
+    rules: steps.map(step => step.id),
     notes: notes.map(note => note.id)
   }
-  const added = []
-  const changed = []
+  const added: string[] = []
+  const changed: string[] = []
   const unverified = []
   for (const { file, id } of snapshot.files) {
     if (id === null) unverified.push(file)
@@ -78,12 +86,12 @@ export function delta ({ files, task, previous = { files: [], rules: [], notes: 
     changed,
     removed: [...old.keys()],
     unverified,
-    unmatched: current.unmatched,
-    matched: current.steps.filter(step => step.reused).flatMap(step => {
+    unmatched: current?.unmatched ?? [],
+    matched: steps.filter(step => step.reused).flatMap(step => {
       const paths = step.paths.filter(file => added.includes(file) || changed.includes(file))
       return paths.length ? [{ area: step.area, paths }] : []
     }),
-    rules: current.steps.filter(step => !step.reused),
+    rules: steps.filter(step => !step.reused),
     notes: notes.filter(note => !previous.notes.includes(note.id))
   }
 }

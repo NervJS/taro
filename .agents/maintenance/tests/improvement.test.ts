@@ -9,6 +9,7 @@ import { runnerMatrix } from '../src/runners.ts'
 import { triggerCases } from '../src/triggers.ts'
 
 import type { SelectTestsOptions } from '../src/coverage.ts'
+import type { brief } from '../src/feedback.ts'
 
 const files = ['packages/taro-runner-utils/src/bundler/miniPlugin.ts', 'packages/taro-h5/src/api/payment/index.ts']
 
@@ -31,14 +32,14 @@ test('recommend separate changes for over-selection and missing skills', () => {
   const observations = [{ id: 'isolated', skills: ['taro-runner-compatibility'] }]
   const { actions } = coach({ selection: { suite, observations } })
   assert.equal(actions[0].action, 'narrow-trigger')
-  assert.ok(actions[1].file.endsWith('taro-rspack-validation/SKILL.md'))
+  assert.ok(actions[1].file?.endsWith('taro-rspack-validation/SKILL.md'))
   assert.equal(actions[1].action, 'add-positive-example')
   assert.ok(actions.slice(2).every(item => item.action === 'collect-selection'))
 })
 
 test('brief preserves checks and delivers deferred bodies on the next read in both CLI formats', () => {
   for (const machine of [true, false]) {
-    const call = (maxBytes, previous?: any) => {
+    const call = (maxBytes: number, previous?: Parameters<typeof brief>[0]['previous']) => {
       const input = { files, task: 'compiler', maxBytes, previous }
       const output = execFileSync(process.execPath, ['.agents/maintenance/src/report.ts', ...(machine ? ['--json'] : ['brief', '-'])], {
         cwd: new URL('../../../', import.meta.url),
@@ -47,7 +48,9 @@ test('brief preserves checks and delivers deferred bodies on the next read in bo
       })
       assert.ok(output.length <= maxBytes)
       const parsed = JSON.parse(output.toString('utf8'))
-      return machine ? parsed.result : parsed
+      const result: ReturnType<typeof brief> = machine ? parsed.result : parsed
+      assert.ok('snapshot' in result)
+      return result
     }
     assert.throws(() => call(10))
     const first = call(machine ? 2200 : 3200)
@@ -103,7 +106,8 @@ test('API knowledge keeps host availability separate from declarations and stubs
 test('compare both revisions even if all runners changed the same way', () => {
   const base = { revision: 'old', fixture: 'demo', mode: 'prod', framework: 'react', target: 'weapp', environment: 'local', check: 'entry', status: 'Verified' }
   const baseline = ['vite', 'webpack5', 'rspack'].map(runner => ({ ...base, runner, outputs: { entry: 'hidden' } }))
-  const candidate = baseline.map(row => ({ ...row, revision: 'new' }))
+  const candidate: (typeof base & { runner: string, outputs?: { entry: string } })[] =
+    baseline.map(row => ({ ...row, revision: 'new' }))
   const compare = () => runnerMatrix({ baseline, candidate })
   assert.equal(compare().unchanged, true)
   for (const row of candidate) row.outputs = { entry: 'changed' }
@@ -124,11 +128,11 @@ test('compare both revisions even if all runners changed the same way', () => {
 })
 
 test('monthly quality excludes unknown outcomes and prevents double counting', () => {
-  const window = (month, pr, outcome) => ({ month, fixes: [{ pr, targets: { weapp: 'passed' }, outcome }] })
+  const window = (month: string, pr: number, outcome: string) => ({ month, fixes: [{ pr, targets: { weapp: 'passed' }, outcome }] })
   const windows = [window('2026-01', 1, 'clear'), window('2026-02', 2, 'regression'), window('2026-03', 3, 'unknown')]
   const { periods } = qualityTrend({ windows })
-  assert.equal(periods[1].change.regressionRate, 1)
-  assert.equal(periods[2].change.regressionRate, null)
+  assert.equal(periods[1].change?.regressionRate, 1)
+  assert.equal(periods[2].change?.regressionRate, null)
   assert.equal(periods[2].observedRate, 0)
   assert.throws(() => qualityTrend({ windows: windows.toReversed() }))
   assert.throws(() => qualityTrend({ windows: [...windows, window('2026-04', 1, 'clear')] }))

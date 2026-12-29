@@ -9,8 +9,10 @@ import { frontmatter, instructionCoverage, instructionSets, validationPlan } fro
 import { reportIndex } from '../src/report.ts'
 import { loadPicomatch, loadTypeScript, loadYaml } from '../src/workspace-deps.ts'
 
+import type { Workflow } from '../src/automation-audit.ts'
+
 const root = fileURLToPath(new URL('../../../', import.meta.url))
-const read = file => readFileSync(resolve(root, file), 'utf8')
+const read = (file: string) => readFileSync(resolve(root, file), 'utf8')
 const files = execFileSync('git', ['ls-files', '-co', '--exclude-standard', '-z'], {
   cwd: root, encoding: 'utf8', maxBuffer: 8 * 1024 * 1024
 }).split('\0').filter(file => file && existsSync(resolve(root, file)))
@@ -38,17 +40,20 @@ test('agent profiles declare their roles and keep write tools opt-in', () => {
 })
 
 test('review template is opt-in and setup uses read-only repository access', () => {
-  const template = JSON.parse(read('.github/rulesets/copilot-review.json'))
+  type ReviewRule = { type: string, parameters?: Record<string, unknown> }
+  const template: { enforcement: string, rules: ReviewRule[] } = JSON.parse(read('.github/rulesets/copilot-review.json'))
   assert.equal(template.enforcement, 'disabled')
   const rule = template.rules.find(rule => rule.type === 'copilot_code_review')
+  assert.ok(rule?.parameters)
   assert.equal(rule.parameters.review_draft_pull_requests, false)
   assert.equal(rule.parameters.review_on_push, false)
 
   const yaml = loadYaml()
-  const workflow = yaml.load(read('.github/workflows/copilot-setup-steps.yml'))
+  const workflow: Workflow = yaml.load(read('.github/workflows/copilot-setup-steps.yml'))
   const setup = workflow.jobs['copilot-setup-steps']
   assert.deepEqual(setup.permissions, { contents: 'read' })
-  const checkout = setup.steps.find(step => step.uses?.startsWith('actions/checkout@'))
+  const checkout = setup.steps?.find(step => step.uses?.startsWith('actions/checkout@'))
+  assert.ok(checkout?.with)
   assert.equal(checkout.with['persist-credentials'], false)
 })
 
@@ -62,12 +67,16 @@ test('skill metadata matches its directory and every skill has an entry point', 
     assert.ok(meta.description?.trim(), file)
   }
   assert.throws(() => frontmatter('---\nname: empty\n---\n', 'empty'), /body/)
+  assert.throws(() => frontmatter('---\n# comment only\n---\nTask', 'empty'), /frontmatter mapping/)
+  for (const field of ['capabilities: execute', 'tools: [read, 1]', 'selection: true', 'disable-model-invocation: "false"']) {
+    assert.throws(() => frontmatter('---\n' + field + '\n---\nTask', 'profile'), /profile needs/)
+  }
   assert.throws(() => frontmatter('---\nname: [\n---\nTask', 'invalid'), /invalid/)
 })
 
 test('each instruction glob matches workspace files and has a suggested check', () => {
   const picomatch = loadPicomatch()
-  const sample = new Set()
+  const sample = new Set<string>()
   for (const { file, patterns } of instructionSets()) {
     for (const pattern of patterns) {
       const match = picomatch(pattern)
@@ -85,19 +94,22 @@ test('plans keep overlapping rules, group shared cases and surface unmatched pat
   const paths = ['packages/taro/types/compile/compiler.d.ts', 'tests/types/setStorage-result.ts', 'README.md']
   const { steps, unmatched } = validationPlan(paths)
   assert.deepEqual(steps.map(step => step.area), ['compiler', 'testing', 'types'])
-  assert.deepEqual(steps.at(-1).paths, paths.slice(0, 2))
+  assert.deepEqual(steps.at(-1)?.paths, paths.slice(0, 2))
   assert.deepEqual(unmatched, ['README.md'])
   assert.throws(() => validationPlan(['../outside']))
 })
 
 test('the recommended type check includes the public consumer without emitting files', () => {
   const file = 'tests/types/setStorage-result.ts'
-  const { check } = validationPlan([file]).steps.find(step => step.area === 'types')
-  const [, project] = /^pnpm exec tsc -p (\S+)$/.exec(check)
+  const check = validationPlan([file]).steps.find(step => step.area === 'types')?.check
+  assert.ok(check)
+  const project = /^pnpm exec tsc -p (\S+)$/.exec(check)?.[1]
+  assert.ok(project, check)
   const ts = loadTypeScript()
   const config = ts.getParsedCommandLineOfConfigFile(resolve(root, project), {}, {
     ...ts.sys, onUnRecoverableConfigFileDiagnostic: error => assert.fail(ts.flattenDiagnosticMessageText(error.messageText, '\n'))
   })
+  assert.ok(config)
   assert.deepEqual(config.errors, [])
   assert.ok(config.fileNames.includes(resolve(root, file).replaceAll('\\', '/')))
   assert.equal(config.options.noEmit, true)
@@ -118,7 +130,7 @@ test('suggest known package suites once without turning input paths into shell c
 })
 
 test('route real sources to all relevant checks without leaking into neighboring packages', () => {
-  const cases = [
+  const cases: [string, string[]][] = [
     ['packages/stylelint-taro-rn/src/rules/css-property-no-unknown/__tests__/index.spec.js', ['lint', 'testing']],
     ['packages/stylelint-taro/src/config.ts', ['lint']],
     ['packages/taroize/src/wxml.ts', ['conversion']],
@@ -138,7 +150,7 @@ test('route real sources to all relevant checks without leaking into neighboring
     ['tests/__tests__/utils/compiler.ts', ['compiler', 'testing']],
     ['tests/__tests__/parse-html.spec.ts', ['testing']]
   ]
-  for (const [path, expected] of cases as [string, string[]][]) {
+  for (const [path, expected] of cases) {
     assert.ok(files.includes(path), path)
     assert.deepEqual(validationPlan([path]).steps.map(step => step.area), expected, path)
   }
@@ -175,7 +187,7 @@ test('coverage counts each source once and groups only unmatched package sources
 
 test('maintenance checks and package test rules match existing files', () => {
   const { steps } = validationPlan(['.agents/maintenance/src/instructions.ts'])
-  assert.equal(steps.find(step => step.area === 'agents').check, 'node --test .agents/maintenance/tests/*.test.ts')
+  assert.equal(steps.find(step => step.area === 'agents')?.check, 'node --test .agents/maintenance/tests/*.test.ts')
   assert.ok(files.some(path => /^\.agents\/maintenance\/tests\/[^/]+\.test\.ts$/.test(path)))
   for (const file of ['packages/babel-plugin-transform-solid-jsx/test/unique-transform.spec.js',
     'packages/css-to-react-native/src/utils/sortRules.spec.js']) {

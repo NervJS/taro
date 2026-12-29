@@ -54,8 +54,8 @@ test('use the documented input to compare time, peak RSS and emitted bytes indep
   const result = budgetReport(example())
   assert.equal(result.result, 'possible regression')
   assert.deepEqual(result.metrics.map(item => item.result), ['possible regression', 'inconclusive', 'within budget'])
-  assert.equal(result.metrics[0].before.median, 101)
-  assert.equal(result.metrics[0].after.median, 121)
+  assert.equal(result.metrics[0].before?.median, 101)
+  assert.equal(result.metrics[0].after?.median, 121)
 })
 
 test('failed builds take precedence and incomplete metrics do not discard inconvenient samples', () => {
@@ -74,7 +74,7 @@ test('failed builds take precedence and incomplete metrics do not discard inconv
 
 test('reject invalid budgets, measurements and mismatched contexts even with missing metrics', () => {
   const input = example()
-  for (const [key, value] of [['revision', 'base'], ['environment', 'cold'], ['workload', 'Vue'], ['samples', null]]) {
+  for (const [key, value] of [['revision', 'base'], ['environment', 'cold'], ['workload', 'Vue'], ['samples', null]] as const) {
     assert.throws(() => budgetReport({ ...input, candidate: { ...input.candidate, [key]: value } }))
   }
   input.baseline.samples = []

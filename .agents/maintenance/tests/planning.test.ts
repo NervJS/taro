@@ -12,7 +12,7 @@ const root = new URL('../../../', import.meta.url)
 const examples = [...readFileSync(new URL('../docs/planning.md', import.meta.url), 'utf8')
   .matchAll(/```json\r?\n([\s\S]*?)```/g)].map(match => JSON.parse(match[1]))
 
-function cli (mode, data) {
+function cli (mode: string, data: unknown) {
   const input = typeof data === 'string' ? data : JSON.stringify(data)
   return JSON.parse(execFileSync(process.execPath, ['.agents/maintenance/src/report.ts', mode, '-'],
     { cwd: root, encoding: 'utf8', input }))
@@ -52,7 +52,7 @@ test('release risk distinguishes shared packages, concrete targets, tests and un
     'packages/taro/types/compile/compiler.d.ts', 'packages/taro-h5/__tests__/storage/batch.test.ts',
     'packages/taro-runtime/tests/class.spec.ts', 'packages/taro-rn/src/index.ts', 'unknown.config.js'
   ]
-  const result = cli('release', files.join('\0') + '\0')
+  const result: ReturnType<typeof releaseReport> = cli('release', files.join('\0') + '\0')
   assert.deepEqual(result.explicitTargets, ['rn', 'weapp'])
   assert.deepEqual(result.risks.map(item => item.area), ['public-contract', 'compiler', 'platform'])
   assert.deepEqual(result.inspect, ['unknown.config.js'])
@@ -63,12 +63,13 @@ test('release risk distinguishes shared packages, concrete targets, tests and un
 })
 
 test('check Node ranges and build options without exposing config values', () => {
-  assert.deepEqual(cli('migration', examples[0]).findings.map(item => item.field), ['node', 'env', 'sharedRuntime'])
+  const migration: ReturnType<typeof migrationReport> = cli('migration', examples[0])
+  assert.deepEqual(migration.findings.map(item => item.field), ['node', 'env', 'sharedRuntime'])
   const input = { node: '22.13.0', target: 'weapp', sharedRuntime: true, config: {} }
   for (const compiler of ['webpack5', { type: 'webpack5' }, undefined]) {
     assert.deepEqual(migrationReport({ ...input, config: { compiler } }).findings, [])
   }
-  const fields = data => migrationReport({ ...input, ...data }).findings.map(item => item.field)
+  const fields = (data: object) => migrationReport({ ...input, ...data }).findings.map(item => item.field)
   assert.deepEqual(fields({ node: '22.12.0' }), ['node'])
   assert.deepEqual(fields({ node: '21.7.3' }), ['node'])
   assert.deepEqual(fields({ node: '20.19.0' }), [])
@@ -99,7 +100,8 @@ test('count reviews, targets, evidence and follow-up independently', () => {
   assert.equal(report.evidence.incomplete, 1)
   assert.deepEqual(report.followUp[0].unverified, ['h5'])
   assert.throws(() => qualityReport({ fixes: [fix, fix] }))
-  assert.throws(() => qualityReport({ fixes: [fix], reviews: [{ pr: 23 }] }))
+  const unrelated = { pr: 23, id: 'other', status: 'completed', outcomes: [] }
+  assert.throws(() => qualityReport({ fixes: [fix], reviews: [unrelated] }), /outside supplied cohort/)
   assert.throws(() => qualityReport({ fixes: [{ ...fix, outcome: 'toString' }] }))
 })
 

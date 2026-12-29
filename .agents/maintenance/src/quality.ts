@@ -1,12 +1,17 @@
 import assert from 'node:assert/strict'
 
-import { metrics } from './checks.ts'
+import { counterKey, metrics } from './checks.ts'
 import { evidenceReport } from './intake.ts'
 
+import type { ReviewAttempt } from './checks.ts'
+import type { EvidenceRecord } from './intake.ts'
+
+type Fix = { pr: number, targets: Record<string, string>, outcome?: string, evidence?: EvidenceRecord }
+
 // One observation per fix and target. Missing data stays visible in the aggregate.
-export function qualityReport ({ fixes, reviews = [] }: any) {
+export function qualityReport ({ fixes, reviews = [] }: { fixes: Fix[], reviews?: ReviewAttempt[] }) {
   assert.ok(Array.isArray(fixes) && fixes.length, 'Supply fixes from one observation window')
-  const seen = new Set()
+  const seen = new Set<number>()
   const coverage = { passed: 0, failed: 0, skipped: 0, unknown: 0 }
   const outcomes = { regression: 0, clear: 0, unknown: 0 }
   const evidence = { complete: 0, incomplete: 0, missing: 0 }
@@ -15,7 +20,7 @@ export function qualityReport ({ fixes, reviews = [] }: any) {
     const { pr, targets, outcome = 'unknown' } = fix
     assert.ok(Number.isSafeInteger(pr) && pr > 0 && !seen.has(pr), 'Expected distinct PR numbers')
     seen.add(pr)
-    assert.ok(typeof outcome === 'string' && Object.hasOwn(outcomes, outcome), 'Invalid follow-up outcome')
+    assert.ok(counterKey(outcomes, outcome), 'Invalid follow-up outcome')
     outcomes[outcome]++
     const report = fix.evidence === undefined ? null : evidenceReport(fix.evidence)
     evidence[!report ? 'missing' : report.complete ? 'complete' : 'incomplete']++
@@ -23,7 +28,7 @@ export function qualityReport ({ fixes, reviews = [] }: any) {
       'Supply the expected target matrix for each fix')
     const unverified = []
     for (const [target, status] of Object.entries(targets)) {
-      assert.ok(target.trim() && typeof status === 'string' && Object.hasOwn(coverage, status), 'Invalid target check')
+      assert.ok(target.trim() && counterKey(coverage, status), 'Invalid target check')
       coverage[status]++
       if (status !== 'passed') unverified.push(target)
     }
