@@ -127,7 +127,7 @@ it('measures each animated offset frame from the original position', async () =>
   }
 })
 
-it.each(['resume', 'replace', 'disable'])('stops both frames while hidden and respects later writes (%s)', async mode => {
+it.each(['resume', 'replace', 'disable', 'input'])('stops both frames while hidden and respects later writes (%s)', async mode => {
   const { page, root, scrollTo } = await createOffsetFixture({
     scrollX: true, animated: true, mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
   })
@@ -147,9 +147,11 @@ it.each(['resume', 'replace', 'disable'])('stops both frames while hidden and re
     if (mode === 'disable') root.setAttribute('scroll-x', 'false')
     jest.advanceTimersByTime(1100)
     hidden = false
+    if (mode === 'input') root.dispatchEvent(new Event('touchstart'))
     jest.advanceTimersByTime(500)
     frames.advance(1800)
-    expect([root.scrollLeft, root.scrollTop]).toEqual([mode === 'disable' ? 50 : 250, mode === 'replace' ? 0 : 150])
+    const expected = mode === 'input' ? [50, 30] : [mode === 'disable' ? 50 : 250, mode === 'replace' ? 0 : 150]
+    expect([root.scrollLeft, root.scrollTop]).toEqual(expected)
     expect(jest.getTimerCount()).toBe(0)
   } finally {
     page.rootInstance.disconnectedCallback()
@@ -689,7 +691,7 @@ it.each(['resize', 'enable X', 'hidden', 'input', 'coordinate', 'clear', 'discon
   }
 })
 
-it.each(['enable', 'coordinate', 'new anchor'])('respects input before an offset mount axis change (%s)', async mode => {
+it.each(['enable', 'coordinate', 'other coordinate', 'new anchor'])('respects input across repeated offset axis changes (%s)', async mode => {
   const { page, root, scrollTo } = await createOffsetFixture({
     mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
   })
@@ -698,10 +700,17 @@ it.each(['enable', 'coordinate', 'new anchor'])('respects input before an offset
     root.scrollTop = 70
     root.setAttribute('scroll-x', 'true')
     if (mode === 'coordinate') root.setAttribute('scroll-top', '80')
+    if (mode === 'other coordinate') root.setAttribute('scroll-left', '90')
     if (mode === 'new anchor') root.setAttribute('scroll-into-view-offset', '20')
     await page.waitForChanges()
-    const expected = mode === 'new anchor' ? [270, 170] : [250, mode === 'coordinate' ? 80 : 70]
+    const expected = mode === 'new anchor' ? [270, 170] : [mode === 'other coordinate' ? 90 : 250, mode === 'coordinate' ? 80 : 70]
     expect([root.scrollLeft, root.scrollTop]).toEqual(expected)
+    root.setAttribute('scroll-x', 'false')
+    await page.waitForChanges()
+    root.setAttribute('scroll-x', 'true')
+    await page.waitForChanges()
+    // A new coordinate ends input protection on its own axis for future renders.
+    expect(root.scrollTop).toBe(mode === 'coordinate' ? 150 : expected[1])
   } finally {
     scrollTo.mockRestore()
   }
@@ -754,6 +763,23 @@ describe('hidden offset anchors', () => {
     fixture.scrollTo.mockRestore()
     jest.clearAllTimers()
     jest.useRealTimers()
+  })
+
+  it.each(['prop', 'method'])('cancels an initially hidden %s anchor on input but accepts a new request', async entry => {
+    const { page, root, target, scrollTo } = fixture
+    if (entry === 'prop') root.setAttribute('scroll-into-view', 'anchor')
+    else await page.rootInstance.mpScrollIntoViewMethod('anchor')
+    await Promise.resolve()
+    jest.advanceTimersByTime(550)
+    root.dispatchEvent(new Event('wheel'))
+    root.scrollTop = 70
+    target.hidden = false
+    jest.advanceTimersByTime(550)
+    expect(jest.getTimerCount()).toBe(0)
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(root.scrollTop).toBe(70)
+    await page.rootInstance.mpScrollIntoViewMethod('anchor')
+    expect([root.scrollLeft, root.scrollTop]).toEqual([270, 170])
   })
 
   it.each(['prop', 'method'])('resumes a hidden %s anchor on the axis without a newer coordinate', async entry => {

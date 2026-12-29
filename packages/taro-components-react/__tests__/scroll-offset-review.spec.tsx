@@ -100,6 +100,25 @@ describe('controlled anchor scrolling', () => {
     expect(offset == null ? nativeScrollIntoView : scrollTo).toHaveBeenCalledTimes(1)
   })
 
+  it.each([undefined, 0, 20])('cancels an initially hidden target on input (offset=%s)', offset => {
+    const { container } = render(
+      <ScrollView scrollY scrollIntoView='anchor' scrollIntoViewOffset={offset} scrollWithAnimation={false}>
+        <div id='anchor' data-hidden='true' />
+      </ScrollView>
+    )
+    const root = container.firstElementChild!
+    nativeScrollIntoView.mockClear()
+    expect(jest.getTimerCount()).toBe(1)
+    fireEvent.wheel(root)
+    root.scrollTop = 70
+    root.firstElementChild!.removeAttribute('data-hidden')
+    jest.advanceTimersByTime(1100)
+    expect(root.scrollTop).toBe(70)
+    expect(nativeScrollIntoView).not.toHaveBeenCalled()
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(jest.getTimerCount()).toBe(0)
+  })
+
   it.each(['wheel', 'touchstart', 'pointerdown', 'keydown'])('cancels the native mount recheck on %s', event => {
     nativeScrollIntoView.mockImplementation(function () { this.parentElement.scrollTop = 150 })
     const { container } = render(
