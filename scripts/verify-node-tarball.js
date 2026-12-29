@@ -22,7 +22,9 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 
-const DEFAULT_CORE_RANGE = '^20.19.0 || >=22.12.0'
+const { APPROVED_EXCEPTIONS, DEFAULT_CORE_RANGE } = require('./check-node-engines')
+
+const PACKAGE_NODE_RANGES = Object.fromEntries(APPROVED_EXCEPTIONS.map(({ name, expected }) => [name, expected]))
 const MIN_MAJOR_VERSION = 20
 
 function loadSemver (rootDir) {
@@ -316,7 +318,7 @@ function auditSingleTarball (tgzPath, options) {
   const engineCheck = checkEnginesRange(
     manifest.engines && manifest.engines.node,
     opts.coreRange || DEFAULT_CORE_RANGE,
-    opts.exceptionsMap,
+    opts.exceptionsMap || PACKAGE_NODE_RANGES,
     pkgName
   )
   if (!engineCheck.ok) {
@@ -972,6 +974,7 @@ function runSelfTest (withPnpm = false) {
     const validFiles = buildValidCliSelfTestFiles()
     const basePkg = JSON.parse(validFiles['package.json'])
     const omitFile = key => Object.fromEntries(Object.entries(validFiles).filter(([k]) => k !== key))
+    const eslintConfig = { name: 'eslint-config-taro', version: basePkg.version }
 
     const cases = [
       {
@@ -1006,6 +1009,21 @@ function runSelfTest (withPnpm = false) {
         opts: { expectedName: '@tarojs/cli', expectCli: true },
         expectOk: false,
         expectFailure: 'unresolved-workspace-dep'
+      },
+      {
+        name: 'eslint-config-node-exception',
+        files: {
+          'package.json': JSON.stringify({ ...eslintConfig, engines: { node: '^20.19.0 || ^22.13.0 || >=24' } })
+        },
+        expectOk: true
+      },
+      {
+        name: 'eslint-config-missing-node-exception',
+        files: {
+          'package.json': JSON.stringify({ ...eslintConfig, engines: { node: DEFAULT_CORE_RANGE } })
+        },
+        expectOk: false,
+        expectFailure: 'engines-mismatch'
       },
       {
         name: 'wrong-engines-range',
