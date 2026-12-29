@@ -45,7 +45,7 @@
     "react-native-known-styling-properties": "^1.3.0"
   },
   "devDependencies": {
-    "lodash": "^4.17.21",
+    "lodash": "^4.18.0",
     "stylelint": ">=16.4.0 <=16.10.0"
   },
   "peerDependencies": {
