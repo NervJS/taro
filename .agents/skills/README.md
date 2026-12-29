@@ -28,5 +28,5 @@ current skill can cover the case with another example.
    needs the same fixture on two runners. [Rspack validation](taro-rspack-validation/SKILL.md)
    alone covers a change confined to the Rspack package.
 5. Link the skill at the point where a maintainer needs it. Run
-   `node --test .agents/maintenance/*.test.mjs` to check the repository
+   `node --test .agents/maintenance/tests/*.test.ts` to check the repository
    guidance. Record commands, observed results and untested targets.

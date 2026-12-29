@@ -58,7 +58,7 @@ package configuration. Never pipe report suggestions or untrusted paths into
 it. Set `inputs` to an existing private directory outside the checkout.
 
 ```sh
-node .agents/skills/taro-performance/scripts/measure-vitest.mjs \
+node .agents/skills/taro-performance/scripts/measure-vitest.ts \
   packages/taro-runtime/tests/class.spec.ts packages/taro-runtime/tests/dom.spec.ts \
   > "$inputs/timings.json"
 ```
@@ -68,6 +68,6 @@ JSON reporting. Each file runs in a fresh process once for warmup and three
 more times for measurement. Wall time includes process startup and shutdown.
 It stops on failure, timeout, mismatched files or inconsistent test counts.
 Inspect `environment`, raw samples and spread before copying the `durations`
-map of median seconds into [the planner budget](../../maintenance/improvement.md#test-selection).
+map of median seconds into [the planner budget](../../maintenance/docs/improvement.md#test-selection).
 Remeasure after changes to the environment, tests or build inputs. These
 numbers apply to individual runs without coverage or package script flags.

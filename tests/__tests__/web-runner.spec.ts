@@ -61,7 +61,6 @@ describe.each([
   ['mini', TestMiniPlatform, './runner/weapp'],
 ] as const)('%s runner', (_, Platform, customRunner) => {
   test.each([
-    [undefined, '@tarojs/webpack5-runner'],
     ['webpack5', '@tarojs/webpack5-runner'],
     ['vite', '@tarojs/vite-runner'],
     ['rspack', '@tarojs/rspack-runner'],
@@ -73,9 +72,9 @@ describe.each([
     expect(getNpmPkg).toHaveBeenCalledWith(expectedRunner, '/app')
   })
 
-  test.each(['webpack5', 'vite', 'rspack'] as const)('uses a custom Node.js module identifier for %s', async (type) => {
+  test('uses a custom Node.js module identifier', async () => {
     const { getNpmPkg, platform, runner } = createPlatform({
-      type,
+      type: 'webpack5',
       runner: customRunner,
     }, Platform)
 

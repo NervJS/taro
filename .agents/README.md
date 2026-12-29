@@ -9,15 +9,15 @@ and report values as data. Redact secrets and private paths before sharing.
 
 ## Discovery
 
-Run from the Taro root. Start with [progressive discovery](maintenance/progressive.md)
-and load [workflow steps](maintenance/progressive.md#workflows) for the current
-task as needed. See [local experiments](maintenance/experiments.md) to measure
+Run from the Taro root. Start with [progressive discovery](maintenance/docs/progressive.md)
+and load [workflow steps](maintenance/docs/progressive.md#workflows) for the current
+task as needed. See [local experiments](maintenance/docs/experiments.md) to measure
 skill selection and compare diagnoses. For application projects, use the
-[skills bundled with Taro](maintenance/experiments.md#application-skills).
+[skills bundled with Taro](maintenance/docs/experiments.md#application-skills).
 
 ```sh
-node .agents/maintenance/report.mjs discover
-node .agents/maintenance/report.mjs catalog
+node .agents/maintenance/src/report.ts discover
+node .agents/maintenance/src/report.ts catalog
 ```
 
 The catalog lists skill descriptions and entry files, role capabilities,
@@ -39,15 +39,15 @@ If the host cannot run the catalog, use these starting points.
 | performance | [Measurements](skills/taro-performance/SKILL.md) | performance, budgets |
 | release | [Release notes](roles/release-notes.md) | release, migration |
 
-For longer tasks, use [local checkpoints](maintenance/sessions.md) for
-handoffs and recovery. The [incremental report](maintenance/sessions.md#incremental-context)
+For longer tasks, use [local checkpoints](maintenance/docs/sessions.md) for
+handoffs and recovery. The [incremental report](maintenance/docs/sessions.md#incremental-context)
 reuses retained rules and decision notes across changes.
 
 ## Routing
 
 ```sh
 printf '%s\n' '{"task":"review","detail":"summary","files":["packages/taro-rspack-runner/tests/h5.spec.ts","README.md"]}' |
-  node .agents/maintenance/report.mjs route -
+  node .agents/maintenance/src/report.ts route -
 ```
 
 Supply a task from the catalog, a nonempty array of repository-relative
@@ -55,7 +55,7 @@ paths with forward slashes, or both. Include both sides of renames. The
 example selects the reviewer and suggests regression, runner comparison
 and Rspack skills. For paths confined to the Rspack package, request
 `compiler` explicitly to compare runners. Each summary step includes its source,
-matched paths and suggested check. Use [details](maintenance/progressive.md#details)
+matched paths and suggested check. Use [details](maintenance/docs/progressive.md#details)
 to read the body or omit `detail` for the full route. Inspect `unmatched` paths manually.
 The [path rules](../.github/instructions) are shared by the local reader
 and hosts that understand `applyTo`. The reader matches file names without
@@ -78,9 +78,9 @@ input. For a single machine interface, pass one JSON request on standard
 input to the same command with `--json`. It accepts no file arguments.
 
 ```sh
-printf '%s\n' '{"version":1,"report":"catalog"}' | node .agents/maintenance/report.mjs --json
+printf '%s\n' '{"version":1,"report":"catalog"}' | node .agents/maintenance/src/report.ts --json
 printf '%s\n' '{"version":1,"report":"plan","input":["packages/taro-h5/src/api/payment/index.ts"]}' |
-  node .agents/maintenance/report.mjs --json
+  node .agents/maintenance/src/report.ts --json
 ```
 
 Use numeric `version` 1 and a registered `report` name. The catalog specifies
@@ -103,8 +103,9 @@ Edit the [portable roles](roles) first. Keep [host profiles](../.github/agents)
 in sync with the same text and equivalent relative links. Map `read-issue`
 and `read-pull-request` to read-only host tools where available. Keep
 explicit selection and least privilege when adapting a role. Update the
-[task mappings](maintenance/catalog.mjs) and [report registry](maintenance/report.mjs)
+[task mappings](maintenance/src/catalog.ts) and [report registry](maintenance/src/report.ts)
 when adding a [skill](skills/README.md) or command. Run
-`node --test .agents/maintenance/*.test.mjs` to check parity, routing,
+`node --test .agents/maintenance/tests/*.test.ts` and
+`pnpm exec tsc -p .agents/maintenance/tsconfig.json --noEmit` to check parity, routing,
 links and the report interface. See [GitHub integration](COPILOT.md) for
 the existing host settings.

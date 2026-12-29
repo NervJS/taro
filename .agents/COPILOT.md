@@ -28,7 +28,7 @@ GitHub triggers and no approval or publishing step.
 ## Local checks for agent tasks
 
 Start with [task selection](maintenance/README.md#task-selection). For a
-large change, use [focused context](maintenance/planning.md#context) to
+large change, use [focused context](maintenance/docs/planning.md#context) to
 select relevant decisions and instructions. Use the full plan for validation.
 Read-only specialists can inspect reports supplied by a maintainer.
 

@@ -29,7 +29,7 @@ mixed diff. Run focused checks before broad suites and record any gaps.
 - **Public declarations** — Run `pnpm exec tsc -p tests/types` to check
   [consumer fixtures](../tests/types) without emitting JS. Add a rejected
   input alongside accepted calls. This skips declaration internals.
-- **Agent configuration** — Run `node --test .agents/maintenance/*.test.mjs`
+- **Agent configuration** — Run `node --test .agents/maintenance/tests/*.test.ts` and `pnpm exec tsc -p .agents/maintenance/tsconfig.json --noEmit`
   for path matching, metadata, links, documented scripts and report logic.
 - **Rspack runner** — Follow the [Rspack skill](skills/taro-rspack-validation/SKILL.md)
   for incremental builds and Vitest.

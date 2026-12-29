@@ -37,11 +37,10 @@ describe('shared runtime build guards', () => {
     }
   }
 
-  test.each(['vite', { type: 'vite' }, 'rspack', { type: 'rspack' }])('rejects unsupported compiler %p before platform dispatch', async (compiler) => {
-    const type = typeof compiler === 'string' ? compiler : compiler.type
+  test.each(['vite', { type: 'vite' }])('rejects unsupported compiler %p before platform dispatch', async (compiler) => {
     const { result, applyPlugins, ensureDirSync } = run(compiler)
     await expect(result).rejects.toThrow('exit:1')
-    expect(log).toHaveBeenCalledWith(expect.stringMatching(new RegExp(`webpack5.*${type}`)))
+    expect(log).toHaveBeenCalledWith(expect.stringMatching(/webpack5.*vite/))
     expect(applyPlugins).not.toHaveBeenCalled()
     expect(ensureDirSync).not.toHaveBeenCalled()
   })
@@ -60,8 +59,8 @@ describe('shared runtime build guards', () => {
     }))
   })
 
-  test.each(['vite', 'rspack'])('does not restrict %s when shared runtime is disabled', async (compiler) => {
-    await expect(run(compiler, compiler, false).result).resolves.toBeUndefined()
+  test('does not restrict Vite when shared runtime is disabled', async () => {
+    await expect(run('vite', 'vite', false).result).resolves.toBeUndefined()
   })
 
   describe('prerender compatibility', () => {

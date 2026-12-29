@@ -1,0 +1,79 @@
+import assert from 'node:assert/strict'
+import { createRequire } from 'node:module'
+
+const require = createRequire(import.meta.url)
+let ts
+
+// Follow the callee only. Calls inside test data or assertion arguments do not name the test.
+function chain (node) {
+  if (ts.isIdentifier(node)) return [node.text]
+  if (ts.isPropertyAccessExpression(node)) return [...chain(node.expression), node.name.text]
+  if (ts.isCallExpression(node)) return chain(node.expression)
+  if (ts.isTaggedTemplateExpression(node)) return chain(node.tag)
+  return []
+}
+
+function inspect (body) {
+  const assertions = []
+  let mocks = 0
+  function visit (node) {
+    if (ts.isCallExpression(node)) {
+      const names = chain(node.expression)
+      const last = names.at(-1)
+      if (['vi', 'jest'].includes(names[0]) && ['mock', 'doMock', 'fn', 'spyOn'].includes(last)) mocks++
+      if (names[0] === 'assert' || (names[0] === 'expect' && /^to[A-Z]/.test(last))) {
+        if (/Snapshot$/.test(last)) assertions.push('snapshot')
+        else if (/^to(HaveBeen|Be)(Called|Returned)|^toHaveReturned/.test(last)) assertions.push('spy')
+        else if (names[0] === 'expect' && ts.isPropertyAccessExpression(node.expression) &&
+          ts.isCallExpression(node.expression.expression) &&
+          /^(true|false|null|undefined|\d+)$/.test(node.expression.expression.arguments[0]?.getText() ?? '')) assertions.push('constant')
+        else assertions.push('other')
+      }
+    }
+    ts.forEachChild(node, visit)
+  }
+  visit(body)
+  const signals = []
+  if (!assertions.length) signals.push('no-direct-assertion')
+  else if (assertions.every(kind => kind === 'snapshot')) signals.push('snapshots-only')
+  else if (assertions.every(kind => kind === 'spy')) signals.push('spy-calls-only')
+  else if (assertions.every(kind => kind === 'constant')) signals.push('constant-subject')
+  if (mocks && !assertions.includes('other')) signals.push('review-mocks')
+  return signals
+}
+
+export function testQuality ({ files }: any) {
+  ts ??= require('typescript')
+  assert.ok(Array.isArray(files) && files.length, 'Supply test files')
+  return files.map(({ path, source }) => {
+    assert.ok(typeof path === 'string' && path && typeof source === 'string', 'Expected path and source')
+    if (path.endsWith('.snap')) return { path, cases: 0, findings: [{ signal: 'snapshot-file' }] }
+    const tree = ts.createSourceFile(path, source, ts.ScriptTarget.Latest, true)
+    const findings = []
+    let cases = 0
+    function visit (node) {
+      if (ts.isCallExpression(node)) {
+        const names = chain(node.expression)
+        const [name] = names
+        const callback = node.arguments[1]
+        const inline = callback && (ts.isArrowFunction(callback) || ts.isFunctionExpression(callback))
+        if (['it', 'test', 'describe'].includes(name) && (inline || names.includes('todo'))) {
+          const line = tree.getLineAndCharacterOfPosition(node.getStart()).line + 1
+          if (name !== 'describe') cases++
+          const signals = []
+          if (names.includes('only')) signals.push('focused')
+          if (names.includes('skip') || names.includes('todo')) signals.push('disabled')
+          else if (inline && name !== 'describe') signals.push(...inspect(callback.body))
+          for (const signal of signals) findings.push({ line, signal })
+        }
+      }
+      ts.forEachChild(node, visit)
+    }
+    if (tree.parseDiagnostics.length) findings.push({ signal: 'parse-error' })
+    else {
+      visit(tree)
+      if (!cases) findings.push({ signal: 'no-inline-cases' })
+    }
+    return { path, cases, findings }
+  })
+}

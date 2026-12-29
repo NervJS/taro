@@ -1,0 +1,198 @@
+import assert from 'node:assert/strict'
+import { test } from 'node:test'
+import { fileURLToPath } from 'node:url'
+
+import { measure } from '../../skills/taro-performance/scripts/measure-vitest.ts'
+import { overloadConflict } from '../src/api.ts'
+import { caseCheck, holdoutCases, recentCases } from '../src/benchmark.ts'
+import { apiKnowledge, selectTests } from '../src/coverage.ts'
+import { replayCases } from '../src/evaluation.ts'
+import { deviceEvidence, nativeTrace } from '../src/native-trace.ts'
+import { matchArtifacts, recall, selectionAudit, stability, testBudget } from '../src/selection.ts'
+
+test('every consumer suite including deferred checks has a finite path from a changed package', () => {
+  const { selected, deferred } = selectTests({ files: ['packages/shared/src/native-apis.ts'], limit: 1 })
+  const suites = [...selected, ...deferred].filter(item => item.reasons.includes('consumer'))
+  assert.ok(suites.length)
+  for (const suite of suites) {
+    for (const chain of suite.chains) {
+      assert.equal(chain[0], '@tarojs/shared')
+      assert.equal(chain.length, new Set(chain).size)
+    }
+  }
+})
+
+test('score only pre-existing tests against parent history', () => {
+  assert.throws(() => recall({ sample: 'arbitrary' }))
+  assert.throws(() => recall({ limit: 11 }))
+  assert.throws(() => recall({ strategy: 'unknown' }))
+  const { rows, total, hits, unavailable, baseline, gained, lost, ranked, recommendations, saved, lostHits, belowLimit, notRecommended, audit } = recall({})
+  assert.equal(lostHits + belowLimit + notRecommended, total - hits)
+  assert.equal(audit.scored + audit.unlabelled, recommendations)
+  assert.equal(audit.unmatched + hits, audit.scored)
+  assert.equal(ranked.recommendations, recommendations + saved)
+  assert.equal(ranked.hits, hits + lostHits)
+  assert.equal(lostHits, rows.flatMap(row => row.deferred.filter(path => row.missed.includes(path))).length)
+  assert.equal(hits, baseline.hits + gained - lost)
+  assert.ok(rows.length + unavailable.length)
+  assert.equal(rows.flatMap(row => row.missed).length, total - hits)
+  for (const row of rows) {
+    assert.deepEqual([...row.selected, ...row.deferred].sort(), [...row.ranked].sort())
+    assert.ok(row.selected.length <= 5 && row.baseline.length <= 5)
+    assert.ok(!row.added.some(path => row.selected.includes(path) || row.baseline.includes(path)))
+    assert.match(row.base, /^[a-f0-9]{40}$/)
+    assert.ok(!row.added.some(path => row.missed.includes(path) || row.hits.includes(path)))
+  }
+})
+
+test('budget preserves mandatory priority and reports both kinds of uncovered tests', () => {
+  const tests = [1, 4, 5, null].map((seconds, i) => ({ seconds, id: String(i), required: i > 0 }))
+  const result = testBudget({ tests, seconds: 4 })
+  assert.deepEqual(result.selected, [tests[1]])
+  assert.deepEqual(result.requiredGaps, ['2', '3'])
+  assert.deepEqual(result.unknown, [tests[3]])
+})
+
+test('group comparable repeat runs and expose stale consumer entries', () => {
+  const data = {
+    success: true,
+    numTotalTests: 1,
+    numPassedTests: 1,
+    numFailedTests: 0,
+    numPendingTests: 0,
+    numTodoTests: 0,
+    numFailedTestSuites: 0,
+    testResults: [{ status: 'passed', assertionResults: [{ status: 'passed' }] }]
+  }
+  const runs = [1, 1, 1, 0, 1, 0, 1].map((exitCode, i) => ({
+    data, exitCode, revision: 'abc', test: 'mini', environment: String(Math.floor(i / 3)), target: 'weapp', runner: 'jest'
+  }))
+  assert.deepEqual(stability({ runs }).map(row => row.status), ['stable-failure', 'intermittent', 'inconclusive'])
+  const entry = 'packages/shared/dist/index.cjs.js'
+  const [row] = matchArtifacts([{ entry, consumer: 'h5' }], [{ path: entry, status: 'source-newer', newer: 'src/index.ts' }])
+  assert.equal(row.status, 'source-newer')
+  assert.equal(row.package, 'shared')
+})
+
+test('native examples have live source anchors without implying host support', () => {
+  const trace = nativeTrace({
+    apis: ['getNetworkType', 'getRenderer', 'login', 'confirm', 'lanDebug',
+      'getStorage', 'getStorageSync', 'requestPayment', 'arrayBufferToBase64', 'showToast']
+  })
+  assert.equal(trace.runtimeVerified, false)
+  for (const target of ['weapp', 'alipay', 'harmony', 'rn']) {
+    const rows = trace.entries.filter(row => row.target === target && row.kind !== 'untraced')
+    const expected = ['weapp', 'alipay'].includes(target) ? ['excluded', 'forward', 'override'] : ['bridge', 'implementation', 'stub']
+    assert.deepEqual(rows.map(row => row.kind).sort(), expected)
+    for (const row of rows) assert.ok(row.locations.every(file => /:\d+$/.test(file)))
+  }
+})
+
+test('API knowledge carries the reviewed platform evidence without a device claim', () => {
+  const { entries, runtimeVerified } = apiKnowledge({ apis: ['login', 'getStorage'], targets: ['alipay', 'harmony', 'rn'] })
+  assert.equal(runtimeVerified, false)
+  assert.equal(entries.find(row => row.name === 'login' && row.target === 'alipay').native, 'override')
+  assert.equal(entries.filter(row => row.implementation === 'bridge').length, 2)
+})
+
+test('support order does not matter and each incompatible device field blocks the merge', () => {
+  const a = { at: 'api.d.ts:1', supported: ['h5', 'rn'] }
+  assert.equal(overloadConflict([a, { supported: ['rn', 'h5'] }]), false)
+  assert.ok(overloadConflict([a, { at: 'api.d.ts:2', supported: ['rn'] }]))
+  const expected = { version: '4.3.0', baseLibrary: '3.1', build: 'abc', target: 'weapp', api: 'login' }
+  const sample = { ...expected, outcome: 'passed' }
+  const observations = Object.keys(expected).map(key => ({ ...sample, [key]: 'different' }))
+  assert.equal(deviceEvidence({ expected, observations }).status, 'unverified')
+  assert.equal(deviceEvidence({ expected, observations: [...observations, sample] }).matched.length, 1)
+})
+
+test('fractional durations fit the exact budget without admitting a real overrun', () => {
+  const tests = [0.1, 0.2, 0.00001].map((seconds, index) => ({ id: String(index), required: true, seconds }))
+  const result = testBudget({ tests, seconds: 0.3 })
+  assert.deepEqual(result.selected, tests.slice(0, 2))
+  assert.equal(result.remaining, 0)
+  assert.deepEqual(result.requiredGaps, ['2'])
+  assert.deepEqual(testBudget({ tests, seconds: 0.29999 }).overflow, [tests[1]])
+})
+
+test('the frozen selection holdout excludes tuning sources and patches, including backports', () => {
+  const { cases } = caseCheck({})
+  const patches = new Set(cases.map(row => row.patchId))
+  const sources = new Set([...replayCases, ...recentCases(cases, patches)].flatMap(row => row.source))
+  for (const [sample, size] of [['holdout', 8], ['validation', 30]]) {
+    const { rows, unavailable, excluded } = holdoutCases(cases, sample)
+    assert.equal(rows.length + unavailable.length + excluded.length, size)
+    for (const row of rows) {
+      assert.ok(row.source.every(file => !sources.has(file)))
+      assert.ok(row.existing.length && !row.added.some(file => row.existing.includes(file)))
+    }
+    for (const row of rows) {
+      for (const path of row.source) sources.add(path)
+    }
+  }
+})
+
+test('proxy misses require explicit review and unlabelled cases cannot create false positives', () => {
+  const rows = [
+    { id: 'one', selected: ['a', 'b', 'c'], hits: ['a'], missed: [], reasons: { a: ['name'], b: ['name', 'history'], c: ['name'] } },
+    { id: 'two', selected: ['c'], hits: [], missed: [], reasons: { c: ['name'] } }
+  ]
+  const review = { id: 'one', path: 'b', verdict: 'irrelevant' }
+  const audit = selectionAudit(rows, [review])
+  assert.equal(audit.proxyPrecision, 1 / 3)
+  assert.equal(audit.unlabelled, 1)
+  assert.equal(audit.unmatched, 2)
+  assert.equal(audit.unreviewed, 1)
+  assert.equal(audit.confirmedFalsePositives, 1)
+  assert.deepEqual(audit.byReason.map(row => row.unmatched), [2, 1])
+  assert.equal(selectionAudit(rows, [{ ...review, verdict: 'relevant' }]).confirmedFalsePositives, 0)
+  assert.equal(selectionAudit(rows.slice(1)).proxyPrecision, null)
+  assert.throws(() => selectionAudit(rows, [review, review]))
+  assert.throws(() => selectionAudit(rows, [{ ...review, path: 'a' }]))
+  assert.throws(() => selectionAudit(rows, [{ ...review, id: 'stale' }]))
+})
+
+const file = 'packages/taro-runtime/tests/class.spec.ts'
+function result (seconds, path = file) {
+  return {
+    seconds,
+    data: {
+      success: true,
+      numTotalTests: 1,
+      numPassedTests: 1,
+      numFailedTests: 0,
+      numPendingTests: 0,
+      numTodoTests: 0,
+      numFailedTestSuites: 0,
+      testResults: [{
+        name: fileURLToPath(new URL('../../../' + path, import.meta.url)),
+        status: 'passed',
+        assertionResults: [{ status: 'passed' }]
+      }]
+    }
+  }
+}
+
+test('measured durations omit warmup and feed the test budget unchanged', () => {
+  const values = [30, 3, 1, 2]
+  const { rows, durations } = measure([file], () => result(values.shift()))
+  assert.deepEqual(rows[0].samples, [3, 1, 2])
+  assert.equal(rows[0].warmup, 30)
+  assert.deepEqual(durations, { [file]: 2 })
+  const plan = selectTests({ files: [file], budget: { seconds: 2, durations } })
+  assert.equal(plan.timing.remaining, 0)
+  assert.equal(plan.selected[0].value, file)
+})
+
+test('timing rejects invalid paths before launch and rejects failed or mismatched samples', () => {
+  let calls = 0
+  for (const files of [[file, '--help'], [file, file], ['packages/taro-runtime/../tests/x.spec.ts']]) {
+    assert.throws(() => measure(files, (() => { calls++ }) as any))
+  }
+  assert.equal(calls, 0)
+  assert.throws(() => measure([file], () => result(1, 'other.spec.ts')))
+  assert.throws(() => measure([file], () => result(NaN)))
+  const failed = result(1)
+  failed.data.success = false
+  assert.throws(() => measure([file], () => failed))
+})

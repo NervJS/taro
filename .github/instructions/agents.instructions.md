@@ -13,6 +13,6 @@ applyTo: 'AGENTS.md,.agents/**,.github/copilot-instructions.md,.github/agents/**
 - Review the disabled ruleset template and setup job permissions locally.
   Distinguish repository defaults from live settings and actual review runs.
 - Check the matching and nonmatching paths of each new rule and the
-  suggested check in [the local planner](../../.agents/maintenance/instructions.mjs).
-  Run `node --test .agents/maintenance/*.test.mjs` from the repository root.
+  suggested check in [the local planner](../../.agents/maintenance/src/instructions.ts).
+  Run `node --test .agents/maintenance/tests/*.test.ts` and `pnpm exec tsc -p .agents/maintenance/tsconfig.json --noEmit` from the repository root.
   Verify changes to build commands separately in the owning package.

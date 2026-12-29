@@ -103,7 +103,7 @@ each `PASS`, `FAIL` or `SKIP` line. A skipped case leaves the command successful
 ```sh
 for target in weapp qq swan alipay jd tt
 do
-  node .agents/skills/taro-runner-compatibility/scripts/compare-mini.mjs "$target" || break
+  node .agents/skills/taro-runner-compatibility/scripts/compare-mini.ts "$target" || break
 done
 pnpm --filter @tarojs/cli test --runInBand shared-runtime-build.spec.ts
 TS_NODE_PROJECT=tsconfig.test.json pnpm --filter @tarojs/tests test --ci --runInBand --runTestsByPath \
@@ -121,7 +121,7 @@ running the shared suite. Its Jest setup regenerates that file.
 
 [selection]: ../tests/__tests__/web-runner.spec.ts
 [guard]: ../packages/taro-cli/src/__tests__/shared-runtime-build.spec.ts
-[compare]: skills/taro-runner-compatibility/scripts/compare-mini.mjs
+[compare]: skills/taro-runner-compatibility/scripts/compare-mini.ts
 [mini]: ../packages/taro-rspack-runner/tests/mini-e2e.spec.ts
 [framework]: ../tests/__tests__/framework.spec.ts
 [rspack]: ../packages/taro-rspack-runner/tests/rspack-runner.spec.ts

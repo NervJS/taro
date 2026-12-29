@@ -8,7 +8,7 @@ pnpm --filter @tarojs/cli test --runInBand shared-runtime-build.spec.ts
 pnpm --filter @tarojs/webpack5-runner test
 pnpm --filter @tarojs/vite-runner test
 pnpm --filter @tarojs/rspack-runner run test:ci
-node .agents/skills/taro-runner-compatibility/scripts/compare-mini.mjs
+node .agents/skills/taro-runner-compatibility/scripts/compare-mini.ts
 ```
 
 - The first command checks H5 and mini program module selection with mocked
@@ -23,7 +23,7 @@ node .agents/skills/taro-runner-compatibility/scripts/compare-mini.mjs
   helper imports Webpack 5 directly. Verify actual runner resolution before
   reusing a fixture. Compare emitted paths, config and runtime behavior.
   For watch mode, make the same edit after each initial build.
-- The [comparison script](../scripts/compare-mini.mjs) builds the React and
+- The [comparison script](../scripts/compare-mini.ts) builds the React and
   Vue 3 fixtures with each compiler in a fresh CLI process. It checks the
   manifest, app script, page script, page reference to the base template
   and the platform loop directive in that template. Pass an adapter

@@ -20,7 +20,7 @@ jobs:
 
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
+          node-version: 22
 
       - name: Run lightweight issue triage
         env:
@@ -29,4 +29,4 @@ jobs:
           ISSUE_NUMBER: ${{ github.event.issue.number }}
           TRIAGE_MODEL: ${{ vars.TRIAGE_MODEL || 'openai/gpt-4o-mini' }}
           TRIAGE_ENDPOINT: ${{ vars.TRIAGE_ENDPOINT || 'https://models.github.ai/inference/chat/completions' }}
-        run: node .github/scripts/issue-triage.mjs
+        run: node .github/scripts/src/issue-triage.ts

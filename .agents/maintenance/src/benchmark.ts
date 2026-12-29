@@ -1,0 +1,273 @@
+import assert from 'node:assert/strict'
+import { execFileSync } from 'node:child_process'
+
+import { replayCases } from './evaluation.ts'
+import { contentId } from './instructions.ts'
+
+const root = new URL('../../../', import.meta.url)
+const clean = value => value.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ')
+const text = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 4096
+const path = /^(packages|tests|crates)\/[\w./-]+\.(?:[cm]?[jt]sx?|rs)$/
+export const testFile = /(?:\.spec|[.-]test)\.[cm]?[jt]sx?$|\/tests\/.*\.rs$/
+
+// Keep the pilot families fixed. New families enter development until explicitly reserved.
+const reserved = new Set(['watch-assets', 'alipay-text', 'payment-capability'])
+
+function git (args, input?: any) {
+  return execFileSync('git', ['--no-replace-objects', ...args], {
+    cwd: root,
+    input,
+    encoding: 'utf8',
+    timeout: 10000,
+    maxBuffer: 8 * 1024 * 1024,
+    env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
+    stdio: ['pipe', 'pipe', 'pipe']
+  })
+}
+
+function validate (item) {
+  assert.ok(typeof item.id === 'string' && /^[a-z][a-z0-9-]{0,79}$/.test(item.id), 'Invalid case ID')
+  assert.ok(typeof item.revision === 'string' && /^[0-9a-f]{10,64}$/.test(item.revision), 'Supply a local commit ID')
+  assert.ok(item.issue === undefined || (Number.isSafeInteger(item.issue) && item.issue > 0), 'Invalid issue')
+  assert.ok(text(item.symptom) && Array.isArray(item.causes) && item.causes.length === 3 &&
+    item.causes.every(text) && new Set(item.causes.map(clean)).size === 3, 'Supply a symptom and three distinct causes')
+  assert.ok(Number.isInteger(item.cause) && item.cause >= 1 && item.cause <= 3, 'Select the correct cause')
+  for (const field of ['source', 'test']) {
+    const files = item[field]
+    assert.ok(Array.isArray(files) && files.length && files.length <= 30 && files.length === new Set(files).size &&
+      files.every(file => text(file) && path.test(file) && !file.split('/').includes('..') &&
+        (field === 'test' || !/\/(?:__tests__|tests?)\//.test(file)) &&
+        testFile.test(file) === (field === 'test')), 'Check source and test paths')
+  }
+}
+
+function inspectFix (item) {
+  let parents
+  try {
+    parents = git(['rev-list', '--parents', '-n', '1', item.revision + '^{commit}']).trim().split(' ')
+  } catch {
+    return null
+  }
+  const [revision, base] = parents
+  if (!base) return null
+  assert.equal(parents.length, 2, 'Use a non-merge fix')
+  const diff = git(['diff-tree', '--no-commit-id', '--no-renames', '--name-status', '--diff-filter=AM', '-r', '-z', base, revision]).split('\0')
+  const changed = new Map()
+  for (let i = 0; i < diff.length - 1; i += 2) changed.set(diff[i + 1], diff[i])
+  assert.ok([...item.source, ...item.test].every(file => changed.has(file)), 'Reference outside the fix')
+  const patchId = stablePatch(base, revision)
+  const existing = item.test.filter(file => changed.get(file) === 'M')
+  const added = item.test.filter(file => changed.get(file) === 'A')
+  return { revision, base, patchId, existing, added }
+}
+
+function stablePatch (base, revision) {
+  const patch = git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--diff-algorithm=myers',
+    '--unified=3', '--src-prefix=a/', '--dst-prefix=b/', base, revision, '--'])
+  const patchId = git(['patch-id', '--stable'], patch).split(' ')[0]
+  assert.match(patchId, /^[a-f0-9]{40,64}$/)
+  return patchId
+}
+
+// A second cohort independent of the curated fix IDs. Select cases by change
+// shape alone, before inspecting any recommendation or test filename match.
+function fixLog (...range) {
+  return git(['log', '--no-merges', '--min-parents=1', '--no-show-signature', '--no-renames',
+    '--no-ext-diff', '--no-textconv', '--extended-regexp', '--regexp-ignore-case', '--grep=^fix([( :!]|$)',
+    '--format=%x00%H %P %s', '--name-status', '-z', ...range, '--'])
+}
+
+export function recentCases (cases, patches) {
+  return selectRecentCases(fixLog('-500', 'HEAD'), cases, stablePatch, patches)
+}
+
+// Frozen before scoring. Only revisions are pinned, never the expected tests.
+// See operations.md for the sampling boundary and overlap checks.
+const holdout = [
+  'ac4e134e2c55f9d42c5cd2173eb72c7462767185',
+  '98ee0109fcba30cee72c3c7cf83f0dcde68655c9',
+  'fbf82aecd90e2160865c4d621baffbce6042bc69',
+  '628c4ef00d8be484513b5b5a8a682c5f1f14210b',
+  '51ebeb7d65dc29025666f9c1f716252a5c48ad52',
+  '560554002183e799d91dbc6597fc31594b027746',
+  '4958a6ceb7d5bc72261f4f44c0817381be8435ec',
+  '34c1ba83ce75d167368ea5feac30c3bf8bfd1390'
+]
+
+// Separate validation pool after the original holdout entered development.
+const validation = [
+  'a09797229a7f9b4436b3374cd19a0902d60f0955',
+  '647f6549621542e763e494283a2b917328a2835d',
+  '0d59f7b8a48be4b09b0e601e3d380e68fd205041',
+  '854d10dd4351ab1f8f49b943668090685a46984f',
+  'ca528d66da3f592c8034d9938fc067b7a8da3c33',
+  '63a5ce0d63391198fcb3d387038b6be1447a0582',
+  '5fb0e668797615d841e718c2da8b6af1c346bdec',
+  '39c00d6c10eb4d63c58e62cac90834b2ba331018',
+  'aaba729072b4e18ecc09f1cafbed409e665d302f',
+  '2d5363e3b5298d185f0592a88505c6beac3267b6',
+  'f8f37478b93c36446e721526d494879034f3939c',
+  '451009a90778e1497b6a9c8603b8cbc16a7152b7',
+  '1e645c3de073e8670775998b203b8a4c63942dac',
+  'c6004093e59c256efb8a30e4d45289871b45e19f',
+  '0bb9761422339a600f083a4db11f4a6422039d23',
+  '719fd6feb7e9edb475cb4d48a8d03ff04f6f20ac',
+  'db46b7a80b375ccfcd406246b90ef4251b316acd',
+  '24c6b9e4296e369f98c789426767c5c79aa7315d',
+  '82f5ffa87fc2e575c5e45d9939459044248d05d4',
+  '6bb9ccbc1c3fa56819aa0abe40b80284822132a7',
+  'fbe94d569661a09ee1a2f07612e1eda2c58ece3b',
+  '0f059b34b6f77c580e36070f43761d0ee620084d',
+  '2aaa0307aa9a4f9430cdb915d2144ccf7b2a4a08',
+  'c6dca0cf9ca777dca65283c2000207c6629c8afb',
+  'c46bdad18eb6b3aa17037ffc8985ba7aaf6c64ec',
+  '8432990773c0183d07f6ccd19c6316bdd334350f',
+  '4681a1bdcfa51cfc6b45ff9a09f718a3a5bda3d1',
+  'bd43b00facaf1c7b7b09794c2cbd5d87ce68a9fe',
+  'da44886906fdbd4ee4a3e5cb5552f3abe6502bf9',
+  '4dfb3a51fac4973de314d2e2357c5519975b6609'
+]
+
+export function holdoutCases (cases, sample: any = 'holdout') {
+  assert.ok(sample === 'holdout' || sample === 'validation')
+  const patches = new Set(cases.map(row => row.patchId))
+  const recent = recentCases(cases, patches)
+  const sources = new Set([...replayCases, ...recent].flatMap(row => row.source))
+  const original = frozenCases(holdout, patches, sources)
+  if (sample === 'holdout') return original
+  for (const row of original.rows) {
+    for (const file of row.source) sources.add(file)
+  }
+  return frozenCases(validation, patches, sources)
+}
+
+function frozenCases (revisions, patches, sources) {
+  const rows = []
+  const unavailable = []
+  const excluded = []
+  for (const id of revisions) {
+    let log
+    try {
+      log = fixLog('--no-walk', id)
+    } catch (error) {
+      if (error.status !== 128) throw error
+    }
+    if (!log) {
+      unavailable.push(id)
+      continue
+    }
+    const [row] = selectRecentCases(log, [], stablePatch, patches)
+    if (!row || row.source.some(file => sources.has(file))) excluded.push(id)
+    else rows.push(row)
+  }
+  return { rows, unavailable, excluded }
+}
+
+export function selectRecentCases (log, cases, identify, seen = new Set(cases.map(row => row.patchId))) {
+  const rows = []
+  for (const block of log.split('\0\0')) {
+    const [header, ...changes] = block.replace(/^\0/, '').split('\0')
+    const match = /^([a-f0-9]{40,64}) ([a-f0-9]{40,64}) fix(?:[( :!]|$)/i.exec(header)
+    if (!match || Math.floor(changes.length / 2) > 30) continue
+    const [, revision, base] = match
+    const source = []
+    const existing = []
+    const added = []
+    for (let i = 0; i + 1 < changes.length; i += 2) {
+      const file = changes[i + 1]
+      const status = changes[i].trim()
+      if (!path.test(file) || !['M', 'A'].includes(status)) continue
+      if (testFile.test(file)) (status === 'M' ? existing : added).push(file)
+      else if (status === 'M' && /^packages\/[^/]+\/src\//.test(file) &&
+        !/\/(?:__tests__|tests?)\/|\.d\.ts$/.test(file)) source.push(file)
+    }
+    if (!source.length || !existing.length) continue
+    const patchId = identify(base, revision)
+    if (seen.has(patchId)) continue
+    seen.add(patchId)
+    rows.push({ id: revision, base, source, existing, added })
+    if (rows.length === 50) break
+  }
+  return rows
+}
+
+function domain (file) {
+  if (/runner|webpack|vite|rspack/.test(file)) return 'compiler'
+  return /\/api\/|taro-h5|taro-platform/.test(file) ? 'api' : 'runtime'
+}
+
+function origins (item) {
+  return [...item.source, ...(item.issue ? ['issue-' + item.issue] : [])]
+}
+
+// Group by patch before splitting. A backport retains its provenance but gets no extra vote.
+export function caseCheck (input, inspect = inspectFix) {
+  const { drafts = [], ...extra } = input
+  assert.ok(typeof input === 'object' && !Array.isArray(input) && !Object.keys(extra).length, 'Supply drafts only')
+  assert.ok(Array.isArray(drafts) && drafts.length <= 30, 'Supply up to 30 drafts')
+  const groups = new Map()
+  const ids = new Set()
+  const unavailable = []
+  const families = new Map()
+  for (const item of replayCases.filter(row => reserved.has(row.id))) {
+    for (const key of origins(item)) families.set(key, { family: contentId('source-family', item.source[0]), split: 'holdout' })
+  }
+  const pool = [...replayCases, ...drafts]
+  pool.forEach(validate)
+  for (const item of pool) {
+    assert.ok(!ids.has(item.id), 'Repeated case ID')
+    ids.add(item.id)
+    const fix = inspect(item)
+    if (!fix) {
+      assert.ok(replayCases.includes(item), 'Draft revision or parent unavailable')
+      unavailable.push(item.id)
+      continue
+    }
+    const { revision, base, patchId, existing, added } = fix
+    const origin = { id: item.id, revision, base }
+    const duplicate = groups.get(patchId)
+    const related = origins(item).map(key => families.get(key)).filter(Boolean)
+    const { family, split } = duplicate ?? related[0] ?? { family: contentId('source-family', item.source[0]), split: 'development' }
+    assert.ok(related.every(row => row.family === family), 'Case bridges existing families, review before admission')
+    for (const key of origins(item)) families.set(key, { family, split })
+    if (duplicate) {
+      duplicate.origins.push(origin)
+      continue
+    }
+    groups.set(patchId, {
+      id: item.id,
+      patchId,
+      family,
+      split,
+      domain: domain(item.source[0]),
+      existing,
+      added,
+      origins: [origin]
+    })
+  }
+  return { unavailable, cases: [...groups.values()] }
+}
+
+// Emit only coordinates and categories, including for material containing private text.
+export function blindCheck ({ id, materials }: any) {
+  const item = replayCases.find(row => row.id === id)
+  assert.ok(item && Array.isArray(materials) && materials.length && materials.every(value => typeof value === 'string'), 'Invalid blind materials')
+  const cause = clean(item.causes[item.cause - 1])
+  const words = cause.split(' ')
+  const excerpts = words.length < 4 ? [cause] : words.slice(3).map((_, i) => words.slice(i, i + 4).join(' '))
+  const findings = []
+  for (const [index, material] of materials.entries()) {
+    let previous = ''
+    for (const [line, raw] of material.split(/\r?\n/).entries()) {
+      const value = clean(raw).replaceAll('\\', '/')
+      const flag = kind => findings.push({ index, line: line + 1, kind })
+      if (value.includes(item.revision.slice(0, 7))) flag('fix-revision')
+      if (new RegExp('(?:answer|cause|答案|正确选项)["\\s]*[:=：]\\s*' + item.cause + '(?![0-9])').test(value)) flag('answer-index')
+      if ([...item.source, ...item.test].some(file => value.includes(clean(file)))) flag('answer-path')
+      const window = (previous + ' ' + value).trim()
+      if (excerpts.some(part => window.includes(part))) flag('answer-excerpt')
+      previous = window.split(' ').slice(-Math.min(3, words.length - 1)).join(' ')
+    }
+  }
+  return { clean: !findings.length, findings }
+}
