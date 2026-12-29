@@ -296,18 +296,23 @@ export class XMLHttpRequest extends Events {
     }
 
     // 处理返回数据
-    if (data) {
+    // 空响应体（如 204、HEAD）不会进入 LOADING 阶段，但仍需触发 load 事件
+    const hasBody = data !== undefined && data !== null && data !== ''
+    if (hasBody) {
       this.#callReadyStateChange(XMLHttpRequest.LOADING)
-      const contentLength = Number(this.getResponseHeader('content-length') || 0)
-      const loadstartEvent = createXMLHttpRequestEvent('loadstart', this, contentLength)
-      this.trigger('loadstart', loadstartEvent)
-      isFunction(this.onloadstart) && this.onloadstart(loadstartEvent)
-      this.#response = data
-
-      const loadEvent = createXMLHttpRequestEvent('load', this, contentLength)
-      this.trigger('load', loadEvent)
-      isFunction(this.onload) && this.onload(loadEvent)
     }
+    const contentLength = Number(this.getResponseHeader('content-length') || 0)
+    const loadstartEvent = createXMLHttpRequestEvent('loadstart', this, contentLength)
+    this.trigger('loadstart', loadstartEvent)
+    isFunction(this.onloadstart) && this.onloadstart(loadstartEvent)
+
+    const isTextResponse = !this.#responseType || this.#responseType === 'text'
+    const emptyResponse = isTextResponse ? '' : null
+    this.#response = hasBody ? data : emptyResponse
+
+    const loadEvent = createXMLHttpRequestEvent('load', this, contentLength)
+    this.trigger('load', loadEvent)
+    isFunction(this.onload) && this.onload(loadEvent)
   }
 
   /**
