@@ -332,10 +332,10 @@ describe('Slider', () => {
   })
 
   const checkDrag = async (max: number, value: number, width: number, origin: number,
-    delta: number, update: (slider: HTMLElement) => void, expected: number) => {
+    delta: number, update: (slider: HTMLElement) => void, expected: number, step = 1) => {
     const page = await newSpecPage({
       components: [Slider],
-      template: () => <taro-slider-core max={max} value={value} />
+      template: () => <taro-slider-core max={max} value={value} step={step} />
     })
     const slider = page.root!
     const inner = slider.querySelector('.weui-slider__inner')!
@@ -363,6 +363,18 @@ describe('Slider', () => {
 
   it('drags from the visible thumb after max changes', () =>
     checkDrag(100, 50, 200, 128, 20, el => el.setAttribute('max', '200'), 120))
+
+  it('rounds a midpoint up after max changes from 100 to 99', () =>
+    checkDrag(100, 24, 200, 76, 52, el => el.setAttribute('max', '99'), 50))
+
+  it('rounds a reverse drag up after max changes without BigInt', () =>
+    withoutBigInt(() => checkDrag(100, 65, 240, 184, -116, el => el.setAttribute('max', '99'), 17)))
+
+  it('drags from the visible thumb after both bounds change without BigInt', () =>
+    withoutBigInt(() => checkDrag(200, 130, 240, 184, -116, el => {
+      el.setAttribute('min', '1')
+      el.setAttribute('max', '199')
+    }, 35, 2)))
 
   it('rounds a midpoint up from a fractional origin without BigInt', () =>
     withoutBigInt(() => checkDrag(45, 0, 100, 128.3333282470703, 70, () => {}, 32)))

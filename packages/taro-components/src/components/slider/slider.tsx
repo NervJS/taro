@@ -1,6 +1,7 @@
 import { Component, h, ComponentInterface, Prop, Event, EventEmitter, State, Watch, Host, Element } from '@stencil/core'
 
-type Drag = { start: number, origin: number, x: number, width: number }
+type Position = { value: number, min: number, max: number }
+type Drag = { start: number, origin: number, x: number, width: number, previous?: Position }
 
 // Finite numbers as integers at one common decimal scale, from their shortest string forms:
 // [1.5, -2e-3] -> { units: ['1500', '-2'], scale: 3 }
@@ -46,6 +47,12 @@ function snapToStep (value: number, min: number, max: number, step: number, drag
   if (step === Infinity) return min
   const { units, scale } = alignDecimals([drag ? drag.start : value, min, max, step])
 
+  // A changed range maps the thumb fraction from the old range onto the new one. Keep that
+  // fraction as numerator and denominator until the midpoint comparison, so 24 / 100 of 99
+  // is compared exactly and not as 23.759999999999998.
+  const previous = drag?.previous
+  const ratio = previous && alignDecimals([previous.value, previous.min, previous.max]).units
+
   if (typeof BigInt === 'undefined') {
     const [start, lo, hi, size] = units.map(Number)
     const range = hi - lo
@@ -53,11 +60,15 @@ function snapToStep (value: number, min: number, max: number, step: number, drag
     const width = drag ? drag.width : 1
     const fractional = drag && (!Number.isInteger(drag.x) || !Number.isInteger(drag.origin))
     const factor = fractional && (size * width) % 2 ? 2 : 1
-    const offset = (start - lo) * width * factor
-    const delta = drag ? pixelDelta(drag, range * factor) : 0
+    const [original, lower, upper] = ratio ? ratio.map(Number) : [0, 0, 1]
+    const denominator = upper - lower
+    const numerator = ratio ? (original - lower) * range : start - lo
+    const offset = numerator * width * factor
+    const delta = drag ? pixelDelta(drag, range * denominator * factor) : 0
     const distance = Math.max(0, offset + delta)
-    const stride = size * width * factor
-    const exact = [start, lo, hi, size, width, range, offset, delta, distance, stride]
+    const stride = size * width * factor * denominator
+    const exact = [start, lo, hi, size, width, range, offset, delta, distance, stride,
+      original, lower, upper, denominator, numerator]
     // Integers above 2 ** 53 are not exact as numbers, so fall back to plain float rounding
     if (!exact.every(Number.isSafeInteger)) {
       const index = Math.min(Math.round((value - min) / step), Math.floor((max - min) / step))
@@ -72,9 +83,16 @@ function snapToStep (value: number, min: number, max: number, step: number, drag
   const pixels = drag ? alignDecimals([drag.x, drag.origin, drag.width]).units : ['0', '0', '1']
   const [start, lo, hi, size] = units.map(unit => BigInt(unit))
   const [x, origin, width] = pixels.map(unit => BigInt(unit))
-  const distance = (start - lo) * width + (x - origin) * (hi - lo)
+  let numerator = start - lo
+  let denominator = BigInt(1)
+  if (ratio) {
+    const [original, lower, upper] = ratio.map(unit => BigInt(unit))
+    numerator = (original - lower) * (hi - lo)
+    denominator = upper - lower
+  }
+  const distance = numerator * width + (x - origin) * (hi - lo) * denominator
   if (distance <= BigInt(0)) return min
-  const stride = size * width
+  const stride = size * width * denominator
   const last = (hi - lo) / size
   let index = distance / stride
   if ((distance % stride) * BigInt(2) >= stride) index += BigInt(1)
@@ -89,8 +107,9 @@ function snapToStep (value: number, min: number, max: number, step: number, drag
 export class Slider implements ComponentInterface {
   private sliderInsRef: HTMLDivElement
   private handler: HTMLDivElement
-  private positionValue = 0
-  private dragStartValue = 0
+  // The value and range the thumb was last positioned with
+  private position: Position = { value: 0, min: 0, max: 100 }
+  private dragStart: Position = this.position
 
   @Element() el: HTMLElement
 
@@ -159,7 +178,7 @@ export class Slider implements ComponentInterface {
     this.totalWidth = this.sliderInsRef.clientWidth || 1
     this.ogX = e.targetTouches[0].pageX
     this.ogPercent = this.percent
-    this.dragStartValue = this.positionValue
+    this.dragStart = this.position
   }
 
   handleTouchMove = (e: TouchEvent) => {
@@ -186,13 +205,17 @@ export class Slider implements ComponentInterface {
     percent = this.handleValueUpdate(percent, 0, 100)
     const val = min + (percent / 100) * (max - min)
 
-    // A changed range can leave the thumb at its previous position.
-    // Keep the original decimal value only while it still represents that position.
-    const initial = this.dragStartValue
-    const start = Number.isFinite(initial) && (initial - min) / (max - min) * 100 === ogPercent
-      ? initial
-      : min + (ogPercent / 100) * (max - min)
-    const drag = Number.isFinite(start) ? { start, origin: ogX, x: pageX, width: totalWidth } : undefined
+    // A changed range leaves the thumb where the old range put it, so drag from that fraction.
+    const initial = this.dragStart
+    const changed = initial.min !== min || initial.max !== max
+    const valid = [initial.value, initial.min, initial.max].every(Number.isFinite) && initial.max > initial.min
+    const drag = valid ? {
+      start: changed ? min : initial.value,
+      previous: changed ? initial : undefined,
+      origin: ogX,
+      x: pageX,
+      width: totalWidth
+    } : undefined
     this.updateByStep(val, drag)
 
     this.onChanging.emit({
@@ -234,7 +257,8 @@ export class Slider implements ComponentInterface {
 
     this.value = value
     // Removing the reflected value attribute leaves the last rendered position intact.
-    this.positionValue = value
+    // A fresh object, so later moves cannot change a saved drag origin.
+    this.position = { value, min, max }
     this.percent = percent
   }
 
