@@ -359,12 +359,13 @@ describe('unquoted attribute value', () => {
 
   test.each([
     ['<img src=/a/b.png/>', '/a/b.png'],
+    ['<view src=/a/b.png/>', '/a/b.png'],
     ['<img src="/a/b.png"/>', '/a/b.png'],
     ['<img src=/a/b.png />', '/a/b.png'],
   ])('should still self-close %s', (html, src) => {
     const res = parser('<div>' + html + 'text</div>', document)
-    const [img, text] = res[0].childNodes
-    expect(img.getAttribute('src')).toBe(src)
+    const [el, text] = res[0].childNodes
+    expect(el.getAttribute('src')).toBe(src)
     expect(text.textContent).toBe('text')
   })
 })
