@@ -129,7 +129,7 @@ function ScrollView (props: IProps) {
       else scroll.resume()
     } else if (id) {
       const find = scroll.capture(id)
-      if (scroll.align(find, { initial: !previous, axes: requested })) next.anchor = find
+      if (scroll.align(find, { initial: !previous && offset === undefined, axes: requested })) next.anchor = find
     }
     if (!next.anchor) {
       if (scrollY) write('top')

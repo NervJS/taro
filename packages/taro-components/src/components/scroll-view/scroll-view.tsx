@@ -127,7 +127,7 @@ export class ScrollView implements ComponentInterface {
     this.scroll.setAxis(key, enabled)
     if (this.scroll.deferred) {
       if (enabled && this.renderCoordinates?.[key]) this.scroll.write({ [key]: this.renderCoordinates[key] })
-    } else if (this.mpScrollIntoViewOffset != null) {
+    } else if (enabled && this.mpScrollIntoViewOffset != null) {
       this.pendingAnchor ??= this.createPendingAnchor()
       Object.assign(this.pendingAnchor, this.renderCoordinates)
       this.renderCoordinates = undefined

@@ -883,6 +883,29 @@ it('applies a queued zero-duration scroll immediately without starting animation
   }
 })
 
+it.each([
+  ['scroll-x', 'scroll-top', 'scrollTop'],
+  ['scroll-y', 'scroll-left', 'scrollLeft'],
+] as const)('keeps the other coordinate when disabling %s', async (axis, attr, prop) => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    scrollX: true, mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
+  })
+  try {
+    root.setAttribute('scroll-into-view', 'anchor')
+    await page.waitForChanges()
+    expect([root.scrollLeft, root.scrollTop]).toEqual([250, 150])
+    root.setAttribute(attr, '400')
+    await page.waitForChanges()
+    expect(root[prop]).toBe(400)
+    root.setAttribute(axis, 'false')
+    await page.waitForChanges()
+    expect(root[prop]).toBe(400)
+    expect(scrollTo).toHaveBeenCalledTimes(1)
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
 it('drops the animation request for an axis disabled before render', async () => {
   const { page, root, scrollTo } = await createOffsetFixture({
     mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
