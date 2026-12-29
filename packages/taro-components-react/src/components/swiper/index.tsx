@@ -228,8 +228,8 @@ class SwiperInner extends React.Component<SwiperProps, SwiperState> {
           that.#source = 'touch'
           that.props.autoplay && _swiper.autoplay.pause()
         },
-        slideChange (_swiper) {
-          if (that.#swiperResetting || that.#lastSwiperActiveIndex === _swiper.realIndex) return
+        realIndexChange (_swiper) {
+          if (that.#swiperResetting) return
           const e = createEvent('touchend')
           try {
             const currentId = that.getCurrentId(_swiper)
