@@ -31,7 +31,7 @@
   },
   "homepage": "https://github.com/NervJS/taro#readme",
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": "^20.19.0 || >=22.13.0"
   },
   "dependencies": {
     "@rspack/core": "npm:@rspack-canary/core@2.3.8-canary-afd9ccae-20261209174440",
