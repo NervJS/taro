@@ -6,11 +6,10 @@ import { qualityReport } from './quality.ts'
 import { experiment } from './replay.ts'
 import { triggers } from './triggers.ts'
 
-type Trial = { baseline: { guidance: string[] }, candidate: { guidance: string[] }, axis: string, ids: string[] }
 const dimensions = ['source', 'cause', 'test'] as const
 const inspection: Record<string, string> = { guidance: 'inspect-skill-delta', host: 'inspect-handoff', context: 'inspect-deferred-context' }
 
-export function coach ({ selection, trial }: { selection?: object, trial?: Trial }) {
+export function coach ({ selection, trial }: { selection?: Parameters<typeof triggers>[0], trial?: Parameters<typeof experiment>[0] }) {
   assert.ok(selection || trial, 'Supply a selection or a paired trial')
   const actions = []
   if (selection) {

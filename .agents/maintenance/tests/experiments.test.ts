@@ -8,7 +8,16 @@ import { historyReport } from '../src/history.ts'
 import { experiment, replay, replaySource } from '../src/replay.ts'
 import { triggerCases, triggers } from '../src/triggers.ts'
 
-function report (report, input?: any) {
+type Reports = {
+  'trigger-cases': typeof triggerCases
+  triggers: typeof triggers
+  replay: typeof replay
+  'replay-source': typeof replaySource
+  experiment: typeof experiment
+}
+type Experiment = Parameters<typeof experiment>[0]
+
+function report<K extends keyof Reports> (report: K, ...[input]: Parameters<Reports[K]>): ReturnType<Reports[K]> {
   const output = execFileSync(process.execPath, ['.agents/maintenance/src/report.ts', '--json'], {
     cwd: new URL('../../../', import.meta.url),
     input: JSON.stringify({ version: 1, report, input }),
@@ -26,7 +35,7 @@ test('route covers all skill descriptions, negatives, isolated Rspack and shared
   assert.equal(local.exact, cases.length)
   assert.equal(local.precision, 1)
   assert.equal(local.recall, 1)
-  assert.ok(local.context.cachedBytes < local.context.fullBytes)
+  assert.ok(local.context && local.context.cachedBytes < local.context.fullBytes)
   const none = triggers({ suite, observations: cases.map(({ id }) => ({ id, skills: [] })) })
   assert.equal(none.exact, 4)
   assert.equal(none.precision, null)
@@ -96,16 +105,13 @@ test('historical source windows use only the parent blob, even with a newer work
 test('paired trials separate diagnosis, exact matches, missing answers and agreement on mistakes', t => {
   const ids = ['multi-query', 'toast-layer', 'alipay-text', 'windows-component']
   const { suite, unavailable } = replay({ ids })
-  if (unavailable.length) {
-    assert.throws(() => experiment({ ids, axis: 'host' }), /unavailable/)
-    return t.skip('Local issue history unavailable')
-  }
   const correct = ids.map(id => {
     const item = replayCases.find(item => item.id === id)
+    assert.ok(item, id)
     return { id, source: item.source[0], test: item.test[0], cause: item.cause, bytes: 100 }
   })
   const wrong = correct.map(item => ({ ...item, test: 'another.spec.ts', bytes: 50 }))
-  const baseline = {
+  const baseline: Experiment['baseline'] = {
     host: 'a',
     model: 'one',
     tools: 'read',
@@ -116,10 +122,14 @@ test('paired trials separate diagnosis, exact matches, missing answers and agree
     answers: [wrong[0], correct[1], wrong[2], correct[3]]
   }
   const candidate = { ...baseline, host: 'b', answers: [wrong[2], wrong[1], correct[0]] }
-  const input = { ids, axis: 'host', baseline, candidate }
+  const input: Experiment = { ids, axis: 'host', baseline, candidate }
+  if (unavailable.length) {
+    assert.throws(() => experiment(input), /unavailable/)
+    return t.skip('Local issue history unavailable')
+  }
   const result = report('experiment', input)
   const { actions } = coach({ trial: input })
-  assert.ok(actions.some(item => item.action === 'inspect-handoff' && item.lost.includes('test')))
+  assert.ok(actions.some(item => item.action === 'inspect-handoff' && item.lost?.includes('test')))
   assert.ok(actions.some(item => item.action === 'repeat-pair'))
   assert.equal(result.complete, false)
   assert.deepEqual(result.missing, [{ id: ids[3], baseline: false, candidate: true }])
@@ -127,14 +137,14 @@ test('paired trials separate diagnosis, exact matches, missing answers and agree
   assert.equal(result.gains, 1)
   assert.equal(result.regressions, 1)
   assert.deepEqual(result.baseline, { bytes: 200, diagnosed: 3, passed: 1, bytesPerPass: 200 })
-  assert.equal(result.comparisons.find(item => item.id === ids[2]).outcome, 'both-miss')
-  const compare = patch => experiment({ ...input, candidate: { ...candidate, ...patch } })
+  assert.equal(result.comparisons.find(item => item.id === ids[2])?.outcome, 'both-miss')
+  const compare = (patch: Partial<typeof candidate>) => experiment({ ...input, candidate: { ...candidate, ...patch } })
   assert.equal(compare({ answers: [] }).candidate.bytesPerPass, null)
   for (const patch of [{ model: 'two' }, { suite: 'old' }, { host: 'a' }, { guidance: ['unknown'] },
     { answers: [wrong[0], wrong[0]] }, { answers: [{ ...wrong[0], bytes: -1 }] }]) {
     assert.throws(() => compare(patch))
   }
-  for (const [axis, value] of [['guidance', ['taro-regression-test']], ['context', 'incremental']] as [string, any][]) {
+  for (const [axis, value] of [['guidance', ['taro-regression-test']], ['context', 'incremental']] satisfies [Experiment['axis'], string | string[]][]) {
     const changed = { ...baseline, [axis]: value, answers: correct }
     assert.equal(experiment({ ...input, axis, candidate: changed }).gains, 2)
   }

@@ -10,13 +10,23 @@ const skills = {
   runtime: 'taro-regression-test',
   api: 'taro-platform-api-audit'
 }
-const label = value => typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,100}$/.test(value)
-const arms = ['baseline', 'candidate']
+const label = (value: unknown) => typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,100}$/.test(value)
+const arms = ['baseline', 'candidate'] as const
 const statuses = ['answered', 'failed', 'skipped']
 
-export function readTrace ({ reads }: any) {
+export type Read = { kind: string, source: string, text: string }
+type Arm = typeof arms[number]
+type Settings = { host: string, model: string, settings: string, tools: string[], budget: number, reads: Read[] }
+type Run = Settings & { status: string, answer?: Parameters<typeof evaluate>[0][number] }
+type Pair = { round: number, id: string, first: Arm } & Partial<Record<Arm, Run>>
+type PlanInput = { seed: string, split?: string, rounds?: number }
+type ReviewInput = PlanInput & { suite: string, variant: { name: string } & Record<Arm, string>, pairs: Pair[] }
+type Registry = ReturnType<typeof caseCheck>
+type Trace = ReturnType<typeof trace>
+
+export function readTrace ({ reads }: { reads: Read[] }) {
   assert.ok(Array.isArray(reads) && reads.length <= 1000, 'Invalid read list')
-  const seen = new Set()
+  const seen = new Set<string>()
   let bytes = 0
   let repeats = 0
   const steps = reads.map(({ kind, source, text }, index) => {
@@ -33,7 +43,7 @@ export function readTrace ({ reads }: any) {
   return { steps, bytes, repeats }
 }
 
-function trace (run) {
+function trace (run: Settings) {
   const { tools, budget, host, model, settings, reads } = run
   const allowed = ['tools', 'budget', 'host', 'model', 'settings', 'reads', 'status', 'answer']
   assert.ok(Object.keys(run).every(key => allowed.includes(key)) && [host, model, settings].every(label), 'Invalid run settings')
@@ -43,15 +53,15 @@ function trace (run) {
 }
 
 // Only the intervention skill may vary. Keep original step numbers even if it was skipped.
-function difference (before, after, skill?: any) {
-  for (const key of ['host', 'model', 'settings', 'tools', 'budget']) {
+function difference (before: Trace, after: Trace, skill?: string) {
+  for (const key of ['host', 'model', 'settings', 'tools', 'budget'] as const) {
     if (before[key] !== after[key]) return { step: 0, field: key }
   }
-  const shared = run => run.steps.filter(row => row.kind !== 'skill' || row.source !== skill)
+  const shared = (run: Trace) => run.steps.filter(row => row.kind !== 'skill' || row.source !== skill)
   const left = shared(before)
   const right = shared(after)
   for (let i = 0; i < Math.max(left.length, right.length); i++) {
-    for (const field of ['kind', 'source', 'id']) {
+    for (const field of ['kind', 'source', 'id'] as const) {
       if (left[i]?.[field] !== right[i]?.[field]) {
         return { field, baseline: left[i]?.step ?? null, candidate: right[i]?.step ?? null }
       }
@@ -60,26 +70,32 @@ function difference (before, after, skill?: any) {
   return null
 }
 
-export function compareReads ({ baseline, candidate }: any) {
+export function compareReads ({ baseline, candidate }: Record<Arm, Settings>) {
   const left = trace(baseline)
   const right = trace(candidate)
   return { baseline: left.bytes, candidate: right.bytes, firstDifference: difference(left, right) }
 }
 
-function prepare ({ split = 'development', seed, rounds = 2 }, registry) {
+function replayCase (id: string) {
+  const item = replayCases.find(item => item.id === id)
+  assert.ok(item, 'Missing replay case')
+  return item
+}
+
+function prepare ({ split = 'development', seed, rounds = 2 }: PlanInput, registry: Registry) {
   assert.ok(['development', 'holdout'].includes(split) && label(seed), 'Supply a split and seed')
   assert.ok(Number.isInteger(rounds) && rounds >= 2 && rounds <= 20 && rounds % 2 === 0, 'Use 2–20 even rounds')
   assert.ok(!registry.unavailable.length, 'Incomplete history for fixed splits')
   const cases = registry.cases.filter(row => row.split === split)
   assert.ok(cases.length, 'Empty split')
-  const keys = cases.map(row => replayCases.find(item => item.id === row.id))
+  const keys = cases.map(row => replayCase(row.id))
   const questions = keys.map(({ id, symptom, causes }, i) => ({
     id,
     base: cases[i].origins[0].base,
     prompt: JSON.stringify({ id, symptom, causes })
   }))
   const schedule = []
-  const rank = key => contentId(seed, key)
+  const rank = (key: string) => contentId(seed, key)
   for (let round = 1; round <= rounds; round++) {
     const order = cases.map(({ id }) => ({ id, rank: rank(round + '/' + id) }))
       .sort((a, b) => a.rank < b.rank ? -1 : a.rank === b.rank ? 0 : 1)
@@ -92,17 +108,20 @@ function prepare ({ split = 'development', seed, rounds = 2 }, registry) {
   return { split, seed, rounds, suite, questions, schedule }
 }
 
-export function trialPlan (input, registry = caseCheck({})) {
+export function trialPlan (input: PlanInput, registry = caseCheck({})) {
   return prepare(input, registry)
 }
 
-function assessment (run, item, row, prompt, variant, names) {
+function assessment (
+  run: Run, item: typeof replayCases[number], row: Registry['cases'][number], prompt: string,
+  variant: { name: string, text: string }, names: string[]
+) {
   const info = trace(run)
   if (run.status !== 'answered') return { info, issue: run.status }
   const { reads, answer } = run
   if (reads[0]?.kind !== 'prompt' || reads[0].source !== item.id || reads[0].text !== prompt) return { info, issue: 'wrong-prompt' }
   if (info.bytes > info.budget) return { info, issue: 'over-budget' }
-  const selected = new Set()
+  const selected = new Set<string>()
   for (const [i, read] of reads.entries()) {
     if (!i) continue
     if (read.kind === 'skill') {
@@ -114,7 +133,7 @@ function assessment (run, item, row, prompt, variant, names) {
     if (findings.length) return { info, issue: 'leak', step: i + 1 }
   }
   assert.ok(answer?.id === item.id && typeof answer.source === 'string' && answer.source.trim() &&
-    Number.isInteger(answer.cause) && answer.cause >= 1 && answer.cause <= 3 &&
+    typeof answer.cause === 'number' && Number.isInteger(answer.cause) && answer.cause >= 1 && answer.cause <= 3 &&
     (answer.test === undefined || typeof answer.test === 'string'), 'Invalid answer')
   const { correct } = evaluate([answer], [item]).results[0]
   const expected = skills[row.domain]
@@ -122,8 +141,8 @@ function assessment (run, item, row, prompt, variant, names) {
     info,
     result: {
       diagnosed: correct.source && correct.cause,
-      existingTest: row.existing.length ? row.existing.includes(answer.test) : null,
-      addedTest: row.added.length ? row.added.includes(answer.test) : null,
+      existingTest: row.existing.length ? answer.test !== undefined && row.existing.includes(answer.test) : null,
+      addedTest: row.added.length ? answer.test !== undefined && row.added.includes(answer.test) : null,
       extra: [...selected].filter(name => name !== expected),
       missed: !selected.has(expected),
       used: selected.has(variant.name),
@@ -133,17 +152,21 @@ function assessment (run, item, row, prompt, variant, names) {
   }
 }
 
-const mean = values => values.reduce((sum, value) => sum + value, 0) / values.length
+type Outcome = NonNullable<ReturnType<typeof assessment>['result']>
+type TrialRow = { status: 'missing' | 'excluded' } | ({ status: 'paired', family: string } & Record<Arm, Outcome>)
+
+const mean = (values: number[]) => values.reduce((sum, value) => sum + value, 0) / values.length
 
 // Repeats share the same evidence. Average by source family before bounding the paired effect.
-function stratum (rows) {
-  const families = new Map()
+function stratum (rows: TrialRow[]) {
+  const families = new Map<string, number[]>()
   let paired = 0
   for (const row of rows) {
     if (row.status !== 'paired') continue
     paired++
-    if (!families.has(row.family)) families.set(row.family, [])
-    families.get(row.family).push(Number(row.candidate.diagnosed) - Number(row.baseline.diagnosed))
+    const effects = families.get(row.family) ?? []
+    effects.push(Number(row.candidate.diagnosed) - Number(row.baseline.diagnosed))
+    families.set(row.family, effects)
   }
   const n = families.size
   const delta = n ? mean([...families.values()].map(mean)) : null
@@ -154,14 +177,14 @@ function stratum (rows) {
     missing: rows.length - paired,
     families: n,
     delta,
-    interval95: n < 2 ? null : [Math.max(-1, delta - radius), Math.min(1, delta + radius)]
+    interval95: delta === null || radius === null ? null : [Math.max(-1, delta - radius), Math.min(1, delta + radius)]
   }
 }
 
-function summarize (rows, arm) {
-  const values = rows.filter(row => row.status === 'paired').map(row => row[arm])
-  const sum = fn => values.reduce((total, item) => total + Number(fn(item)), 0)
-  const tests = key => ({ eligible: sum(item => item[key] !== null), correct: sum(item => item[key]) })
+function summarize (rows: Record<Arm, Outcome>[], arm: Arm) {
+  const values = rows.map(row => row[arm])
+  const sum = (fn: (item: Outcome) => boolean | number | null) => values.reduce((total, item) => total + Number(fn(item)), 0)
+  const tests = (key: 'existingTest' | 'addedTest') => ({ eligible: sum(item => item[key] !== null), correct: sum(item => item[key]) })
   return {
     diagnosed: sum(item => item.diagnosed),
     existingTests: tests('existingTest'),
@@ -174,18 +197,19 @@ function summarize (rows, arm) {
   }
 }
 
-export function trialReview ({ split, seed, rounds, suite, variant, pairs }: any, registry = caseCheck({})) {
+export function trialReview ({ split, seed, rounds, suite, variant, pairs }: ReviewInput, registry = caseCheck({})) {
   const plan = prepare({ split, seed, rounds }, registry)
   assert.ok(suite === plan.suite, 'Use the same trial plan')
   const names = discover([], []).skills.map(skill => skill.name)
   assert.ok(names.includes(variant?.name) && arms.every(arm => typeof variant[arm] === 'string' && variant[arm].trim()) &&
     variant.baseline !== variant.candidate, 'Supply two distinct versions of one skill')
   assert.ok(Array.isArray(pairs) && pairs.length <= plan.schedule.length, 'Invalid trial pairs')
-  const submitted = new Map()
+  const submitted = new Map<string, Pair>()
   let last = -1
   for (const pair of pairs) {
     for (const arm of arms) {
-      if (pair[arm] !== undefined) assert.ok(statuses.includes(pair[arm]?.status), 'Unknown trial status')
+      const run = pair[arm]
+      if (run !== undefined) assert.ok(run && statuses.includes(run.status), 'Unknown trial status')
     }
     const key = pair.round + '/' + pair.id
     const position = plan.schedule.findIndex(entry => entry.id === pair.id && entry.round === pair.round && entry.first === pair.first)
@@ -198,18 +222,20 @@ export function trialReview ({ split, seed, rounds, suite, variant, pairs }: any
     const pair = submitted.get(round + '/' + id)
     const row = registry.cases.find(row => row.id === id)
     assert.ok(row, 'Missing scheduled case')
-    const item = replayCases.find(item => item.id === id)
-    const { prompt } = plan.questions.find(question => question.id === id)
+    const item = replayCase(id)
+    const question = plan.questions.find(question => question.id === id)
+    assert.ok(question, 'Missing scheduled question')
     const common = { ...entry, domain: row.domain, family: row.family }
     if (!pair?.baseline || !pair.candidate) {
-      return { ...common, status: 'missing', baseline: pair?.baseline?.status ?? 'missing', candidate: pair?.candidate?.status ?? 'missing' }
+      return { ...common, status: 'missing' as const, baseline: pair?.baseline?.status ?? 'missing', candidate: pair?.candidate?.status ?? 'missing' }
     }
-    const [left, right] = arms.map(arm => assessment(pair[arm], item, row, prompt, { name: variant.name, text: variant[arm] }, names))
+    const left = assessment(pair.baseline, item, row, question.prompt, { name: variant.name, text: variant.baseline }, names)
+    const right = assessment(pair.candidate, item, row, question.prompt, { name: variant.name, text: variant.candidate }, names)
     const mismatch = difference(left.info, right.info, variant.name)
-    if (left.issue || right.issue || mismatch) {
+    if (!left.result || !right.result || mismatch) {
       return {
         ...common,
-        status: 'excluded',
+        status: 'excluded' as const,
         baseline: left.issue,
         candidate: right.issue,
         baselineStep: left.step,
@@ -217,12 +243,12 @@ export function trialReview ({ split, seed, rounds, suite, variant, pairs }: any
         firstDifference: mismatch
       }
     }
-    return { ...common, status: 'paired', baseline: left.result, candidate: right.result }
+    return { ...common, status: 'paired' as const, baseline: left.result, candidate: right.result }
   })
   const groups = Object.fromEntries(Object.keys(skills).map(name => [name, stratum(rows.filter(row => row.domain === name))]))
-  const baseline = summarize(rows, 'baseline')
-  const candidate = summarize(rows, 'candidate')
-  const matched = rows.filter(row => row.status === 'paired')
+  const matched = rows.flatMap(row => row.status === 'paired' ? [row] : [])
+  const baseline = summarize(matched, 'baseline')
+  const candidate = summarize(matched, 'candidate')
   const regressions = matched.filter(row => row.baseline.diagnosed && !row.candidate.diagnosed).length
   const testRegressions = matched.filter(row => row.baseline.existingTest && !row.candidate.existingTest).length
   const newFalsePositives = matched.filter(row => row.candidate.extra.some(name => !row.baseline.extra.includes(name))).length

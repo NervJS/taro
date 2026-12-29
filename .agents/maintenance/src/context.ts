@@ -5,9 +5,11 @@ import { describe } from './catalog.ts'
 import { contentId, knownIds, parseGuide } from './instructions.ts'
 import { readTrace } from './trials.ts'
 
+import type { Read } from './trials.ts'
+
 type GuideRef = { kind: string, name: string }
 type Block = { id: string, origins: { document: number, index: number }[], reused: boolean, text?: string }
-type Session = { task: string, reads: { kind: string, source: string, text: string }[] }
+type Session = { task: string, reads: Read[] }
 type Cost = {
   kind: string
   source: string

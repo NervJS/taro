@@ -24,8 +24,8 @@ workspace dependencies, including `ajv` from ESLint,
 The [strict project](tsconfig.strict.json) enables TypeScript's full
 `strict` mode for each listed module and its imports. Run
 `pnpm exec tsc -p .agents/maintenance/tsconfig.strict.json` to check it.
-The [type check test](tests/strict.test.ts) also checks files awaiting
-migration with `strictNullChecks` and `noImplicitAny`. Run both checks with
+The [type check test](tests/strict.test.ts) applies the same strict options
+to individual entry points awaiting migration. Run both checks with
 `node --test .agents/maintenance/tests/strict.test.ts`.
 
 When a report still imports modules awaiting migration, add its path to

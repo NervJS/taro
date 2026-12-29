@@ -12,7 +12,8 @@ const validation = 'taro-rspack-validation'
 const api = 'taro-platform-api-audit'
 
 // Keep expectations independent of the task mappings being tested.
-const examples = [
+type Example = [id: keyof typeof variants, prompt: string, task: string | undefined, files: string[], expected: string[]]
+const fixtures: Example[] = [
   ['reproduce', 'Reduce a reported crash to a minimal app.', 'issue', [], ['taro-issue-reproduction']],
   ['history', 'Find recurring fixes around classList.', 'history', ['packages/taro-runtime/src/dom/class-list.ts'], ['taro-defect-hotspots']],
   ['review', 'Check a regression test for repeated class names.', 'review', ['packages/taro-runtime/tests/class.spec.ts'], [regression]],
@@ -28,7 +29,8 @@ const examples = [
   ['explicit', 'Compare a second runner against this fixture.', 'compiler', [rspack], [comparison, validation]],
   ['shared', 'Check shared mini program watch behavior.', undefined, [shared, rspack], [comparison, validation]],
   ['mixed', 'Review a change across compiler and payment layers.', 'review', [rspack, shared, payment], [regression, comparison, validation, api]]
-].map(([id, prompt, task, files, expected]) => ({ id, prompt, task, files, expected }))
+]
+const examples = fixtures.map(([id, prompt, task, files, expected]) => ({ id, prompt, task, files, expected }))
 
 export function triggerCases () {
   const { skills } = discover([], [])
@@ -39,10 +41,10 @@ export function triggerCases () {
   }
 }
 
-const size = value => Buffer.byteLength(JSON.stringify(value))
+const size = (value: object) => Buffer.byteLength(JSON.stringify(value))
 
 // Compare the same two reads with and without the content IDs from the first response.
-function profile (input) {
+function profile (input: { task?: string, files: string[] }) {
   const full = route(input)
   const first = route({ ...input, seen: [] })
   const next = route({ ...input, seen: first.steps.map(step => step.id) })
@@ -50,12 +52,13 @@ function profile (input) {
   return { skills: full.skills, fullBytes: 2 * size(full), cachedBytes: size(first) + size(next) }
 }
 
-export function triggers (input) {
+type Observation = { id: string, skills: string[] }
+export function triggers (input: { suite?: string, observations?: Observation[] }) {
   const { observations, suite, ...extra } = input
   assert.ok(!Array.isArray(input) && typeof input === 'object' && !Object.keys(extra).length)
   const index = triggerCases()
   const local = observations === undefined
-  const byId = new Map()
+  const byId = new Map<string, string[]>()
   const names = index.skills.map(skill => skill.name)
   let context = null
   if (local) {
@@ -81,13 +84,13 @@ export function triggers (input) {
   const missing = []
   const errors = []
   for (const { id, expected } of examples) {
-    if (!byId.has(id)) {
+    const actual = byId.get(id)
+    if (!actual) {
       missing.push(id)
       continue
     }
-    const actual = byId.get(id)
-    const extra = actual.filter(name => !(expected as any).includes(name))
-    const missed = (expected as any).filter(name => !actual.includes(name))
+    const extra = actual.filter(name => !expected.includes(name))
+    const missed = expected.filter(name => !actual.includes(name))
     hits += actual.length - extra.length
     falsePositives += extra.length
     falseNegatives += missed.length
@@ -129,28 +132,30 @@ const variants = {
 }
 
 // The local router receives task hints. Measure prompt interpretation only from actual selections.
-export function triggerLanguages ({ suite, observations }: any) {
+type Localized = Observation & { language: string }
+export function triggerLanguages ({ suite, observations }: { suite?: string, observations?: Localized[] }) {
   const index = triggerCases()
   const languages = ['en', 'zh', 'short']
-  const cases = index.cases.flatMap(({ id, prompt, files }: any) => languages.map((language, i) =>
+  const cases = index.cases.flatMap(({ id, prompt, files }) => languages.map((language, i) =>
     ({ id, language, files, prompt: [prompt, ...variants[id]][i] })))
   const fingerprint = contentId(index.suite, JSON.stringify(cases))
   if (observations === undefined && suite === undefined) return { suite: fingerprint, skills: index.skills, cases }
   assert.ok(suite === fingerprint && Array.isArray(observations) &&
     observations.every(item => languages.includes(item.language)), 'Unknown language or stale suite')
-  const scores: Record<string, any> = {}
-  const choices = new Map()
+  const scores: Record<string, ReturnType<typeof triggers>> = {}
+  const choices = new Map<string, Record<string, string[]>>()
   for (const language of languages) {
     const rows = observations.filter(item => item.language === language)
     scores[language] = triggers({ suite: index.suite, observations: rows })
     for (const { id, skills } of rows) {
-      if (!choices.has(id)) choices.set(id, {})
-      choices.get(id)[language] = [...skills].sort()
+      const selected = choices.get(id) ?? {}
+      selected[language] = [...skills].sort()
+      choices.set(id, selected)
     }
   }
   const differences = []
   for (const [id, selected] of choices) {
-    if (new Set(Object.values(selected).map((names: any) => names.join(','))).size > 1) differences.push({ id, selected })
+    if (new Set(Object.values(selected).map(names => names.join(','))).size > 1) differences.push({ id, selected })
   }
   return { suite, scores, differences }
 }

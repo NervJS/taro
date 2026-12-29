@@ -55,7 +55,10 @@ export function preview (request: unknown, reports: PreviewReports) {
     const publication = planComment(input.issue.number, result, input.previousComment, input.search)
     return { ...envelope, publication, result }
   }
-  const run: (input: object) => object = reports[report][2]
   const publication: { reason: 'read-only', digest: null, writes: [] } = { reason: 'read-only', digest: null, writes: [] }
-  return { ...envelope, publication, result: run(input) }
+  switch (report) {
+    case 'pr-plan': return { ...envelope, publication, result: reports['pr-plan'][2](input) }
+    case 'test-summary': return { ...envelope, publication, result: reports['test-summary'][2](input) }
+    case 'triage-replay': return { ...envelope, publication, result: reports['triage-replay'][2](input) }
+  }
 }

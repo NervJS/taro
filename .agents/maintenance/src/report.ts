@@ -50,15 +50,23 @@ import type { ReportDescriptor } from './catalog.ts'
 const [mode, file, revision] = process.argv.slice(2)
 
 type Guide = `${string}.md` | `${string}.md#${string}`
-type ReportDefinition =
+type ReportDefinition<Input extends object> =
   | [kind: 'none', guide: Guide, run: () => object]
   | [kind: 'paths', guide: Guide, run: (paths: string[]) => object]
-  | [kind: 'json', guide: Guide, run: (input: object) => object]
+  | [kind: 'json', guide: Guide, run: (input: Input) => object]
   | [kind: 'text', guide: Guide, run: (text: string) => object]
   | [kind: 'text+revision', guide: Guide, run: (text: string, revision: string) => string]
 
-// Keep each handler's specific signature while checking its CLI format.
-const reports = {
+// Infer each handler before checking its format. JSON reports accept different
+// objects (including arrays), while text and path reports have fixed inputs.
+type JsonInput<F> = F extends (input: infer Input extends object) => object ? Input : object
+function defineReports<Registry extends Record<string, ReportDefinition<never>>> (reports: Registry & {
+  [Name in keyof Registry]: ReportDefinition<JsonInput<Registry[Name][2]>>
+}): Registry {
+  return reports
+}
+
+const reports = defineReports({
   'automation-audit': ['none', 'docs/automation-audit.md', automationAudit],
   'release-draft': ['json', 'docs/release-draft.md', releaseDraft],
   'triage-replay': ['json', 'docs/triage-replay.md', triageReplay],
@@ -142,7 +150,7 @@ const reports = {
   metrics: ['json', 'README.md#metrics', metrics],
   performance: ['json', 'README.md#performance', performanceReport],
   compatibility: ['text+revision', 'README.md#compatibility', compatibility]
-} satisfies Record<string, ReportDefinition>
+})
 
 export type ReportRegistry = typeof reports
 type ReportName = keyof ReportRegistry
@@ -183,7 +191,7 @@ function parse (raw: string): unknown {
   }
 }
 
-function dispatch ([kind, , run]: ReportDefinition, input?: unknown, revision?: unknown) {
+function dispatch ([kind, , run]: ReportRegistry[ReportName], input?: unknown, revision?: unknown) {
   if (kind === 'text+revision') {
     assert.ok(typeof input === 'string' && typeof revision === 'string', 'Supply the tested Git SHA')
     return run(input, revision)
@@ -202,7 +210,9 @@ function dispatch ([kind, , run]: ReportDefinition, input?: unknown, revision?: 
     return run(input)
   }
   assert.ok(input && typeof input === 'object')
-  return run(input)
+  // Only the envelope is known at this dynamic CLI boundary. Each JSON
+  // handler checks its own fields. Typed callers keep the full signature.
+  return (run as (value: object) => object)(input)
 }
 
 function isRequestObject (value: unknown): value is Record<string, unknown> {
@@ -251,7 +261,7 @@ function main () {
     // Parser and assertion errors can contain supplied data. Keep them out of the machine response.
     if (mode === '--json' || mode === '--dry-run') {
       process.stdout.write(JSON.stringify({ version: 1, ok: false, error: 'report-failed' }) + '\n')
-    } else console.error(error.message)
+    } else console.error(error instanceof Error ? error.message : 'Report failed')
     process.exitCode = 1
   }
 }

@@ -12,6 +12,9 @@ import { checkpoint, compareRuns, inspectPacket, receive } from '../src/run.ts'
 import { workflowNames } from '../src/workflows.ts'
 import { loadAjv } from '../src/workspace-deps.ts'
 
+import type { TestContext } from 'node:test'
+import type { Action } from '../src/run.ts'
+
 const schema = JSON.parse(readFileSync(new URL('../../schemas/handoff.schema.json', import.meta.url), 'utf8'))
 const index = catalog(reportIndex())
 const id = 'example'
@@ -21,23 +24,23 @@ const check = 'local double'
 const observation = 'Synthetic control'
 const pass = { observation, check, outcome: 'passed' }
 
-function fixture (t) {
+function fixture (t: TestContext) {
   const directory = mkdtempSync(join(tmpdir(), 'taro-run-'))
   t.after(() => rmSync(directory, { recursive: true, force: true }))
-  const options: { directory: string, index: any, revision: string, workspace?: string } = { directory, index, revision: 'a'.repeat(40) }
-  const call = (action, input) => checkpoint(action, input, options)
-  const update = (action, fields = {}) => {
+  const options: Parameters<typeof checkpoint>[2] = { directory, index, revision: 'a'.repeat(40) }
+  const call = <A extends Action> (action: A, input: unknown) => checkpoint(action, input, options)
+  const update = (action: 'pause' | 'resume' | 'cancel' | 'handoff' | 'complete', fields: Record<string, unknown> = {}) => {
     const { owner, version } = call('status', { id })
     return call(action, { id, actor: owner, version, ...fields })
   }
-  const finish = (step, evidence) => update('complete', { step, evidence })
+  const finish = (step: string, evidence: unknown) => update('complete', { step, evidence })
   return { call, update, finish, options }
 }
 
 test('resume from disk and hand the exact fix to an independent verifier', t => {
   const { call, update, finish, options } = fixture(t)
   const initial = call('start', start)
-  assert.equal(initial.current.id, 'triage')
+  assert.equal(initial.current?.id, 'triage')
   assert.deepEqual(schema.properties.name.enum, workflowNames)
   for (const key of schema.required) assert.ok(Object.hasOwn(initial, key))
   assert.throws(() => finish('reproduce', pass))
@@ -47,7 +50,7 @@ test('resume from disk and hand the exact fix to an independent verifier', t => 
   assert.equal(update('pause', { reason }).status, 'paused')
   assert.throws(() => finish('reproduce', pass))
   assert.equal(call('status', { id }).reason, reason)
-  assert.equal(update('resume').current.id, 'reproduce')
+  assert.equal(update('resume').current?.id, 'reproduce')
   assert.throws(() => finish('reproduce', pass))
   finish('reproduce', { ...pass, outcome: 'reproduced' })
   assert.throws(() => finish('fix', { observation, changed: ['README.md'] }))
@@ -55,7 +58,7 @@ test('resume from disk and hand the exact fix to an independent verifier', t => 
   assert.throws(() => finish('verify', pass), /independent/)
   const handoff = update('handoff', { to: 'qa', note: 'Repeat the control' })
   assert.equal(handoff.completed.length, 3)
-  assert.equal(handoff.current.id, 'verify')
+  assert.equal(handoff.current?.id, 'verify')
   assert.throws(() => update('complete', { actor: 'dev', step: 'verify', evidence: pass }))
   assert.throws(() => finish('verify', { ...pass, outcome: 'reproduced' }))
   assert.equal(finish('verify', pass).status, 'done')
@@ -83,6 +86,27 @@ test('reject stale writers, conflicting scopes and invalid paths without losing 
   assert.throws(() => update('resume'), /changed/)
   update('cancel', { reason: 'stale' })
   assert.ok(call('start', { ...other, id: 'replacement' }).writable)
+})
+
+test('malformed local snapshots and receipts fail before a new version can be published', t => {
+  const sender = fixture(t)
+  const recipient = fixture(t)
+  assert.throws(() => checkpoint('start', start, { ...sender.options, revision: 'invalid' }), /Invalid checkpoint/)
+  assert.deepEqual(sender.call('list', {}), [])
+  sender.call('start', start)
+  const packet = sender.call('packet', { id })
+  const accept = () => receive(packet, { files, capabilities: [] }, recipient.options)
+  assert.equal(accept().receipt, 'recorded')
+  const receipt = join(recipient.options.directory, 'receipts', '1.json')
+  writeFileSync(receipt, JSON.stringify({ id, version: '0', digest: packet.digest }))
+  assert.throws(accept, /Invalid receipt/)
+  const snapshot = join(sender.options.directory, '1.json')
+  const saved = JSON.parse(readFileSync(snapshot, 'utf8'))
+  assert.ok(!Object.hasOwn(saved, 'current') && !Object.hasOwn(saved, 'stale'))
+  for (const patch of [{ completed: [null] }, { current: {} }, { stale: false }]) {
+    writeFileSync(snapshot, JSON.stringify({ ...saved, ...patch }))
+    assert.throws(() => sender.call('status', { id }), /Invalid checkpoint/)
+  }
 })
 
 test('all checklists progress in order and preserve their evidence on disk', t => {
@@ -138,7 +162,10 @@ test('competing processes cannot both publish the same checkpoint version', asyn
   })
   const results = await Promise.allSettled([write(), write()])
   assert.equal(results.filter(result => result.status === 'fulfilled').length, 1)
-  assert.match((results.find((result): result is PromiseRejectedResult => result.status === 'rejected')).reason.stderr, /Concurrent update|stale version/)
+  const failure = results.find((result): result is PromiseRejectedResult => result.status === 'rejected')
+  const reason: unknown = failure?.reason
+  assert.ok(reason instanceof Error && 'stderr' in reason && typeof reason.stderr === 'string')
+  assert.match(reason.stderr, /Concurrent update|stale version/)
   assert.equal(call('status', { id }).version, 2)
 })
 
@@ -190,11 +217,11 @@ test('JSON and line-delimited adapters exchange packets without adopting remote 
   const a = fixture(t)
   const b = fixture(t)
   const json = { encode: JSON.stringify, decode: JSON.parse }
-  const lines = { encode: packet => JSON.stringify(packet) + '\n', decode: raw => JSON.parse(raw.trim()) }
+  const lines = { encode: (packet: unknown) => JSON.stringify(packet) + '\n', decode: (raw: string) => JSON.parse(raw.trim()) }
   const policy = { files, capabilities: ['read'] }
   for (const [sender, recipient, encode, decode, key] of [
     [a, b, json.encode, lines.decode, id], [b, a, lines.encode, json.decode, 'return']
-  ] as [any, any, (v: any) => string, (s: string) => any, string][]) {
+  ] as const) {
     sender.call('start', { ...start, id: key })
     const packet = () => decode(encode(sender.call('packet', { id: key })))
     const old = packet()
@@ -231,7 +258,7 @@ test('local comparisons show missing, changed and identical inputs and archive s
   assert.deepEqual(result.scope, ['missing', 'drift', 'same'])
   assert.equal(result.receipt, 'blocked')
   a.update('pause', { reason: 'pending' })
-  assert.equal(a.call('archive', {})[0].last.step, 'triage')
+  assert.equal(a.call('archive', {})[0].last?.step, 'triage')
   a.options.revision = 'b'.repeat(40)
   assert.equal(a.call('archive', {})[0].last, null)
 })

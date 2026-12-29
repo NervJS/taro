@@ -33,6 +33,8 @@ test('monthly export preserves explicit source, incomplete windows, denominators
   assert.equal(report.evaluations.tasks.api.highScoreRegressions[0].pr, 3)
   assert.throws(() => monthly({ ...input, asOf: '2026-02-30' }))
   assert.throws(() => monthly({ ...input, fixes: [...input.fixes, input.fixes[0]] }))
+  assert.throws(() => monthly({ ...input, fixes: [{ ...input.fixes[2], regressedOn: undefined }] }))
+  assert.throws(() => monthly({ ...input, fixes: [{ ...input.fixes[0], source: 'constructor' }] }))
 })
 
 test('only explicit duplicate links merge findings, with original paths, lines and all four reasons retained', () => {
@@ -45,6 +47,7 @@ test('only explicit duplicate links merge findings, with original paths, lines a
   assert.equal(result.falsePositives.total, 4)
   assert.deepEqual(Object.values(result.reasons), [1, 1, 1, 1])
   assert.throws(() => findingsReport({ findings: [copy] }))
+  assert.throws(() => findingsReport({ findings: [{ ...findings[0], reason: 'toString' }] }))
 })
 
 test('read costs keep unknowns, use UTF8 and retain timing sample IDs without raw text', () => {
@@ -57,6 +60,7 @@ test('read costs keep unknowns, use UTF8 and retain timing sample IDs without ra
   assert.equal(phases.test.seconds, null)
   assert.equal(phases.wait.samples[0].sample, 'a')
   assert.throws(() => phaseTimes({ log: 'a build 1\na build 2' }))
+  assert.throws(() => phaseTimes({ log: 'a __proto__ 1' }))
 })
 
 test('reject incompatible package ranges, missing references, broken links and oversized files', () => {
@@ -69,6 +73,13 @@ test('reject incompatible package ranges, missing references, broken links and o
     ['package/skills/taro-app-test/references/test.md', 'ok']
   ])
   assert.equal(auditSkills(files).resources, 3)
+  for (const path of ['package/package.json', 'package/skills/index.json', entry]) {
+    const incomplete = new Map(files)
+    incomplete.delete(path)
+    assert.throws(() => auditSkills(incomplete), /Missing packaged file/)
+  }
+  const invalid = { ...skill, references: [['test']] }
+  assert.throws(() => auditSkills(new Map(files).set('package/skills/index.json', JSON.stringify({ schema: 1, skills: [invalid] }))))
   for (const suffix of ['[broken](missing.md)', 'x'.repeat(65536)]) {
     assert.throws(() => auditSkills(new Map(files).set(entry, files.get(entry) + suffix)))
   }

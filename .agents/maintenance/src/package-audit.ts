@@ -10,24 +10,32 @@ import { loadSemver } from './workspace-deps.ts'
 const prefix = 'package/skills/'
 const limit = 64 * 1024
 
-export function auditSkills (files) {
+export function auditSkills (files: ReadonlyMap<string, string>) {
+  function read (path: string) {
+    const body = files.get(path)
+    assert.ok(body !== undefined, 'Missing packaged file: ' + path)
+    return body
+  }
   const semver = loadSemver()
-  const { name, version } = JSON.parse(files.get('package/package.json'))
-  const { schema, skills } = JSON.parse(files.get(prefix + 'index.json'))
-  assert.ok(name === '@tarojs/taro' && semver.valid(version) && schema === 1 && Array.isArray(skills) && skills.length)
+  const { name, version }: Record<string, unknown> = JSON.parse(read('package/package.json'))
+  const { schema, skills }: Record<string, unknown> = JSON.parse(read(prefix + 'index.json'))
+  assert.ok(name === '@tarojs/taro' && typeof version === 'string' && semver.valid(version) &&
+    schema === 1 && Array.isArray(skills) && skills.length)
   const expected = new Set([prefix + 'index.json'])
   for (const skill of skills) {
-    const base = prefix + skill.name + '/'
+    const { name, taro, references, runners }: Record<string, unknown> = skill
+    assert.ok(typeof name === 'string' && /^taro-app-[a-z-]+$/.test(name))
+    const base = prefix + name + '/'
     const entry = base + 'SKILL.md'
-    assert.ok(/^taro-app-[a-z-]+$/.test(skill.name) && !expected.has(entry) &&
-      typeof skill.taro === 'string' && skill.taro.trim() && semver.satisfies(version, skill.taro))
-    const { metadata } = parseGuide(files.get(entry), entry)
-    assert.ok(metadata.name === skill.name && metadata.description?.trim())
+    assert.ok(!expected.has(entry) && typeof taro === 'string' && taro.trim() && semver.satisfies(version, taro))
+    const { metadata } = parseGuide(read(entry), entry)
+    assert.ok(metadata.name === name && metadata.description?.trim())
     expected.add(entry)
-    assert.ok(Array.isArray(skill.references) && Object.values(skill.runners ?? {}).every(ref => skill.references.includes(ref)))
-    for (const ref of skill.references) {
+    assert.ok(Array.isArray(references) && Object.values(runners ?? {}).every(ref => references.includes(ref)))
+    for (const ref of references) {
+      assert.ok(typeof ref === 'string' && /^[a-z-]+$/.test(ref))
       const file = base + 'references/' + ref + '.md'
-      assert.ok(/^[a-z-]+$/.test(ref) && !expected.has(file) && files.has(file))
+      assert.ok(!expected.has(file) && files.has(file))
       expected.add(file)
     }
   }
@@ -46,9 +54,9 @@ export function auditSkills (files) {
 }
 
 // Read a local pnpm pack tarball to stdout only. Never extract it or run lifecycle scripts.
-export function auditArchive (archive) {
+export function auditArchive (archive: Buffer) {
   assert.ok(archive.length <= 16 * 1024 * 1024)
-  function tar (...args) {
+  function tar (...args: string[]) {
     return execFileSync('tar', args, {
       input: archive,
       encoding: 'utf8',

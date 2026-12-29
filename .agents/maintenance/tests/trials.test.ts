@@ -7,7 +7,10 @@ import { replayCases } from '../src/evaluation.ts'
 import { compareReads, readTrace, trialPlan, trialReview } from '../src/trials.ts'
 
 const root = new URL('../../../', import.meta.url)
-function report (report, input) {
+type Reports = { 'case-check': typeof caseCheck, 'trial-plan': typeof trialPlan, 'trial-review': typeof trialReview }
+type Review = Parameters<typeof trialReview>[0]
+
+function report<K extends keyof Reports> (report: K, input: Parameters<Reports[K]>[0]): ReturnType<Reports[K]> {
   const result = execFileSync(process.execPath, ['.agents/maintenance/src/report.ts', '--json'], {
     cwd: root, input: JSON.stringify({ version: 1, report, input }), encoding: 'utf8'
   })
@@ -86,8 +89,8 @@ test('local Git classifies pre-existing and newly added tests without exposing a
   for (const entry of cases) {
     execFileSync('git', ['merge-base', '--is-ancestor', entry.origins[0].revision, 'HEAD'], { cwd: root })
   }
-  assert.deepEqual(cases.find(row => row.id === windows.id).added, windows.test)
-  assert.deepEqual(cases.find(row => row.id === toast.id).existing, toast.test)
+  assert.deepEqual(cases.find(row => row.id === windows.id)?.added, windows.test)
+  assert.deepEqual(cases.find(row => row.id === toast.id)?.existing, toast.test)
   const dev = report('trial-plan', { ...input, split: 'development' })
   assert.ok(dev.questions.length && dev.schedule.length === input.rounds * dev.questions.length)
   const plan = report('trial-plan', input)
@@ -128,12 +131,12 @@ test('record actual brief bytes including repeats, locate the first different ma
   assert.equal(trace.steps[2].step, 3)
   assert.ok(!JSON.stringify(trace).includes('支付'))
   const baseline = { ...settings, reads }
-  const compare = change => compareReads({ baseline, candidate: { ...baseline, ...change } }).firstDifference
+  const compare = (change: Partial<typeof baseline>) => compareReads({ baseline, candidate: { ...baseline, ...change } }).firstDifference
   assert.equal(compare({ tools: ['search', 'read'] }), null)
   assert.deepEqual(compare({ tools: [] }), { step: 0, field: 'tools' })
-  assert.equal(compare({ budget: 100 }).field, 'budget')
+  assert.equal(compare({ budget: 100 })?.field, 'budget')
   assert.deepEqual(compare({ reads: [reads[0], { ...material, text: 'new' }] }), { baseline: 2, candidate: 2, field: 'id' })
-  assert.equal(compare({ reads: reads.slice(0, 2) }).candidate, null)
+  assert.equal(compare({ reads: reads.slice(0, 2) })?.candidate, null)
 })
 
 test('balanced schedules reproduce by seed and do not depend on observed outcomes', () => {
@@ -151,11 +154,14 @@ test('balanced schedules reproduce by seed and do not depend on observed outcome
 function fixture (split = 'holdout', cohort = registry) {
   const plan = trialPlan({ ...input, split }, cohort)
   const pairs = plan.schedule.map(entry => {
-    const item = replayCases.find(row => row.id === entry.id)
-    const { prompt } = plan.questions.find(row => row.id === entry.id)
-    const reads = [{ kind: 'prompt', source: item.id, text: prompt }, material]
-    const answer = { id: item.id, source: item.source[0], cause: item.cause, test: item.test[0] }
-    const run = arm => ({
+    const item = replayFixture(entry.id)
+    const question = plan.questions.find(row => row.id === entry.id)
+    assert.ok(question, entry.id)
+    const reads = [{ kind: 'prompt', source: item.id, text: question.prompt }, material]
+    const answer: { id: string, source: string, cause: number, test?: string } = {
+      id: item.id, source: item.source[0], cause: item.cause, test: item.test[0]
+    }
+    const run = (arm: typeof entry.first) => ({
       ...settings,
       status: 'answered',
       reads: item === calendar ? [...reads, { kind: 'skill', source: variant.name, text: variant[arm] }] : [...reads],
@@ -163,7 +169,7 @@ function fixture (split = 'holdout', cohort = registry) {
     })
     return { ...entry, baseline: run('baseline'), candidate: run('candidate') }
   })
-  const review = (patch?: any) => trialReview({ ...input, split, suite: plan.suite, variant, pairs, ...patch }, cohort)
+  const review = (patch?: Partial<Review>) => trialReview({ ...input, split, suite: plan.suite, variant, pairs, ...patch }, cohort)
   return { pairs, review }
 }
 
@@ -181,8 +187,10 @@ test('the fixed holdout can clear review but repeated rounds cannot replace an i
 test('acceptance separates diagnosis, test availability, regression, trigger and read cost', () => {
   const { pairs, review } = fixture()
   const calendarRun = pairs.find(row => row.id === calendar.id)
+  assert.ok(calendarRun)
   delete calendarRun.candidate.answer.test
   const windowsPair = pairs.find(row => row.id === windows.id)
+  assert.ok(windowsPair)
   windowsPair.candidate.answer.cause = 1
   windowsPair.candidate.reads.push({ kind: 'skill', source: variant.name, text: variant.candidate })
   const result = review()
@@ -197,14 +205,14 @@ test('acceptance separates diagnosis, test availability, regression, trigger and
   assert.ok(!JSON.stringify(result).includes(variant.candidate))
   const development = fixture('development').review()
   assert.ok(development.pending.includes('development-only'))
-  assert.equal(development.groups.runtime.interval95.length, 2)
+  assert.equal(development.groups.runtime.interval95?.length, 2)
 })
 
 test('failed, contaminated, skipped and missing rounds stay visible and never count as paired', () => {
   const { review, pairs } = fixture()
   pairs[0].baseline.status = 'failed'
   pairs[1].candidate.status = 'skipped'
-  pairs[2].candidate.reads.push({ ...material, text: replayCases.find(row => row.id === pairs[2].id).source[0] })
+  pairs[2].candidate.reads.push({ ...material, text: replayFixture(pairs[2].id).source[0] })
   pairs[3].baseline.budget++
   pairs[4].candidate.reads.push(material)
   pairs.pop()
@@ -212,9 +220,11 @@ test('failed, contaminated, skipped and missing rounds stay visible and never co
   assert.equal(result.rows[0].baseline, 'failed')
   assert.equal(result.rows[1].candidate, 'skipped')
   assert.equal(result.rows[2].candidate, 'leak')
-  assert.equal(result.rows[3].firstDifference.field, 'budget')
-  assert.equal(result.rows[4].firstDifference.field, 'kind')
-  assert.equal(result.rows.at(-1).status, 'missing')
+  assert.equal(result.rows[3].status, 'excluded')
+  assert.equal(result.rows[3].firstDifference?.field, 'budget')
+  assert.equal(result.rows[4].status, 'excluded')
+  assert.equal(result.rows[4].firstDifference?.field, 'kind')
+  assert.equal(result.rows.at(-1)?.status, 'missing')
   assert.equal(Object.values(result.groups).reduce((sum, group) => sum + group.missing, 0), 6)
   assert.throws(() => review({ suite: 'stale' }))
   assert.throws(() => review({ pairs: pairs.toReversed() }))
@@ -223,18 +233,20 @@ test('failed, contaminated, skipped and missing rounds stay visible and never co
 
 test('changed permissions, guide substitutions and partial pairs cannot pass review', () => {
   const { pairs, review } = fixture()
-  const calendarPair = pairs.find(row => row.id === calendar.id)
-  calendarPair.candidate.reads.at(-1).text = variant.baseline
+  const skill = pairs.find(row => row.id === calendar.id)?.candidate.reads.at(-1)
+  assert.ok(skill)
+  skill.text = variant.baseline
   const other = pairs.filter(row => row.id !== calendar.id)
   other[0].candidate.tools = []
   other[1].candidate.reads[0] = { ...material, kind: 'prompt' }
-  other[2].baseline.status = 'failed'
-  delete other[2].candidate
-  const { rows } = review()
+  const { id, round, first, baseline } = other[2]
+  baseline.status = 'failed'
+  const partial = pairs.map(pair => pair === other[2] ? { id, round, first, baseline } : pair)
+  const { rows } = review({ pairs: partial })
   assert.ok(rows.some(row => row.candidate === 'wrong-guide'))
   assert.ok(rows.some(row => row.candidate === 'wrong-prompt'))
-  assert.ok(rows.some(row => row.firstDifference?.field === 'tools'))
+  assert.ok(rows.some(row => row.status === 'excluded' && row.firstDifference?.field === 'tools'))
   assert.ok(rows.some(row => row.baseline === 'failed' && row.candidate === 'missing'))
-  other[2].baseline.status = 'private'
-  assert.throws(() => review(), /Unknown trial status/)
+  baseline.status = 'private'
+  assert.throws(() => review({ pairs: partial }), /Unknown trial status/)
 })

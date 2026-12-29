@@ -13,7 +13,7 @@ function select (ids = replayCases.map(item => item.id)) {
 }
 
 // Only use revisions from the answer key. Never fetch, switch trees or run historical code.
-function git (...args) {
+function git (...args: string[]) {
   return execFileSync('git', ['--no-replace-objects', ...args], {
     cwd: new URL('../../../', import.meta.url),
     env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
@@ -24,7 +24,7 @@ function git (...args) {
   })
 }
 
-function localBase ({ revision, source, test }) {
+function localBase ({ revision, source, test }: typeof replayCases[number]) {
   let base, files
   try {
     base = git('rev-parse', '--verify', revision + '^1').trim()
@@ -36,7 +36,7 @@ function localBase ({ revision, source, test }) {
   return base
 }
 
-export function replay (input) {
+export function replay (input: { ids?: string[] }) {
   const { ids, ...extra } = input
   assert.ok(!Array.isArray(input) && typeof input === 'object' && !Object.keys(extra).length, 'Supply only case IDs')
   const pool = select(ids)
@@ -51,7 +51,8 @@ export function replay (input) {
 }
 
 // Let a blind reader request a slice without seeing the fix diff or the current checkout.
-export function replaySource ({ id, file, start = 1, limit = 60, ...extra }: any) {
+type SourceWindow = { id: string, file: string, start?: number, limit?: number }
+export function replaySource ({ id, file, start = 1, limit = 60, ...extra }: SourceWindow) {
   assert.ok(!Object.keys(extra).length && typeof file === 'string' && file.length <= 512 &&
     /^(packages|crates|tests)\/[\w./-]+\.(?:[cm]?[jt]sx?|rs)$/.test(file) &&
     file.split('/').every(part => part && part !== '.' && part !== '..'), 'Invalid historical source path')
@@ -71,10 +72,23 @@ export function replaySource ({ id, file, start = 1, limit = 60, ...extra }: any
   return { id, base, file, start, lines: lines.length, text, bytes: Buffer.byteLength(text) }
 }
 
-const label = value => typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,80}$/.test(value)
-const fields = ['host', 'model', 'tools', 'settings', 'context']
+const label = (value: unknown) => typeof value === 'string' && /^[a-zA-Z0-9_.-]{1,80}$/.test(value)
+const fields = ['host', 'model', 'tools', 'settings', 'context'] as const
+const dimensions = ['source', 'cause', 'test'] as const
+type Answer = Required<Parameters<typeof evaluate>[0][number]> & { bytes: number }
+type Run = Record<typeof fields[number], string> & { suite: string, guidance: string[], answers: Answer[] }
+type Experiment = { axis: 'guidance' | 'context' | 'host', ids?: string[], baseline: Run, candidate: Run }
+type Diagnosis = ReturnType<typeof evaluate>['results'][number]['correct']
+type Comparison = {
+  id: string
+  outcome: 'both-pass' | 'both-miss' | 'gain' | 'regression'
+  disagreements: (keyof Diagnosis)[]
+  baseline: Diagnosis
+  candidate: Diagnosis
+  byteDelta: number
+}
 
-function score (run, suite, pool) {
+function score (run: Run, suite: string, pool: typeof replayCases) {
   assert.ok(run?.suite === suite && fields.every(field => label(run[field])), 'Missing or incompatible run metadata')
   assert.ok(Object.keys(run).every(key => [...fields, 'suite', 'guidance', 'answers'].includes(key)), 'Unknown run setting')
   const names = discover([], []).skills.map(skill => skill.name)
@@ -86,12 +100,12 @@ function score (run, suite, pool) {
     assert.ok([answer.source, answer.test].every(path => typeof path === 'string' && path.trim()) &&
       Number.isInteger(answer.cause) && answer.cause >= 1 && answer.cause <= 3, 'Invalid diagnosis')
   }
-  const answers = new Map<any, any>(run.answers.map(item => [item.id, item]))
+  const answers = new Map(run.answers.map(item => [item.id, item]))
   return { results, answers, guidance: [...run.guidance].sort().join(',') }
 }
 
 // Compare the same task on the same base. Only one declared experimental axis may vary.
-export function experiment ({ axis, ids, baseline, candidate, ...extra }: any) {
+export function experiment ({ axis, ids, baseline, candidate, ...extra }: Experiment) {
   assert.ok(!Object.keys(extra).length, 'Unknown experiment setting')
   assert.ok(['guidance', 'context', 'host'].includes(axis), 'Choose one comparison axis')
   const pool = select(ids)
@@ -102,7 +116,7 @@ export function experiment ({ axis, ids, baseline, candidate, ...extra }: any) {
   for (const key of fields) assert.ok((baseline[key] !== candidate[key]) === (key === axis), 'Unexpected difference in ' + key)
   assert.ok((before.guidance !== after.guidance) === (axis === 'guidance'), 'Unexpected skill selection')
   const missing = []
-  const comparisons = []
+  const comparisons: Comparison[] = []
   let baselineBytes = 0
   let candidateBytes = 0
   for (const [i, { id }] of pool.entries()) {
@@ -116,15 +130,15 @@ export function experiment ({ axis, ids, baseline, candidate, ...extra }: any) {
     const b = after.results[i]
     baselineBytes += left.bytes
     candidateBytes += right.bytes
-    const disagreements = ['source', 'cause', 'test'].filter(key => left[key] !== right[key])
+    const disagreements = dimensions.filter(key => left[key] !== right[key])
     const outcome = a.passed === b.passed ? (a.passed ? 'both-pass' : 'both-miss') : b.passed ? 'gain' : 'regression'
     comparisons.push({ id, outcome, disagreements, baseline: a.correct, candidate: b.correct, byteDelta: right.bytes - left.bytes })
   }
-  const count = outcome => comparisons.filter(row => row.outcome === outcome).length
+  const count = (outcome: Comparison['outcome']) => comparisons.filter(row => row.outcome === outcome).length
   const paired = comparisons.length
   const gains = count('gain')
   const regressions = count('regression')
-  const cost = (key, bytes, passed) => ({
+  const cost = (key: 'baseline' | 'candidate', bytes: number, passed: number) => ({
     bytes,
     diagnosed: comparisons.filter(row => row[key].source && row[key].cause).length,
     passed,
