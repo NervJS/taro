@@ -319,6 +319,7 @@ export class TaroElement extends TaroNode {
     if (!classNames.length) return []
 
     return treeToArray(this, (el) => {
+      if (el === this) return false
       const classList = el.classList
       return classNames.every(c => classList.contains(c))
     })

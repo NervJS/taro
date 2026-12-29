@@ -104,7 +104,7 @@ export class ClassList {
   }
 
   private checkTokenIsValid (token: string) {
-    if (token === '' || /\s/.test(token)) return false
+    if (token === '' || /[\t\n\f\r ]/.test(token)) return false
 
     return true
   }
