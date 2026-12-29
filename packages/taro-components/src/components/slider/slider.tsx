@@ -36,6 +36,11 @@ function pixelDelta (drag: Drag, range: number) {
   return whole + carry
 }
 
+function gcd (a: number, b: number): number {
+  while (b) { const t = b; b = a % b; a = t }
+  return a || 1
+}
+
 // Allowed values are min, min + step, min + 2 * step, ... up to max, counted in the decimals the
 // numbers are written in, so 3 * 0.1 is 0.3 and not 0.30000000000000004. Returns the nearest step,
 // ties up. During a drag the position is start + (x - origin) / width * (max - min), and it is
@@ -61,8 +66,15 @@ function snapToStep (value: number, min: number, max: number, step: number, drag
     const fractional = drag && (!Number.isInteger(drag.x) || !Number.isInteger(drag.origin))
     const factor = fractional && (size * width) % 2 ? 2 : 1
     const [original, lower, upper] = ratio ? ratio.map(Number) : [0, 0, 1]
-    const denominator = upper - lower
-    const numerator = ratio ? (original - lower) * range : start - lo
+    let denom = upper - lower
+    let numer = ratio ? original - lower : start - lo
+    if (ratio && denom > 1) {
+      const g = gcd(Math.abs(numer), denom)
+      numer = numer / g
+      denom = denom / g
+    }
+    const denominator = denom
+    const numerator = ratio ? numer * range : numer
     const offset = numerator * width * factor
     const delta = drag ? pixelDelta(drag, range * denominator * factor) : 0
     const distance = Math.max(0, offset + delta)

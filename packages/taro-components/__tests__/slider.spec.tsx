@@ -379,6 +379,20 @@ describe('Slider', () => {
   it('rounds a midpoint up from a fractional origin without BigInt', () =>
     withoutBigInt(() => checkDrag(45, 0, 100, 128.3333282470703, 70, () => {}, 32)))
 
+  it('handles minutes in milliseconds without BigInt', () =>
+    withoutBigInt(() => checkDrag(
+      6000000, 5100000, 200, 198, -32,
+      el => el.setAttribute('max', '9000000'),
+      6240000, 60000
+    )))
+
+  it('handles hours in milliseconds without BigInt', () =>
+    withoutBigInt(() => checkDrag(
+      360000000, 0, 200, 28, 70,
+      el => el.setAttribute('max', '180000000'),
+      64800000, 3600000
+    )))
+
   it('events', async () => {
     const onChange = jest.fn()
     const onChanging = jest.fn()
