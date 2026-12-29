@@ -27,12 +27,51 @@ export function runtimeLine (line: string) {
 const require = createRequire(import.meta.url)
 let ts
 
+// A trailing "from" alone cannot tell us whether a declaration carries a value.
+// Re-read just those files from the same index or historical tree as the search.
+export function completeImports (lines: string, read: (files: string[]) => string) {
+  const tail = /\0[ \t]*\}?[ \t]*from\s*['"]/
+  if (!tail.test(lines)) return lines
+  const matches = lines.split('\n')
+  const partial = matches.filter(line => tail.test(line))
+  const paths = [...new Set(partial.map(line => line.split('\0')[0].replace(/^[a-f0-9]{40,64}:/, '')))]
+  const restored = new Map<string, string[]>(partial.map(line => [line, []]))
+  ts ??= require('typescript')
+  const printer = ts.createPrinter({ removeComments: true })
+  // Full lines repeat each path, so keep batches small within the Git buffer.
+  for (let i = 0; i < paths.length; i += 16) {
+    for (const [file, body] of fileLines(read(paths.slice(i, i + 16)))) {
+      const source = ts.createSourceFile(file, body.join('\n'), ts.ScriptTarget.Latest)
+      for (const node of source.statements) {
+        if (!(ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) || !node.moduleSpecifier) continue
+        const { line } = source.getLineAndCharacterOfPosition(node.moduleSpecifier.getStart(source))
+        const declarations = restored.get(file + '\0' + body[line])
+        if (!declarations) continue
+        const code = printer.printNode(ts.EmitHint.Unspecified, node, source).replace(/\s*\r?\n\s*/g, ' ')
+        declarations.push(file + '\0' + code)
+      }
+    }
+  }
+  return matches.flatMap(line => restored.get(line)?.splice(0) ?? line).join('\n')
+}
+
+function fileLines (lines: string) {
+  const sources = new Map<string, string[]>()
+  for (const line of lines.split('\n')) {
+    const [file, code] = line.split('\0')
+    if (code === undefined) continue
+    if (!sources.has(file)) sources.set(file, [])
+    sources.get(file).push(code)
+  }
+  return sources
+}
+
 // Grep returns individual lines, including the end of a multiline declaration.
 // Parse call expressions separately so quoted code and trailing comments are inert.
 function moduleRefs (code: string) {
   if (!runtimeLine(code)) return []
   const declaration = /^\s*(?:(?:import|export)\b[^'"`]*?\bfrom\s*|import\s*|\}?\s*from\s*)['"]([^'"]+)['"]/.exec(code)
-  if (declaration && !code.includes(';')) return [declaration[1]]
+  if (declaration && /^\s*;?\s*(?:\/\/.*)?$/.test(code.slice(declaration[0].length))) return [declaration[1]]
   if (!declaration && !/\b(?:require|import)\s*\(/.test(code)) return []
   ts ??= require('typescript')
   const refs: string[] = []

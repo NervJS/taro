@@ -64,11 +64,36 @@ checked-in plugin backups. The Rspack preparation script preserves installed plu
 
 ## Issue triage boundaries
 
-The default GitHub Models chat endpoint uses the repository token. A custom
-`TRIAGE_ENDPOINT` requires HTTPS and a separate `TRIAGE_MODEL_TOKEN` supplied
-by the caller. The checked-in workflow supplies no separate token, so an
-override fails before any request. Redirects are disabled. Search errors
-leave the candidate list empty. Model failures skip publication, while
-failed issue reads or writes fail the run. Only existing bug reports with
-missing version or reproduction information can receive fixed follow-up
-prompts. The bot never publishes model-authored Markdown.
+Use the [local issue plan](maintenance/docs/triage.md) to inspect label
+conflicts, compiler and platform hints, related issues and fixed prompts
+without contacting any service. The GitHub adapter needs a repository token
+to read an issue and search up to nine results. It ranks up to eight eligible
+candidates and leaves label writes to the existing labeler. Search failures
+still allow prompts for missing bug details. Only the bot's marked comment
+can be updated. An unchanged plan skips inference and publication. If the
+comment scan fails or exceeds five pages, publication stops. Empty plans
+leave earlier comments intact. Concurrent runs can still race on creation.
+GitHub read or publication failures are surfaced. Set `TRIAGE_DRY_RUN=true`
+for GitHub reads with a rule preview and no inference or publication.
+
+No model is needed. The adapter ignores legacy endpoint and model defaults.
+Optional reranking requires all of the following inputs from a trusted caller.
+
+- Set `TRIAGE_AI_ENABLED=true`, an explicit `TRIAGE_MODEL` and an HTTPS
+  `TRIAGE_ENDPOINT` serving chat completions. List approved exact hostnames
+  in `TRIAGE_ALLOWED_HOSTS`, separated by commas. Redirects are disabled.
+- Supply an independent inference-only `TRIAGE_MODEL_TOKEN` as a secret.
+  The repository token is never sent to a model. Review the external data
+  policy before allowing titles to leave GitHub.
+- Only two or three high-confidence matches qualify. One request can reorder
+  them using bounded titles and candidate numbers. Invalid replies, timeouts
+  and rate limits keep the rule order. No model text reaches a comment.
+
+The checked-in workflow does not pass the opt-in or the separate secret.
+Before changing deployment, remove model defaults and the unused models
+permission. Disable checkout credential persistence, route each form to a
+single labeler and verify platform label names before mapping new targets.
+Keep final approval with maintainers and remove full context logging from
+automatic review. Run the
+[offline automation audit](maintenance/docs/automation-audit.md) to review
+these settings in the local workflow files.

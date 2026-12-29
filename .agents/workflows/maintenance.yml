@@ -4,7 +4,7 @@ issue:
     - id: triage
       role: issue-triage
       access: read
-      reports: [issue, history]
+      reports: [issue, issue-plan, history]
       evidence: Identify the owner and the difference between expected and observed behavior. Request missing inputs privately.
     - id: reproduce
       requires: [triage]
@@ -37,7 +37,7 @@ review:
       role: regression-reviewer
       access: read
       skill: taro-regression-test
-      reports: [review, tests, test-summary]
+      reports: [review, pr-plan, tests, test-summary]
       evidence: Trace the trigger and changed line to an observable consequence and inspect the supplied assertions.
     - id: findings
       requires: [inspect]
@@ -143,4 +143,5 @@ release:
       requires: [compatibility]
       role: release-notes
       access: read
+      reports: [release-draft]
       evidence: Return a local draft with PR references and a separate list of gaps. Do not publish or tag.

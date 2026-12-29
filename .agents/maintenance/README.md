@@ -194,6 +194,10 @@ files or loads the binding.
 
 ## Issue intake
 
+Preview [issue routing and feedback](docs/triage.md), prepare a
+[PR plan](docs/pr-plan.md) or start a [release draft](docs/release-draft.md)
+from redacted local inputs.
+
 ```sh
 node .agents/maintenance/src/report.ts issue "$inputs/issue.md"
 ```

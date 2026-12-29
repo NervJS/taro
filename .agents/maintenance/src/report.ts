@@ -4,6 +4,7 @@ import { pathToFileURL } from 'node:url'
 
 import { apiAudit, apiReport } from './api.ts'
 import { artifacts } from './artifacts.ts'
+import { automationAudit } from './automation-audit.ts'
 import { blindCheck, caseCheck } from './benchmark.ts'
 import { buildDiff, lifecycle, routes, watchAssets } from './build-checks.ts'
 import { catalog, describe, discover, route } from './catalog.ts'
@@ -20,12 +21,15 @@ import { acceptance, conflicts, privacy, recovery } from './handoffs.ts'
 import { caseDrafts, historyReport } from './history.ts'
 import { downstreamPlan, instructionCoverage, validationPlan } from './instructions.ts'
 import { evidenceReport, issueReport } from './intake.ts'
+import { issuePlan } from './issue-plan.ts'
 import { migrationReport } from './migration.ts'
 import { findingsReport, monthly, phaseTimes, skillCosts } from './monthly.ts'
 import { deviceEvidence, nativeTrace } from './native-trace.ts'
 import { contextReport, releaseReport } from './planning.ts'
 import { platformReport } from './platform.ts'
+import { prPlan } from './pr-plan.ts'
 import { qualityReport } from './quality.ts'
+import { releaseDraft } from './release-draft.ts'
 import { experiment, replay, replaySource } from './replay.ts'
 import { reproReport } from './repro.ts'
 import { testSummary } from './results.ts'
@@ -34,6 +38,7 @@ import { safetyCases, safetyReport } from './safety.ts'
 import { loadedArtifacts, recall, stability, testBudget } from './selection.ts'
 import { failureContext, failures, symbols } from './source.ts'
 import { testQuality } from './test-quality.ts'
+import { triageMetrics } from './triage-metrics.ts'
 import { compareReads, readTrace, trialPlan, trialReview } from './trials.ts'
 import { triggerCases, triggerLanguages, triggers } from './triggers.ts'
 import { workflow, workflowNames } from './workflows.ts'
@@ -42,6 +47,11 @@ const [mode, file, revision] = process.argv.slice(2)
 
 // Both interfaces dispatch through this table. Guide paths are relative to this file.
 const reports = {
+  'automation-audit': ['none', 'docs/automation-audit.md', automationAudit],
+  'release-draft': ['json', 'docs/release-draft.md', releaseDraft],
+  'triage-metrics': ['json', 'docs/triage.md#feedback', triageMetrics],
+  'pr-plan': ['json', 'docs/pr-plan.md', prPlan],
+  'issue-plan': ['json', 'docs/triage.md#issue-plan', issuePlan],
   privacy: ['json', 'docs/operations.md#handoff-checks', privacy],
   recovery: ['json', 'docs/operations.md#handoff-checks', recovery],
   acceptance: ['json', 'docs/operations.md#handoff-checks', acceptance],

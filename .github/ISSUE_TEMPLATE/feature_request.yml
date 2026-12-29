@@ -40,6 +40,16 @@ body:
         - Solid
         - Vue3
         - Vue2
+  - type: dropdown
+    id: compiler
+    attributes:
+      label: 编译器
+      description: 请选择实际使用的编译器，非构建问题可留空。
+      options:
+        - Rspack
+        - Vite
+        - Webpack 5
+        - 不确定或不适用
   - type: checkboxes
     id: platform
     attributes:

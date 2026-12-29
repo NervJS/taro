@@ -6,14 +6,14 @@ import { contentId, frontmatter, instructionSets, knownIds, matchingInstructions
 const root = new URL('../../../', import.meta.url)
 export const tasks = {
   build: { role: 'compiler-expert', skills: [], reports: ['diagnose', 'artifacts', 'platforms'] },
-  issue: { role: 'issue-triage', skills: ['taro-issue-reproduction'], reports: ['issue', 'repro', 'diagnose'] },
-  review: { role: 'regression-reviewer', skills: ['taro-regression-test'], reports: ['review', 'evidence', 'tests', 'impact'] },
+  issue: { role: 'issue-triage', skills: ['taro-issue-reproduction'], reports: ['issue', 'repro', 'diagnose', 'issue-plan', 'triage-metrics'] },
+  review: { role: 'regression-reviewer', skills: ['taro-regression-test'], reports: ['review', 'evidence', 'tests', 'impact', 'pr-plan'] },
   compiler: { role: 'compiler-expert', skills: ['taro-runner-compatibility'], reports: ['artifacts', 'platforms', 'runners'] },
   rspack: { skills: ['taro-rspack-validation'], reports: ['artifacts', 'diagnose'] },
   api: { skills: ['taro-platform-api-audit'], reports: ['api', 'api-audit'] },
   history: { skills: ['taro-defect-hotspots'], reports: ['history'] },
   performance: { skills: ['taro-performance'], reports: ['performance', 'budgets'] },
-  release: { role: 'release-notes', skills: [], reports: ['release', 'migration'] }
+  release: { role: 'release-notes', skills: [], reports: ['release', 'migration', 'release-draft'] }
 }
 
 const apiPaths = [

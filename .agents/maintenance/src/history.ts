@@ -6,7 +6,7 @@ import { replayCases } from './evaluation.ts'
 import { annotateProps, consumerCalls, outputImports } from './test-consumers.ts'
 import { annotateCalls, annotateExportChecks, dependencyEvidence, importPattern, independentFixes, templateTest } from './test-dependencies.ts'
 import { entryCalls, installedCalls } from './test-entrypoints.ts'
-import { appendHint, directImports, exportedNames, jointTests, methodTest, owner, packageTests, rankRecommendations, retainCompanions } from './test-ranking.ts'
+import { appendHint, completeImports, directImports, exportedNames, jointTests, methodTest, owner, packageTests, rankRecommendations, retainCompanions } from './test-ranking.ts'
 import { annotateFailures, apiTests, coldEvidence, pxTransformTest, setupImports, workspaceLinks } from './test-workspace.ts'
 
 const root = new URL('../../../', import.meta.url)
@@ -72,7 +72,7 @@ function relatedTests (candidates, base, files) {
   const local = packageTests(files, current)
   // Read only the index or the historical parent. Never inspect unstaged
   // working tree contents or run a checked-out test to collect signals.
-  function grep (paths, ...patterns) {
+  function rawGrep (paths, ...patterns) {
     if (!paths.length) return ''
     try {
       return git('grep', '--no-textconv', '-I', '-z', ...patterns,
@@ -81,6 +81,10 @@ function relatedTests (candidates, base, files) {
       if (error.status === 1) return ''
       throw error
     }
+  }
+  function grep (paths, ...patterns) {
+    const lines = rawGrep(paths, ...patterns)
+    return patterns.includes('^') ? lines : completeImports(lines, files => rawGrep(files, '-E', '-e', '^'))
   }
   const lines = grep(local, '-E', '-e', importPattern)
   const imports = directImports(lines, files)

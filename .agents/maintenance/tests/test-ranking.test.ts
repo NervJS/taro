@@ -4,7 +4,7 @@ import { test } from 'node:test'
 import { selectRecentCases } from '../src/benchmark.ts'
 import { scheduleChecks, selectTests } from '../src/coverage.ts'
 import { annotateCalls, annotateExportChecks, dependencyEvidence, independentFixes, templateTest } from '../src/test-dependencies.ts'
-import { appendHint, directImports, exportedNames, firstPass, jointTests, methodTest, packageTests, rankRecommendations, retainCompanions } from '../src/test-ranking.ts'
+import { appendHint, completeImports, directImports, exportedNames, firstPass, jointTests, methodTest, packageTests, rankRecommendations, retainCompanions } from '../src/test-ranking.ts'
 
 const files = ['packages/app/src/ui/navigationBar.ts', 'packages/app/src/storage/index.ts']
 const testPath = name => 'packages/app/tests/' + name + '.spec.ts'
@@ -709,4 +709,44 @@ test('a helper must import a value before it contributes indirect evidence', () 
   }
   assert.equal(trace('type Read').size, 0)
   assert.deepEqual(trace('type Read, read').get(client), [[via, files[1]]])
+})
+
+test('a multiline import tail keeps its direct first-pass test with or without a semicolon', () => {
+  const source = ['packages/app/src/storage.ts']
+  const file = 'packages/app/tests/other.test.ts'
+  for (const suffix of ['', ';', '; // use storage']) {
+    const lines = sha + ':' + file + "\0} from '../src/storage'" + suffix
+    const imports = directImports(lines, source)
+    assert.deepEqual([...imports.get(file) ?? []], source)
+    const ranked = rankRecommendations(source, [file], imports, [])
+    assert.deepEqual(firstPass(source, ranked).map(row => row.path), [file])
+  }
+})
+
+test('resolve split declarations from their original tree and exclude erased or embedded imports', () => {
+  const source = ['packages/app/src/storage.ts']
+  const examples = [
+    "import {\n  type Key,\n  read,\n} from '../src/storage';",
+    "export {\n  write as save\n} from '../src/storage'",
+    "import { read }\n  from '../src/storage';",
+    "import type {\n  Key\n} from '../src/storage'",
+    "export type {\n  Key\n} from '../src/storage';",
+    "export {\n  type Key, // no value\n  type Store\n} from '../src/storage';",
+    "/* import {\n  read\n} from '../src/storage';\n*/",
+    "const example = `import {\n  read\n} from '../src/storage'\n`"
+  ]
+  const paths = examples.map((_, i) => testPath(String(i)))
+  const prefix = i => sha + ':' + paths[i] + '\0'
+  const content = examples.flatMap((code, i) => code.split('\n').map(line => prefix(i) + line))
+  const lines = content.filter(line => line.includes(' from ')).join('\n')
+  let reads = 0
+  const restored = completeImports(lines, requested => {
+    assert.deepEqual(requested, paths)
+    reads++
+    return content.join('\n')
+  })
+  assert.deepEqual([...directImports(restored, source).keys()], paths.slice(0, 3))
+  assert.equal(reads, 1)
+  const simple = prefix(0) + "import { read } from '../src/storage';"
+  assert.equal(completeImports(simple, () => assert.fail('unexpected file read')), simple)
 })

@@ -1,17 +1,43 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
-import { main, MISSING_INFO_MESSAGES } from '../src/issue-triage.ts'
+import { main } from '../src/issue-triage.ts'
 
 const env = { GITHUB_REPOSITORY: 'NervJS/taro', GITHUB_TOKEN: 'test-token', ISSUE_NUMBER: '42' }
 const repoUrl = 'https://api.github.com/repos/NervJS/taro'
 const issueUrl = repoUrl + '/issues/42'
-const modelUrl = 'https://models.github.ai/inference/chat/completions'
+const commentsUrl = issueUrl + '/comments'
+const patchUrl = repoUrl + '/issues/comments/75'
 const searchUrl = 'https://api.github.com/search/issues'
+const modelUrl = 'https://example.invalid/chat'
+const ai = {
+  TRIAGE_ENDPOINT: modelUrl,
+  TRIAGE_MODEL: 'example',
+  TRIAGE_MODEL_TOKEN: 'independent',
+  TRIAGE_ALLOWED_HOSTS: 'other.invalid, example.invalid',
+  TRIAGE_AI_ENABLED: 'true'
+}
 const completion = (content: unknown) => Response.json({ choices: [{ message: { content } }] })
+const attack = '@team\n## injected\n[link](https://evil.invalid)'
+const bot = { login: 'github-actions[bot]', type: 'Bot' }
+const items = [
+  { number: 42, repository_url: repoUrl, title: 'self' },
+  { number: 9, repository_url: repoUrl, title: 'related', body: 'Fixes #42 private-log', pull_request: {} },
+  { number: 10, repository_url: repoUrl + '-other', title: 'other', body: 'Fixes #42' },
+  { number: 11, repository_url: repoUrl, title: 'also related', body: '#42 ' + attack },
+  { number: 12, repository_url: repoUrl, title: 'unrelated' }
+]
+
+type Scenario = {
+  model?: () => Response
+  failAt?: string
+  issue?: object
+  candidates?: unknown[]
+  comments?: (page: number) => unknown
+}
 
 // All requests, including writes, end here. Never consult the process environment.
-function scenario (model: () => Response, failAt = '', issue = {}) {
+function scenario ({ model, failAt, issue, candidates = items, comments }: Scenario = {}) {
   const requests: { url: string, method: string, body: string, auth: string | null, redirect?: string }[] = []
   const request: typeof fetch = async (input, init) => {
     const url = String(input)
@@ -23,130 +49,140 @@ function scenario (model: () => Response, failAt = '', issue = {}) {
       body: String(init?.body ?? '')
     })
     if (url.split('?')[0] === failAt) return new Response('untrusted response', { status: 403 })
-    if (url === issueUrl) return Response.json({ title: 'rn build', body: 'x'.repeat(5000), labels: [{ name: 'bug' }, 'T-rn'], ...issue })
-    if (url.startsWith(searchUrl + '?')) {
-      return Response.json({
-        items: [
-          { number: 42, repository_url: repoUrl, title: 'self' },
-          { number: 9, repository_url: repoUrl, title: 'related', state: 'open', pull_request: {} },
-          { number: 10, repository_url: repoUrl + '-other', title: 'foreign repository' }
-        ]
-      })
-    }
-    if (url === modelUrl) return model()
-    if (url === issueUrl + '/labels' || url === issueUrl + '/comments') return Response.json({})
+    if (url === issueUrl) return Response.json({ title: 'rn build', body: 'private-report', labels: [{ name: 'bug' }, 'T-rn'], ...issue })
+    if (url.startsWith(searchUrl + '?')) return Response.json({ items: candidates })
+    if (url.startsWith(commentsUrl + '?')) return Response.json(comments ? comments(Number(new URL(url).searchParams.get('page'))) : [])
+    if (url === modelUrl && model) return model()
+    if (url === commentsUrl || url === patchUrl) return Response.json({})
     throw new Error('Unexpected request')
   }
-  return { run: (options = {}) => main({ ...env, ...options }, request), requests }
+  const posted = () => JSON.parse(requests.at(-1)!.body).body as string
+  return { run: (options = {}) => main({ ...env, ...options }, request), requests, posted }
 }
 
-test('main publishes only new labels and a fixed comment from same-repository candidates', async () => {
-  const attack = '@team\n## injected\n[link](https://example.invalid)'
-  const { run, requests } = scenario(() => completion(JSON.stringify({
-    labels: ['bug', 'T-rn', 'A-runner', 'A-runner', attack],
-    related: [42, 10, 999, { number: 9, reason: attack }, 9],
-    missingInfo: [attack, 'minimal-repro', 'minimal-repro'],
-    comment: attack
-  })))
-  await run()
-  assert.deepEqual(requests.map(r => [r.method, r.url.split('?')[0]]), [
-    ['GET', issueUrl], ['GET', searchUrl], ['POST', modelUrl],
-    ['POST', issueUrl + '/labels'], ['POST', issueUrl + '/comments']
-  ])
-  assert.equal(new URL(requests[1].url).searchParams.get('q'), 'repo:NervJS/taro rn build')
-  const prompt = JSON.parse(JSON.parse(requests[2].body).messages[1].content)
-  assert.deepEqual(prompt.candidates, [{ number: 9, title: 'related', type: 'PR', state: 'open' }])
-  assert.deepEqual(prompt.existingLabels, ['bug', 'T-rn'])
-  assert.ok(prompt.body.endsWith('...(truncated)'))
-  assert.deepEqual(new Set(prompt.allowedMissingInfo), new Set(Object.keys(MISSING_INFO_MESSAGES)))
-  assert.deepEqual(JSON.parse(requests[3].body), { labels: ['A-runner'] })
-  assert.deepEqual(JSON.parse(requests[4].body), {
-    body: [
-      '### 可能相关的 Issue / PR\n- #9',
-      '### 补充信息建议\n- ' + MISSING_INFO_MESSAGES['minimal-repro'],
-      '<sub>由轻量分拣助手自动生成，仅供参考。</sub>'
-    ].join('\n\n')
-  })
+test('default triage never calls inference or writes labels and ignores the contribution template link', async () => {
+  const body = '### Taro 版本\nv4\n### 复现步骤\n1. 打开页面\n### 复现链接\n_No response_\n### 开源贡献\n- [ ] [贡献指南](https://github.com/NervJS/taro/blob/main/CONTRIBUTING.md)'
+  for (const options of [{}, { ...ai, TRIAGE_AI_ENABLED: 'false' }, { TRIAGE_MODEL: 'legacy', TRIAGE_ENDPOINT: modelUrl }]) {
+    const { run, requests, posted } = scenario({ issue: { body } })
+    await run(options)
+    assert.deepEqual(requests.map(r => [r.method, r.url.split('?')[0]]), [
+      ['GET', issueUrl], ['GET', searchUrl], ['GET', commentsUrl], ['POST', commentsUrl]
+    ])
+    assert.equal(new URL(requests[1].url).searchParams.get('q'), 'repo:NervJS/taro rn build')
+    assert.match(posted(), /最小复现/)
+    assert.match(posted(), /完整 Taro 版本/)
+    assert.match(posted(), /#9\n- #11/)
+    assert.doesNotMatch(posted(), /https:|@|injected|#42|#10|#12|操作步骤/)
+  }
 })
 
-test('main skips invalid or unavailable model responses without retrying or writing', async t => {
+test('one optional title-only rerank uses a distinct credential and cannot change the candidate set', async () => {
+  const { run, requests, posted } = scenario({ model: () => completion('{"related":[11,9]}') })
+  await run(ai)
+  const calls = requests.filter(r => r.url === modelUrl)
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].auth, 'Bearer independent')
+  assert.ok(requests.every(r => r.redirect === 'error' && (r.url === modelUrl || r.auth === 'Bearer test-token')))
+  assert.doesNotMatch(calls[0].body, /private|test-token|unrelated|injected|evil/)
+  assert.match(posted(), /#11\n- #9/)
+  assert.match(posted(), /最小复现/)
+})
+
+test('misconfiguration never sends a credential or disables the rule plan', async t => {
+  t.mock.method(console, 'warn', () => {})
+  for (const override of [
+    { TRIAGE_MODEL: '' }, { TRIAGE_MODEL_TOKEN: '' }, { TRIAGE_MODEL_TOKEN: ' test-token ' }, { TRIAGE_ALLOWED_HOSTS: '' },
+    ...['', 'bad', 'http://example.invalid', 'https://example.invalid@other.invalid', 'https://example.invalid.evil',
+      modelUrl + '?query', modelUrl + '#frag', 'https://example.invalid:4000'].map(TRIAGE_ENDPOINT => ({ TRIAGE_ENDPOINT })),
+    { TRIAGE_ENDPOINT: 'https://models.github.ai/inference/chat/completions', TRIAGE_ALLOWED_HOSTS: 'models.github.ai' }
+  ]) {
+    const { run, requests, posted } = scenario()
+    await run({ ...ai, ...override })
+    assert.ok(requests.every(r => r.url.startsWith('https://api.github.com/')))
+    assert.match(posted(), /#9\n- #11/)
+  }
+})
+
+test('invalid responses, timeouts and rate limits preserve the deterministic comment without retries', async t => {
   const warn = t.mock.method(console, 'warn', () => {})
-  const invalidResponses = [
-    () => completion('{"labels":["A-cli"],'),
-    () => new Response('not JSON'),
-    () => completion({ labels: ['A-cli'] }),
-    () => completion('null'),
-    () => completion('[]'),
-    () => Response.json({ choices: [] }),
-    () => Response.json({ choices: { 0: { message: { content: '{"labels":["A-cli"]}' } } } }),
-    () => new Response('unavailable', { status: 429 }),
-    () => { throw new DOMException('Timeout', 'TimeoutError') },
+  const invalid = [
+    () => completion('{"related":'), () => new Response('not JSON'), () => completion({ related: [11, 9] }),
+    () => completion('null'), () => completion('[]'), () => Response.json({ choices: [] }),
+    () => completion(JSON.stringify({ related: [11, 9], unknown: attack, missingInfo: [attack] })),
+    () => completion(JSON.stringify({ related: [{ number: 11, reason: attack }, 9] })),
+    () => completion('{"related":[11,11]}'), () => completion('{"related":[11,10]}'),
+    () => new Response('unavailable', { status: 429 }), () => { throw new DOMException('Timeout', 'TimeoutError') },
     () => { throw new Error('network error with untrusted content') }
   ]
-  for (const model of invalidResponses) {
-    const { run, requests } = scenario(model)
-    await run()
-    assert.deepEqual(requests.map(r => r.url.split('?')[0]), [issueUrl, searchUrl, modelUrl])
+  for (const model of invalid) {
+    const { run, requests, posted } = scenario({ model })
+    await run(ai)
+    assert.equal(requests.filter(r => r.url === modelUrl).length, 1)
+    assert.match(posted(), /#9\n- #11/)
+    assert.doesNotMatch(posted(), /https:|@|injected|#10/)
   }
-  assert.equal(warn.mock.callCount(), invalidResponses.length)
-  assert.doesNotMatch(JSON.stringify(warn.mock.calls.map(call => call.arguments)), /untrusted|test-token|not JSON/)
+  assert.equal(warn.mock.callCount(), invalid.length)
+  assert.doesNotMatch(JSON.stringify(warn.mock.calls.map(call => call.arguments)), /untrusted|test-token|not JSON|independent/)
 })
 
-test('main makes no writes when the model supplies no usable fields', async () => {
-  const { run, requests } = scenario(() => completion('{"labels":["bug"],"related":[42],"missingInfo":"free text"}'))
-  await run()
-  assert.equal(requests.length, 3)
+test('repeated events recognize only the bot marker across pages and update changed results in place', async () => {
+  const original = scenario()
+  await original.run()
+  const row = { id: 75, user: bot, body: original.posted() }
+  const spoof = { ...row, user: { login: 'reporter', type: 'User' } }
+  const duplicate = scenario({ comments: page => page === 1 ? Array(100).fill(spoof) : [row] })
+  await duplicate.run(ai)
+  assert.ok(duplicate.requests.every(r => r.method === 'GET'))
+  assert.match(duplicate.requests.at(-1)!.url, /page=2$/)
+  const fresh = scenario({ comments: () => [spoof] })
+  await fresh.run()
+  assert.equal(fresh.requests.at(-1)?.method, 'POST')
+  const changed = scenario({ comments: () => [row], issue: { labels: ['enhancement'] } })
+  await changed.run()
+  assert.equal(changed.requests.at(-1)?.method, 'PATCH')
+  assert.equal(changed.requests.at(-1)?.url, patchUrl)
+  assert.doesNotMatch(changed.posted(), /补充信息/)
 })
 
-test('GitHub read and publication failures remain visible and stop further writes', async () => {
-  for (const url of [issueUrl, issueUrl + '/labels', issueUrl + '/comments']) {
-    const { run, requests } = scenario(() => completion('{"labels":["A-cli"],"related":[9]}'), url)
-    await assert.rejects(run(), { message: 'GitHub API ' + new URL(url).pathname + ' failed: 403' })
-    assert.equal(requests.at(-1)?.url.split('?')[0], url)
+test('dry run, no matches, one match, closed reports and pull requests avoid inference', async () => {
+  const preview = scenario()
+  const result = await preview.run({ ...ai, TRIAGE_DRY_RUN: 'true' })
+  assert.deepEqual(result?.related, [9, 11])
+  assert.ok(preview.requests.every(r => r.method === 'GET'))
+  for (const issue of [{ labels: ['enhancement'] }, { state: 'closed' }, { pull_request: {} }]) {
+    const { run, requests } = scenario({ issue, candidates: [] })
+    await run(ai)
+    assert.ok(requests.every(r => r.method === 'GET'))
   }
+  const one = scenario({ candidates: [items[1]] })
+  await one.run(ai)
+  assert.match(one.posted(), /#9/)
+  assert.ok(!one.requests.some(r => r.url === modelUrl))
 })
 
-test('search failures only disable related suggestions', async t => {
-  const warn = t.mock.method(console, 'warn', () => {})
-  const { run, requests } = scenario(() => completion('{"labels":["A-cli"],"related":[9],"missingInfo":["minimal-repro"]}'), searchUrl)
-  await run()
-  assert.equal(warn.mock.callCount(), 1)
-  assert.deepEqual(JSON.parse(JSON.parse(requests[2].body).messages[1].content).candidates, [])
-  assert.equal(requests[3].url, issueUrl + '/labels')
-  assert.match(requests[4].body, /最小复现/)
-  assert.doesNotMatch(requests[4].body, /#9/)
-})
-
-test('only GitHub Models may receive the repository token and redirects are disabled', async t => {
+test('search outages preserve prompts and never overwrite existing suggestions', async t => {
   t.mock.method(console, 'warn', () => {})
-  for (const endpoint of ['http://models.github.ai/', 'https://models.github.ai.example.org/', 'https://models.github.ai@other.example.org/', modelUrl + '?other', 'bad']) {
-    const { run, requests } = scenario(() => completion('{}'))
-    await assert.rejects(run({ TRIAGE_ENDPOINT: endpoint }), /endpoint/i)
-    assert.equal(requests.length, 0)
-  }
-  const url = 'https://example.org/inference'
-  for (const [endpoint, token] of [['http://example.org', 'separate'], [url, env.GITHUB_TOKEN]]) {
-    const blocked = scenario(() => completion('{}'))
-    await assert.rejects(blocked.run({ TRIAGE_ENDPOINT: endpoint, TRIAGE_MODEL_TOKEN: token }), /endpoint/i)
-    assert.equal(blocked.requests.length, 0)
-  }
-  const other = scenario(() => completion('{}'))
-  await other.run({ TRIAGE_ENDPOINT: url, TRIAGE_MODEL_TOKEN: 'separate' })
-  assert.equal(other.requests.at(-1)?.url, url)
-  assert.equal(other.requests.at(-1)?.auth, 'Bearer separate')
-  assert.ok(other.requests.every(r => r.redirect === 'error'))
-  const github = scenario(() => completion('{}'))
-  await github.run()
-  assert.equal(github.requests[2].auth, 'Bearer test-token')
+  const first = scenario({ failAt: searchUrl })
+  await first.run(ai)
+  assert.match(first.posted(), /最小复现/)
+  assert.doesNotMatch(first.posted(), /#9/)
+  const retry = scenario({ failAt: searchUrl, comments: () => [{ user: bot, body: first.posted(), id: 75 }], issue: { body: '### 复现步骤\nopen' } })
+  await retry.run()
+  assert.ok(retry.requests.every(r => r.method === 'GET'))
 })
 
-test('missing fields require an existing bug label and are checked against the full report', async () => {
-  for (const issue of [
-    { labels: ['enhancement'] },
-    { body: 'x'.repeat(4000) + '\n### Taro 版本\n\nv4\n### 复现链接\nhttps://github.com/example/demo' }
-  ]) {
-    const { run, requests } = scenario(() => completion('{"missingInfo":["taro-version","minimal-repro"]}'), '', issue)
-    await run()
-    assert.equal(requests.length, 3)
+test('GitHub failures and incomplete comment scans stop publication', async () => {
+  for (const failAt of [issueUrl, commentsUrl, patchUrl]) {
+    const { run, requests } = scenario({ failAt, comments: () => [{ id: 75, body: '<!-- taro-issue-triage:v1:old -->', user: bot }] })
+    await assert.rejects(run(), { message: 'GitHub API ' + new URL(failAt).pathname + ' failed: 403' })
+    assert.equal(requests.at(-1)?.url.split('?')[0], failAt)
   }
+  for (const comments of [() => ({}), () => Array(100).fill({})]) {
+    const { run, requests } = scenario({ comments })
+    await assert.rejects(run(), /comment/)
+    assert.ok(requests.every(r => r.method === 'GET'))
+  }
+  const invalid = scenario()
+  await assert.rejects(invalid.run({ GITHUB_REPOSITORY: 'org/../other' }))
+  assert.equal(invalid.requests.length, 0)
 })

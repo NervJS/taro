@@ -29,14 +29,14 @@ If the host cannot run the catalog, use these starting points.
 | Task | Role or skill | Local reports |
 | --- | --- | --- |
 | build | [Build diagnosis](roles/compiler-expert.md) | diagnose, artifacts, platforms |
-| issue | [Triage](roles/issue-triage.md), [reproduction](skills/taro-issue-reproduction/SKILL.md) | issue, repro, diagnose |
-| review | [Review](roles/regression-reviewer.md), [regression tests](skills/taro-regression-test/SKILL.md) | review, evidence, tests, impact |
+| issue | [Triage](roles/issue-triage.md), [reproduction](skills/taro-issue-reproduction/SKILL.md) | issue, repro, diagnose, issue-plan, triage-metrics |
+| review | [Review](roles/regression-reviewer.md), [regression tests](skills/taro-regression-test/SKILL.md) | review, evidence, tests, impact, pr-plan |
 | compiler | [Build diagnosis](roles/compiler-expert.md), [runner comparison](skills/taro-runner-compatibility/SKILL.md) | artifacts, platforms, runners |
 | rspack | [Rspack validation](skills/taro-rspack-validation/SKILL.md) | artifacts, diagnose |
 | api | [Platform API audit](skills/taro-platform-api-audit/SKILL.md) | api, api-audit |
 | history | [Defect hotspots](skills/taro-defect-hotspots/SKILL.md) | history |
 | performance | [Measurements](skills/taro-performance/SKILL.md) | performance, budgets |
-| release | [Release notes](roles/release-notes.md) | release, migration |
+| release | [Release notes](roles/release-notes.md) | release, migration, release-draft |
 
 For longer tasks, use [local checkpoints](maintenance/docs/sessions.md) for
 handoffs and recovery. The [incremental report](maintenance/docs/sessions.md#incremental-context)
