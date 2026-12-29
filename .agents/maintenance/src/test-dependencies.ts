@@ -2,7 +2,7 @@ import { posix } from 'node:path'
 
 import { testFile } from './benchmark.ts'
 import { outputImports } from './test-consumers.ts'
-import { directImports, owner, sourceGroup } from './test-ranking.ts'
+import { directImports, owner, runtimeLine, sourceGroup } from './test-ranking.ts'
 
 export const importPattern = "(from|require|import)[[:space:](]*['\"`]\\."
 
@@ -283,7 +283,7 @@ export function dependencyEvidence (lines, sources, tracked, grep) {
   if (!lines || !packages.size) return { paths: results, shared, titled, members, named, constructors: [], helperTests: () => new Set(), optionTest: () => undefined }
   const modules = [...tracked].filter(path => packages.has(owner(path)) &&
     /\.[cm]?[jt]sx?$/.test(path) && !path.endsWith('.d.ts') && !testFile.test(path))
-  const runtime = lines => lines.split('\n').filter(line => !/\0\s*(?:[/]|[*]|(?:import|export)\s+type\s)/.test(line)).join('\n')
+  const runtime = lines => lines.split('\n').filter(line => runtimeLine(splitLine(line)[1])).join('\n')
   const edges = directImports(runtime(lines), modules)
   const compiled = compiledEntries(lines, modules, edges)
   const { routes: initial, clients } = directClients(edges, targets)

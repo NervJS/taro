@@ -145,8 +145,9 @@ base=$(git merge-base HEAD origin/main) && {
 
 The plan lists each matching instruction once with its paths and a suggested
 check. `packageSuites` suggests commands for selected packages. Changes to
-`miniPlugin.ts` or the shared watch helper also suggest the Webpack 5 and
-Rspack watch cases. A full Rspack suite covers its focused case. Check
+`miniPlugin.ts` suggest Webpack component path checks and the Rspack mini
+E2E suite. Check repeated watch edits separately. A full Rspack suite
+covers its focused case. Check
 [build prerequisites](../ARTIFACTS.md) before running a suite.
 Review `unmatched` files manually and trace shared callers before
 deciding coverage. The planner never runs a suggested command. Reuse earlier

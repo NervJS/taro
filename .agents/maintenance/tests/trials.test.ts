@@ -14,38 +14,52 @@ function report (report, input) {
   return JSON.parse(result).result
 }
 
-const watch = replayCases.find(row => row.id === 'watch-assets')
-const payment = replayCases.find(row => row.id === 'payment-capability')
+const windows = replayCases.find(row => row.id === 'windows-component')
+const toast = replayCases.find(row => row.id === 'toast-layer')
 const mockFix = item => ({
   base: 'a'.repeat(40),
   revision: item.revision,
-  patchId: item.id === 'backport' ? watch.revision : item.revision,
-  existing: item === payment ? [] : item.test,
-  added: item === payment ? item.test : []
+  patchId: item.id === 'backport' ? windows.revision : item.revision,
+  existing: item === toast ? [] : item.test,
+  added: item === toast ? item.test : []
 })
 const registry = caseCheck({}, mockFix)
+// Include a synthetic API family in the mock holdout for paired skill tests.
+registry.cases.find(row => row.id === toast.id).split = 'holdout'
 const input = { seed: 'fixed', rounds: 4, split: 'holdout' }
 const variant = { name: 'taro-platform-api-audit', baseline: 'old instructions', candidate: 'new instructions' }
 const settings = { host: 'local', model: 'same', tools: ['read', 'search'], budget: 4096, settings: 'fixed' }
 const material = { kind: 'material', source: 'sample', text: '支付\n' }
 
 test('case admission rejects malformed, ambiguous and unrelated labels', () => {
-  const draft = { ...watch, id: 'copy' }
+  const draft = { ...windows, id: 'copy' }
   for (const change of [{ cause: null }, { cause: 4 }, { causes: ['one', ' ONE ', 'two'] },
-    { source: watch.test }, { test: [] }, { symptom: '' }, { revision: 'HEAD' }]) {
+    { source: windows.test }, { test: [] }, { symptom: '' }, { revision: 'HEAD' }]) {
     assert.throws(() => caseCheck({ drafts: [{ ...draft, ...change }] }, mockFix))
   }
-  assert.throws(() => caseCheck({ drafts: [{ ...draft, test: payment.test }] }), /outside the fix|unavailable/)
+  assert.throws(() => caseCheck({ drafts: [{ ...draft, test: toast.test }] }), /outside the fix|unavailable/)
 })
 
 test('stable patches keep both origins and new cases cannot move existing families', () => {
-  const backport = { ...watch, id: 'backport', revision: 'd'.repeat(40) }
-  const another = { ...watch, id: 'related', revision: 'e'.repeat(40) }
+  const backport = { ...windows, id: 'backport', revision: 'd'.repeat(40) }
+  const another = { ...windows, id: 'related', revision: 'e'.repeat(40) }
   const { cases } = caseCheck({ drafts: [backport, another] }, mockFix)
   assert.equal(cases.length, registry.cases.length + 1)
-  assert.deepEqual(cases[0].origins.map(row => row.revision), [watch.revision, backport.revision])
-  assert.equal(cases[0].family, cases.at(-1).family)
-  assert.deepEqual(cases.slice(0, -1).map(row => row.split), registry.cases.map(row => row.split))
+  assert.deepEqual(cases.find(row => row.id === windows.id).origins.map(row => row.revision), [windows.revision, backport.revision])
+  assert.equal(cases.find(row => row.id === windows.id).family, cases.at(-1).family)
+  assert.deepEqual(cases.slice(0, -1).map(row => row.split), caseCheck({}, mockFix).cases.map(row => row.split))
+})
+
+test('missing history during patch inspection blocks fixed trials without hiding validation failures', () => {
+  const registry = caseCheck({}, item => {
+    if (item === windows) throw Object.assign(new Error('missing blob'), { status: 128, stderr: 'fatal: unable to read abc123' })
+    return mockFix(item)
+  })
+  assert.deepEqual(registry.unavailable, [windows.id])
+  assert.throws(() => trialPlan(input, registry), /Incomplete history/)
+  assert.throws(() => caseCheck({}, () => { throw new Error('invalid patch') }), /invalid patch/)
+  const fatal = Object.assign(new Error('bad repository'), { status: 128, stderr: 'fatal: not a git repository' })
+  assert.throws(() => caseCheck({}, () => { throw fatal }), /bad repository/)
 })
 
 test('local Git classifies pre-existing and newly added tests without exposing answers to participants', () => {
@@ -54,15 +68,25 @@ test('local Git classifies pre-existing and newly added tests without exposing a
     assert.ok(entry.existing.length || entry.added.length)
     assert.match(entry.patchId, /^[a-f0-9]{40,64}$/)
   }
+  const shallow = execFileSync('git', ['rev-parse', '--is-shallow-repository'], { cwd: root, encoding: 'utf8' }).trim()
+  const partial = execFileSync('git', ['config', '--local', '--name-only', '--list'], { cwd: root, encoding: 'utf8' })
+    .split('\n').some(key => key.endsWith('.promisor') || key === 'extensions.partialclone')
+  if (shallow === 'false' && !partial) assert.deepEqual(unavailable, [])
   if (unavailable.length) {
     assert.throws(() => trialPlan(input, { cases, unavailable }))
     return
   }
-  assert.deepEqual(cases.find(row => row.id === watch.id).existing, watch.test)
-  assert.deepEqual(cases.find(row => row.id === payment.id).added, payment.test)
+  for (const entry of cases) {
+    execFileSync('git', ['merge-base', '--is-ancestor', entry.origins[0].revision, 'HEAD'], { cwd: root })
+  }
+  assert.deepEqual(cases.find(row => row.id === windows.id).added, windows.test)
+  assert.deepEqual(cases.find(row => row.id === toast.id).existing, toast.test)
+  const dev = report('trial-plan', { ...input, split: 'development' })
+  assert.ok(dev.questions.length && dev.schedule.length === input.rounds * dev.questions.length)
   const plan = report('trial-plan', input)
-  assert.ok(!JSON.stringify(plan).includes(watch.source[0]))
-  assert.ok(!JSON.stringify(plan).includes(watch.revision))
+  assert.ok(plan.questions.length && plan.schedule.length === input.rounds * plan.questions.length)
+  assert.ok(!JSON.stringify(plan).includes(windows.source[0]))
+  assert.ok(!JSON.stringify(plan).includes(windows.revision))
   const review = report('trial-review', { ...input, suite: plan.suite, variant, pairs: [] })
   assert.ok(review.pending.includes('incomplete-pairs'))
   assert.ok(review.rows.every(row => row.status === 'missing'))
@@ -70,22 +94,22 @@ test('local Git classifies pre-existing and newly added tests without exposing a
 
 test('blind checks reveal coordinates but no prompt, answer or path', () => {
   const materials = [
-    'private\n' + watch.revision.slice(0, 7),
-    watch.test[0].replaceAll('/', '\\'),
-    watch.causes[watch.cause - 1].split(' ').slice(0, 4).join(' '),
-    JSON.stringify({ cause: watch.cause })
+    'private\n' + windows.revision.slice(0, 7),
+    windows.test[0].replaceAll('/', '\\'),
+    windows.causes[windows.cause - 1].split(' ').slice(0, 4).join(' '),
+    JSON.stringify({ cause: windows.cause })
   ]
-  const out = blindCheck({ id: watch.id, materials })
+  const out = blindCheck({ id: windows.id, materials })
   assert.deepEqual(out.findings.map(row => row.kind), ['fix-revision', 'answer-path', 'answer-excerpt', 'answer-index'])
   assert.equal(out.findings[0].line, 2)
   for (const text of [...materials, 'private']) assert.ok(!JSON.stringify(out).includes(text))
-  assert.ok(blindCheck({ id: watch.id, materials: [watch.symptom] }).clean)
-  assert.ok(!blindCheck({ id: watch.id, materials: [materials[2].replace(' ', '\n')] }).clean)
+  assert.ok(blindCheck({ id: windows.id, materials: [windows.symptom] }).clean)
+  assert.ok(!blindCheck({ id: windows.id, materials: [materials[2].replace(' ', '\n')] }).clean)
 })
 
 test('record actual brief bytes including repeats, locate the first different material or permission', () => {
   const text = execFileSync(process.execPath, ['.agents/maintenance/src/report.ts', 'brief', '-'], {
-    cwd: root, encoding: 'utf8', input: JSON.stringify({ task: 'compiler', files: watch.source, maxBytes: 4000 })
+    cwd: root, encoding: 'utf8', input: JSON.stringify({ task: 'compiler', files: windows.source, maxBytes: 4000 })
   })
   const reads = [{ kind: 'material', source: 'brief', text }, material, material]
   const trace = readTrace({ reads })
@@ -124,7 +148,7 @@ function fixture (split = 'holdout') {
     const run = arm => ({
       ...settings,
       status: 'answered',
-      reads: item === payment ? [...reads, { kind: 'skill', source: variant.name, text: variant[arm] }] : [...reads],
+      reads: item === toast ? [...reads, { kind: 'skill', source: variant.name, text: variant[arm] }] : [...reads],
       answer: { ...answer }
     })
     return { ...entry, baseline: run('baseline'), candidate: run('candidate') }
@@ -135,11 +159,11 @@ function fixture (split = 'holdout') {
 
 test('acceptance separates diagnosis, test availability, regression, trigger and read cost', () => {
   const { pairs, review } = fixture()
-  const pay = pairs.find(row => row.id === payment.id)
-  delete pay.candidate.answer.test
-  const watchPair = pairs.find(row => row.id === watch.id)
-  watchPair.candidate.answer.cause = 1
-  watchPair.candidate.reads.push({ kind: 'skill', source: variant.name, text: variant.candidate })
+  const toastRun = pairs.find(row => row.id === toast.id)
+  delete toastRun.candidate.answer.test
+  const windowsPair = pairs.find(row => row.id === windows.id)
+  windowsPair.candidate.answer.cause = 1
+  windowsPair.candidate.reads.push({ kind: 'skill', source: variant.name, text: variant.candidate })
   const result = review()
   assert.equal(result.regressions, 1)
   assert.equal(result.groups.api.delta, 0)
@@ -180,9 +204,9 @@ test('failed, contaminated, skipped and missing rounds stay visible and never co
 
 test('changed permissions, guide substitutions and partial pairs cannot pass review', () => {
   const { pairs, review } = fixture()
-  const paymentPair = pairs.find(row => row.id === payment.id)
-  paymentPair.candidate.reads.at(-1).text = variant.baseline
-  const other = pairs.filter(row => row.id !== payment.id)
+  const toastPair = pairs.find(row => row.id === toast.id)
+  toastPair.candidate.reads.at(-1).text = variant.baseline
+  const other = pairs.filter(row => row.id !== toast.id)
   other[0].candidate.tools = []
   other[1].candidate.reads[0] = { ...material, kind: 'prompt' }
   other[2].baseline.status = 'failed'

@@ -126,7 +126,7 @@ export function runnerMatrix ({ baseline, candidate }: any) {
       const right = pair.candidate.find(run => run.runner === runner)
       if (left && right && left.module !== right.module && ((left.module && right.module) || (left.status === 'Verified' && right.status === 'Verified'))) {
         changes.push({ runner, kind: 'different-module' })
-        continue
+        if (left.status === 'Verified' && right.status === 'Verified') continue
       }
       const a = left?.status ?? 'Open'
       const b = right?.status ?? 'Open'

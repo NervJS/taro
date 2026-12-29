@@ -677,3 +677,36 @@ test('export references distinguish exact cases and local bundle calls from pres
   annotateExportChecks(ranked, () => lines.flatMap((list, i) => list.map(code => sha + ':' + paths[i] + '\0' + code)).join('\n'))
   assert.deepEqual(ranked.map(row => row.reasons[1]), ['export-case', 'bundle-call', undefined, undefined, undefined])
 })
+
+test('only runtime imports compete for the first focused slot', () => {
+  const noise = testPath('aaa')
+  const actual = testPath('zzz')
+  const lines = [
+    "// import { read } from '../src/storage'",
+    "/* require('../src/storage') */",
+    "const text = \"import { read } from '../src/storage'\"",
+    "const fixture = `require('../src/storage')`",
+    "const a = 1 // require('../src/storage')",
+    "import type { Read } from '../src/storage'",
+    "import { type Read, type Key as K } from '../src/storage'",
+    "export { type Read } from '../src/storage'"
+  ].map(code => noise + '\0' + code)
+  lines.push(actual + "\0import { type Read, read } from '../src/storage'")
+  const imports = directImports(lines.join('\n'), files)
+  assert.deepEqual([...imports.keys()], [actual])
+  const ranked = rankRecommendations(files, [noise, actual], imports, [])
+  assert.equal(firstPass(files, ranked)[0].path, actual)
+})
+
+test('a helper must import a value before it contributes indirect evidence', () => {
+  const via = 'packages/app/tests/wrapper.ts'
+  const client = testPath('consumer')
+  const lines = client + "\0import { read } from './wrapper'"
+  const trace = bindings => {
+    const route = via + '\0import { ' + bindings + " } from '../src/storage'"
+    const grep = paths => paths.includes(via) ? route : ''
+    return dependencyEvidence(lines, [files[1]], new Set([via, files[1], client]), grep).paths
+  }
+  assert.equal(trace('type Read').size, 0)
+  assert.deepEqual(trace('type Read, read').get(client), [[via, files[1]]])
+})

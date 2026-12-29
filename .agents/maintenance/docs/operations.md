@@ -37,7 +37,13 @@ JSON line for transport.
 
 - `recovery` takes `current` file hashes and ordered `checks`. Give each
   check an `id`, previous `inputs` hash map, `passed` boolean and earlier
-  check IDs in `requires`. Run the independent invalid checks in `resume` first.
+  check IDs in `requires`. When a check runs, save each prerequisite's
+  current `binding` in its `dependencies` map keyed by check ID. Run the
+  unblocked checks in `resume` first and recompute after each batch.
+  Missing or changed bindings appear in `stale`. Update saved bindings
+  only after actually rerunning that downstream check. For builds whose
+  output can vary with identical inputs, supply a fresh `attempt` ID on
+  every run to invalidate prior dependents.
 - `acceptance` takes a patch digest, `assertion`, `control`, distinct `editor`
   and `verifier` IDs, `passed` and `controlPassed`. Use the field `patch` for
   the digest. Save a valid `binding` and pass it as `previous` to recheck the
@@ -144,8 +150,8 @@ to collect real durations for [file budgets](improvement.md#test-selection).
 `native-trace` accepts `{"apis":["getNetworkType","getRenderer","lanDebug","login","confirm","getStorage","getStorageSync","requestPayment","arrayBufferToBase64","showToast"]}`.
 Inspect the returned lines on Weapp, Alipay, Harmony and RN. Unlisted APIs
 remain untraced. Use `api` to inspect conflicting support tags and the
-declaration locations. Run the H5 stub and simulated cancellation checks with
-`pnpm --filter @tarojs/taro-h5 run test --runInBand --runTestsByPath __tests__/base/unsupported.test.ts`.
+declaration locations. The H5 payment stub has no dedicated cancellation
+test in this checkout. Record that gap separately from general H5 results.
 
 `device-evidence` takes `expected` strings for `version`, `target`,
 `baseLibrary`, `build` and `api`. Each item in `observations` repeats them
@@ -172,9 +178,6 @@ identity. A changed override prevents a like-for-like comparison.
   # and `observed` without origin. The hash fixture uses the root base.
 - `lifecycle` takes `react` and `vue3` event arrays. Record the fixture actions
   `mount`, `unmount`, `mount`, `hot-update` in observed order.
-- `app-upgrade` compares two pnpm lockfile strings in `baseline` and
-  `candidate`. Set `importer` for a workspace app. Supply resolved versions.
-  The skill catalog comes from this checkout.
 
 For a [minimal reproduction](repro.md), review the preview and export with
 `repro.ts --export`. The isolated build uses the same allowlisted sources and
@@ -218,9 +221,7 @@ evaluations and unknown target outcomes stay visible.
   to measure bytes and repeated content. Missing measurements stay null.
 - `phase-times` takes a redacted `log` with one sample ID, phase and seconds
   per line. Use install, build, test or wait once per sample.
-- `freshness` lists newly covered files outside explicit anchors in
-  `discovered` and hashes nested resources with the guide.
-- For an offline audit of a locally packed archive, run
+- For a separate archive that includes a `package/skills/index.json` catalog, run
   `node .agents/maintenance/src/package-audit.ts < taro.tgz`. It reads skill
   resources via system tar to stdout, checks links and ranges, and applies
   a 64 KiB limit per resource. No registry access is needed.

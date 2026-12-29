@@ -1,18 +1,23 @@
 # Trace a Taro project graph
 
 Use a local [project graph](../../../packages/project-graph/src/schema.ts) exported
-with `--json` (schema 2.0.0). The [fixture example](../../skills/taro-issue-reproduction/SKILL.md#trace-a-page-or-component)
-shows how to prepare a disposable app. The graph CLI writes a cache in the
-app. The report only reads JSON and never opens project paths or runs app code.
-
-With the fixture still present, run from the Taro root in a shell that
-supports pipelines. The following queries use the React common-style app.
+with `--json` (schema 2.0.0). Build the CLI as described in the
+[fixture guide](../../skills/taro-issue-reproduction/references/project-graph.md).
+Run this complete example from the Taro root. The CLI writes a cache inside
+the temporary app. The report only reads JSON.
 
 ```sh
-node packages/project-graph/dist/cli.js --root="${fixture:?Set fixture to the disposable app root}" --json |
+(
+  set -e
+  fixture=$(mktemp -d)
+  trap 'rm -rf "$fixture"' EXIT
+  cp -R tests/__tests__/fixtures/common-style/src "$fixture/"
+  echo '{"dependencies":{"@tarojs/plugin-framework-react":"*","react":"*"}}' > "$fixture/package.json"
+  node packages/project-graph/dist/cli.js --root="$fixture" --json > "$fixture/graph.json"
   node -e 'const graph = JSON.parse(require("node:fs").readFileSync(0, "utf8"))
-    console.log(JSON.stringify({ graph, component: "Title", limit: 10 }))' |
-  node .agents/maintenance/src/report.ts graph -
+    console.log(JSON.stringify({ graph, component: "Title", limit: 10 }))' < "$fixture/graph.json" |
+    node .agents/maintenance/src/report.ts graph -
+)
 ```
 
 Expect references from both the index and about pages. Replace

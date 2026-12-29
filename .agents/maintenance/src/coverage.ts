@@ -9,7 +9,7 @@ import { consumerSuites, downstreamPlan, validationPlan } from './instructions.t
 import { nativeTrace } from './native-trace.ts'
 import { platformReport } from './platform.ts'
 import { testBudget } from './selection.ts'
-import { failures } from './source.ts'
+import { failures, trackedSources } from './source.ts'
 import { defaultTestLimit, firstPass } from './test-ranking.ts'
 
 const required = row => row.reasons.some(reason => ['failed-suite', 'changed-test', 'changed-page'].includes(reason))
@@ -100,7 +100,7 @@ export function selectTests ({ files, failure, project, limit = defaultTestLimit
     if (!reasons.includes(reason)) reasons.push(reason)
     return checks.get(key)
   }
-  for (const { testFile } of frames) if (testFile) add('file', testFile, 'failed-suite')
+  for (const file of failed?.failedFiles ?? []) add('file', file, 'failed-suite')
   for (const path of files) if (testFile.test(path)) add('file', path, 'changed-test')
   for (const { path, reasons, via, references, calls } of history.recommendations as any[]) {
     for (const reason of reasons) {
@@ -142,6 +142,7 @@ export function selectTests ({ files, failure, project, limit = defaultTestLimit
 }
 
 export function apiKnowledge ({ apis, targets = ['h5', 'weapp'] }: any) {
+  const tracked = trackedSources()
   const { profiles } = platformReport()
   assert.ok(Array.isArray(targets) && targets.length && new Set(targets).size === targets.length &&
     targets.every(name => profiles.some(profile => profile.target === name)), 'Unknown or repeated platform')
@@ -190,7 +191,7 @@ export function apiKnowledge ({ apis, targets = ['h5', 'weapp'] }: any) {
           return true
         }),
         replayIds: related.map(item => item.id),
-        tests: [...new Set(related.flatMap(item => item.test))],
+        tests: [...new Set(related.flatMap(item => item.test).filter(file => tracked.has(file)))],
         next
       })
     }

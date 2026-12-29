@@ -8,10 +8,11 @@ import { missingPlugins } from '../../skills/taro-runner-compatibility/scripts/v
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const glob = createRequire(new URL('../../../packages/project-graph/package.json', import.meta.url))('fast-glob')
 
-function hostTarget () {
-  const host = process.platform + '-' + process.arch
-  if (process.platform === 'linux') return host + ((process.report.getReport() as any).header.glibcVersionRuntime ? '-gnu' : '-musl')
-  return process.platform === 'win32' ? host + '-msvc' : host
+export function hostTarget (platform = process.platform, arch = process.arch) {
+  const host = platform + '-' + arch
+  if (host === 'linux-arm') return 'linux-arm-gnueabihf'
+  if (platform === 'linux') return host + ((process.report.getReport() as any).header.glibcVersionRuntime ? '-gnu' : '-musl')
+  return platform === 'win32' ? host + '-msvc' : host
 }
 
 // Check local outputs without importing JS, loading native code or running builds.

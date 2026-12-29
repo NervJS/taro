@@ -116,24 +116,3 @@ sessions. Validate actual changes with [regression evidence](../README.md#regres
 
 For completed workflows also check [session consistency](sessions.md#compare-hosts).
 A matching diagnosis alone cannot establish that a verifier checked the fix.
-
-## Application skills
-
-```sh
-printf '%s\n' '{"version":"4.3.3"}' | node .agents/maintenance/src/report.ts app-skills -
-printf '%s\n' '{"version":"4.3.3","name":"taro-app-runner"}' |
-  node .agents/maintenance/src/report.ts app-skills -
-```
-
-A package index (`packages/taro/skills/index.json`) maps application
-skills to supported version ranges. Supply the exact resolved Taro version.
-The first call lists matching descriptions and content IDs in this checkout.
-The second loads one compatible body. Unknown release lines and prereleases
-without an explicit match return no suggestions. Verify the installed
-package's actual API and compiler declarations even on the same release line.
-
-The [consumer instructions](../../../packages/taro/README.md) work directly
-from a package containing the index. Existing installations may predate it.
-The package includes no maintenance reports or automatic registration.
-Check both sides of a version boundary and inspect the local package archive
-when adding skills or changing a range.

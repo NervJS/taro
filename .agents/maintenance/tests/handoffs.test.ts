@@ -31,3 +31,20 @@ test('shared generated artifacts and entry files have a deterministic order', ()
   tasks[0].outputs = ['DIST/']
   assert.equal(conflicts({ tasks }).find(row => row.file === 'dist/x').matches[0].parent, 'dist')
 })
+
+test('rebuilding cannot revive stale downstream evidence', () => {
+  const build = { id: 'build', attempt: 'first', inputs: { src: a }, passed: true }
+  const current = { src: a, tests: b }
+  const binding = recovery({ checks: [build], current }).rows[0].binding
+  const suite = { id: 'suite', inputs: { tests: b }, requires: ['build'], dependencies: { build: binding }, passed: true }
+  const check = () => recovery({ checks: [build, suite], current })
+  assert.deepEqual(check().resume, [])
+  current.src = b
+  assert.deepEqual(check().resume, ['build'])
+  build.inputs.src = b
+  assert.deepEqual(check().resume, ['suite'])
+  suite.dependencies.build = check().rows[0].binding
+  assert.deepEqual(check().resume, [])
+  build.attempt = 'next'
+  assert.deepEqual(check().resume, ['suite'])
+})

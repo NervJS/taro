@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
-import { readdirSync, readFileSync } from 'node:fs'
 import { test } from 'node:test'
 
 import { evaluate, questions, replayCases } from '../src/evaluation.ts'
@@ -68,15 +67,15 @@ test('replay preserves the legacy benchmark and withholds answer keys and fix re
 })
 
 test('related fixes offer only cases from the ranked local history', () => {
-  const { candidates, replayIds } = historyReport({ files: ['packages/taro-h5/src/api/payment/index.ts'] })
-  const found = candidates.some(item => item.revision.startsWith('a4ec777e7e'))
-  assert.deepEqual(replayIds, found ? ['payment-capability'] : [])
+  const { candidates, replayIds } = historyReport({ files: ['packages/taro-runtime/src/dom/element.ts'] })
+  const found = candidates.some(item => item.revision.startsWith('fd7b3569a1'))
+  assert.deepEqual(replayIds, found ? ['alipay-text'] : [])
   assert.deepEqual(historyReport({ files: ['does-not-exist.ts'] }).replayIds, [])
 })
 
 test('historical source windows use only the parent blob, even with a newer working file', t => {
-  const id = 'payment-capability'
-  const file = 'packages/taro-h5/src/api/payment/index.ts'
+  const id = 'alipay-text'
+  const file = 'packages/taro-runtime/src/dom/element.ts'
   for (const change of [{ file: 'packages/../secret.ts' }, { file: '.agents/maintenance/src/evaluation.ts' },
     { file: 'packages/file.ts:other.ts' }, { limit: 101 }, { start: 0 }, { base: 'HEAD' }]) {
     assert.throws(() => replaySource({ id, file, ...change }))
@@ -84,11 +83,12 @@ test('historical source windows use only the parent blob, even with a newer work
   const { unavailable, cases } = replay({ ids: [id] })
   if (unavailable.length) {
     assert.throws(() => replaySource({ id, file }), /unavailable/)
-    return t.skip('Local payment history unavailable')
+    return t.skip('Local element history unavailable')
   }
   const slice = report('replay-source', { id, file, start: 3, limit: 2 })
   assert.equal(slice.base, cases[0].base)
-  assert.match(slice.text, /temporarilyNotSupport\('requestPayment'\)/)
+  const parent = execFileSync('git', ['show', slice.base + ':' + file], { encoding: 'utf8' })
+  assert.equal(slice.text, parent.split('\n').slice(2, 4).join('\n'))
   assert.equal(slice.bytes, Buffer.byteLength(slice.text))
   assert.equal(slice.text.split('\n').length, 2)
 })

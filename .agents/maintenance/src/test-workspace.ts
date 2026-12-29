@@ -2,7 +2,7 @@ import { posix } from 'node:path'
 
 import { testFile } from './benchmark.ts'
 import { entryRoute } from './test-entrypoints.ts'
-import { directImports, owner } from './test-ranking.ts'
+import { directImports, owner, runtimeLine } from './test-ranking.ts'
 
 // All searches use the caller's index or historical tree. Do not load
 // manifests, package exports, test code or the current workspace graph.
@@ -14,7 +14,6 @@ function * records (lines, trim = true) {
 }
 
 const stem = path => path.replace(/\.[cm]?[jt]sx?$/, '')
-const runtimeLine = code => !/^(?:[/]|[*]|(?:import|export)\s+type\b)/.test(code)
 const literals = values => values.flatMap(value => ['-e', value])
 
 function subpaths (sources, tracked, grep) {
@@ -492,8 +491,8 @@ export function setupImports (sources, tests, grep, ranked) {
   for (const [file, code] of records(imports)) {
     const match = /^import\s+(?!type\b)(?:([^'"]+?)\s+from\s+)?['"]([@\w][\w./-]*)['"]/.exec(code)
     if (!match) continue
-    const [, bindings, ref] = match
-    if (bindings?.startsWith('{') && !bindings.slice(1, -1).split(',').some(part => /^(?!type\s)\w/.test(part.trim()))) continue
+    if (!runtimeLine(code)) continue
+    const ref = match[2]
     const key = owner(file) + ref
     const name = suiteName(file).toLowerCase()
     if (!mocks.has(key) && !(legacy.has(owner(file) + name) && ref.split('/').at(-1) === name)) continue

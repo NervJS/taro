@@ -32,12 +32,19 @@ export function privacy (input) {
 export function recovery ({ checks, current }: any) {
   assert.ok(Array.isArray(checks) && current && typeof current === 'object')
   const states = new Map()
-  for (const { id, inputs, requires = [], passed } of checks) {
+  for (const { id, inputs, requires = [], dependencies = {}, attempt, passed } of checks) {
     assert.ok(label(id) && !states.has(id) && Array.isArray(requires) && requires.every(key => states.has(key)))
     assert.ok(inputs && Object.keys(inputs).length && Object.values(inputs).every(digest) && typeof passed === 'boolean')
+    assert.ok(dependencies && typeof dependencies === 'object' && !Array.isArray(dependencies) && Object.values(dependencies).every(digest))
+    assert.ok(attempt === undefined || label(attempt))
     const blocked = requires.filter(key => !states.get(key).valid)
     const changed = Object.keys(inputs).filter(key => !Object.hasOwn(current, key) || current[key] !== inputs[key])
-    states.set(id, { id, valid: passed && !blocked.length && !changed.length, blocked, changed })
+    const stale = requires.filter(key => !Object.hasOwn(dependencies, key) || dependencies[key] !== states.get(key).binding)
+    const valid = passed && !blocked.length && !changed.length && !stale.length
+    const binding = valid ? contentId('recovery-v1', JSON.stringify([
+      id, attempt, Object.keys(inputs).sort().map(key => [key, inputs[key]]), requires.map(key => [key, dependencies[key]])
+    ])) : null
+    states.set(id, { id, valid, blocked, changed, stale, binding })
   }
   const rows = [...states.values()]
   return { rows, resume: rows.filter(row => !row.valid && !row.blocked.length).map(row => row.id) }

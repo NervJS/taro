@@ -243,3 +243,12 @@ test('multiple changed consumers of a utility can reveal a sibling callback suit
   assert.deepEqual([...result], [[entry, { reason: 'shared-callback', via: [storage, source] }]])
   assert.equal(fixture(entries, source, [storage]).get(entry).reason, 'callback-case')
 })
+
+test('named consumers call the local alias and resolve the original export', () => {
+  const result = fixture({
+    [entry]: "import { type Options, getLocation as locate } from '../src/api'\nlocate()",
+    [other]: "import { getLocation as locate } from '../src/api'\ngetLocation()"
+  })
+  assert.deepEqual(result.get(entry), { via: [client, source], reason: 'factory-call' })
+  assert.ok(!result.has(other))
+})

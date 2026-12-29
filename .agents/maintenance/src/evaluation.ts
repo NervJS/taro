@@ -59,9 +59,10 @@ const cases = [
   }
 ]
 
-// Preserve the original six-case benchmark for existing scorecards.
+// Only the legacy questions/scorecard retain the two unmerged runner examples.
+// Fixed trials and current recommendations require revisions in project history.
 export const replayCases = [
-  ...cases,
+  ...cases.filter(item => !['watch-assets', 'native-entry'].includes(item.id)),
   {
     id: 'alipay-text',
     issue: 19756,
@@ -101,15 +102,6 @@ export const replayCases = [
     source: ['packages/taro-h5/src/api/ui/interaction/toast.ts'],
     cause: 1,
     test: ['packages/taro-h5/__tests__/ui/interaction/toast.test.ts']
-  },
-  {
-    id: 'payment-capability',
-    symptom: 'H5 reports requestPayment as available, but a production call can report success without initiating payment.',
-    causes: ['The network retries a cancelled request', 'A stub is treated as an implemented API', 'The signature expires during rendering'],
-    revision: 'a4ec777e7e',
-    source: ['packages/taro-h5/src/api/payment/index.ts', 'packages/taro-platform-h5/build/definition-json/parser.ts', 'packages/taro-h5/src/utils/index.ts'],
-    cause: 2,
-    test: ['packages/taro-h5/__tests__/base/unsupported.test.ts', 'packages/babel-plugin-transform-taroapi/tests/import-only.spec.ts']
   }
 ]
 

@@ -10,7 +10,7 @@ const directory = '.github/instructions/'
 
 // Use content IDs so edits invalidate a caller's cached copy without any persistent state.
 export function contentId (key, body) {
-  return createHash('sha256').update(key + '\n' + body).digest('hex')
+  return createHash('sha256').update(key + '\n').update(body).digest('hex')
 }
 
 export function knownIds (seen) {
@@ -43,7 +43,7 @@ export function instructionSets () {
 }
 
 const checks = {
-  agents: 'node --test .agents/maintenance/*.test.mjs',
+  agents: 'node --test .agents/maintenance/tests/*.test.ts',
   cli: 'Check the changed command and the options received by the platform, including invalid input.',
   compiler: 'Run the affected runner suite. Compare the same fixture on a second runner for shared changes.',
   components: 'Check controlled updates, event payloads and remounts in the selected renderer.',
@@ -102,15 +102,14 @@ const suites = new Map([
 
 function suggestedSuites (files) {
   const commands = []
-  const sharedWatch = files.includes('packages/taro-runner-utils/src/bundler/miniPlugin.ts') ||
-    files.includes('tests/__tests__/utils/watch-chunk-pages.ts')
-  if (sharedWatch || files.includes('tests/__tests__/add-chunk-pages-watch.spec.ts')) {
-    commands.push('TS_NODE_PROJECT=tsconfig.test.json pnpm --filter @tarojs/tests test --ci --runInBand --runTestsByPath __tests__/add-chunk-pages-watch.spec.ts')
+  const sharedMini = files.includes('packages/taro-runner-utils/src/bundler/miniPlugin.ts')
+  if (sharedMini || files.includes('tests/__tests__/using-components-npm-path.spec.ts')) {
+    commands.push('TS_NODE_PROJECT=tsconfig.test.json pnpm --filter @tarojs/tests test --ci --runInBand --runTestsByPath __tests__/using-components-npm-path.spec.ts')
   }
   for (const [directory, command] of suites) {
     if (files.some(path => path.startsWith('packages/' + directory + '/'))) commands.push(command)
   }
-  if (sharedWatch && !commands.includes(suites.get('taro-rspack-runner'))) {
+  if (sharedMini && !commands.includes(suites.get('taro-rspack-runner'))) {
     commands.push(suites.get('taro-rspack-runner') + ' tests/mini-e2e.spec.ts')
   }
   return commands

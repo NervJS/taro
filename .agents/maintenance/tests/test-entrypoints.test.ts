@@ -177,3 +177,13 @@ test('crowded installer ties favor distinct operations and returned tasks only i
   signals.set(tests[1], 'assigned-call')
   assert.deepEqual(rank(tests), [tests[1], tests[0], ...tests.slice(2)])
 })
+
+test('default calls follow value re-exports only', () => {
+  const test = suite('client')
+  const source = root + 'impl.ts'
+  const route = declaration => entryCalls(test + "\0import run from '..'", [source], new Set([source, entry]),
+    files => files.includes(entry) ? entry + '\0' + declaration + " from './impl'" : test + '\0run()')
+  assert.deepEqual(route('export { default }').get(test).via, [entry, source])
+  assert.equal(route('export type { Options }').size, 0)
+  assert.equal(route('export { type Options }').size, 0)
+})

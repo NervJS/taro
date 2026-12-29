@@ -17,7 +17,7 @@ and compare a default, an explicit override and an invalid override. See
 Theme files and tab icons can bypass the module graph. Register the absolute
 source path in the existing or missing dependency set so creation and edits
 reach the watcher. Verify two edits and a fresh build with the same input.
-See `b2276e889f`, [the shared plugin](../../../packages/taro-runner-utils/src/bundler/miniPlugin.ts)
+See [the shared plugin](../../../packages/taro-runner-utils/src/bundler/miniPlugin.ts)
 and [the Rspack mini E2E suite](../../../packages/taro-rspack-runner/tests/mini-e2e.spec.ts).
 
 ## Shared runtime

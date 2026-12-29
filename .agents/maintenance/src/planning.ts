@@ -5,7 +5,7 @@ import { tasks } from './catalog.ts'
 import { contentId, knownIds, matchingInstructions, validationPlan } from './instructions.ts'
 
 const decisions = [
-  ['Watch dependencies', /miniPlugin\.ts|watch-chunk-pages|add-chunk-pages-watch|mini-e2e\.spec/i],
+  ['Watch dependencies', /miniPlugin\.ts|mini-e2e\.spec/i],
   ['Shared runtime', /shared-runtime|taro-cli\/src\/presets\/commands\/build\.ts/],
   ['Event lifetime', /taro-runtime\/(src\/dom\/event|tests\/event)/],
   ['React hot reload', /react-meta|taro-framework-react\/src\/runtime/],

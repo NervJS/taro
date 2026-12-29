@@ -11,7 +11,7 @@ const path = /^(packages|tests|crates)\/[\w./-]+\.(?:[cm]?[jt]sx?|rs)$/
 export const testFile = /(?:\.spec|[.-]test)\.[cm]?[jt]sx?$|\/tests\/.*\.rs$/
 
 // Keep the pilot families fixed. New families enter development until explicitly reserved.
-const reserved = new Set(['watch-assets', 'alipay-text', 'payment-capability'])
+const reserved = new Set(['windows-component', 'alipay-text'])
 
 function git (args, input?: any) {
   return execFileSync('git', ['--no-replace-objects', ...args], {
@@ -20,9 +20,15 @@ function git (args, input?: any) {
     encoding: 'utf8',
     timeout: 10000,
     maxBuffer: 8 * 1024 * 1024,
-    env: { ...process.env, GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
+    env: { ...process.env, LC_ALL: 'C', GIT_NO_LAZY_FETCH: '1', GIT_ALLOW_PROTOCOL: '' },
     stdio: ['pipe', 'pipe', 'pipe']
   })
+}
+
+function missingObject (error) {
+  if (error?.status !== 128) return false
+  return /unknown revision|bad (?:object|tree object|revision)|invalid object name|not a valid object/i.test(error.stderr) ||
+    /(?:unable to|could not|cannot|failed to) (?:read|fetch|parse) (?:[a-f0-9]{6,}|(?:blob|tree|object|commit)\b)|missing (?:blob|tree|commit)/i.test(error.stderr)
 }
 
 function validate (item) {
@@ -42,12 +48,7 @@ function validate (item) {
 }
 
 function inspectFix (item) {
-  let parents
-  try {
-    parents = git(['rev-list', '--parents', '-n', '1', item.revision + '^{commit}']).trim().split(' ')
-  } catch {
-    return null
-  }
+  const parents = git(['rev-list', '--parents', '-n', '1', item.revision + '^{commit}']).trim().split(' ')
   const [revision, base] = parents
   if (!base) return null
   assert.equal(parents.length, 2, 'Use a non-merge fix')
@@ -146,17 +147,18 @@ function frozenCases (revisions, patches, sources) {
   const unavailable = []
   const excluded = []
   for (const id of revisions) {
-    let log
+    let log, row
     try {
       log = fixLog('--no-walk', id)
+      if (log) [row] = selectRecentCases(log, [], stablePatch, patches)
     } catch (error) {
-      if (error.status !== 128) throw error
+      if (!missingObject(error)) throw error
+      log = null
     }
     if (!log) {
       unavailable.push(id)
       continue
     }
-    const [row] = selectRecentCases(log, [], stablePatch, patches)
     if (!row || row.source.some(file => sources.has(file))) excluded.push(id)
     else rows.push(row)
   }
@@ -217,7 +219,13 @@ export function caseCheck (input, inspect = inspectFix) {
   for (const item of pool) {
     assert.ok(!ids.has(item.id), 'Repeated case ID')
     ids.add(item.id)
-    const fix = inspect(item)
+    let fix
+    try {
+      fix = inspect(item)
+    } catch (error) {
+      // Partial clones may lack trees or blobs needed to compute the patch.
+      if (!missingObject(error)) throw error
+    }
     if (!fix) {
       assert.ok(replayCases.includes(item), 'Draft revision or parent unavailable')
       unavailable.push(item.id)

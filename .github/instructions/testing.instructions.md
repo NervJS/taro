@@ -1,5 +1,5 @@
 ---
-applyTo: 'packages/jest-helper/**,tests/**,packages/*/__tests__/**,packages/*/src/**/__tests__/**,packages/*/tests/**,packages/*/integration/**,packages/*/vitest.config.ts,packages/*/jest.config.js,packages/*/jest.config.ts,crates/native_binding/__test__/**'
+applyTo: 'packages/jest-helper/**,tests/**,packages/*/__tests__/**,packages/*/src/**/__tests__/**,packages/*/test/**,packages/*/tests/**,packages/*/src/**/*.spec.*,packages/*/**/*.test.*,packages/*/integration/**,packages/*/vitest.config.ts,packages/*/jest.config.js,packages/*/jest.config.ts,crates/native_binding/__test__/**'
 ---
 
 # Taro tests and fixtures

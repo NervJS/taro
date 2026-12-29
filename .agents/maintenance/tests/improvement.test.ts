@@ -91,7 +91,8 @@ test('API knowledge keeps host availability separate from declarations and stubs
   const { entries, runtimeVerified } = apiKnowledge({ apis: ['requestPayment'], targets: ['h5', 'weapp', 'alipay'] })
   assert.equal(runtimeVerified, false)
   assert.equal(entries[0].implementation, 'stub')
-  assert.ok(entries[0].replayIds.includes('payment-capability'))
+  assert.deepEqual(entries[0].tests, [])
+  assert.deepEqual(entries[0].replayIds, [])
   assert.equal(entries[1].claimed, true)
   assert.equal(entries[2].implementation, 'untraced')
   assert.throws(() => apiKnowledge({ apis: ['requestPayment'], targets: ['unknown'] }))
@@ -109,6 +110,10 @@ test('compare both revisions even if all runners changed the same way', () => {
   candidate[0].status = 'Failed'
   delete candidate[0].outputs
   assert.equal(compare().regressions, 1)
+  Object.assign(baseline[0], { module: 'old-runner' })
+  Object.assign(candidate[0], { module: 'new-runner' })
+  assert.equal(compare().regressions, 1)
+  assert.ok(compare().rows[0].changes.some(row => row.kind === 'different-module'))
   candidate[0].environment = 'other'
   assert.equal(compare().regressions, 0)
   assert.equal(compare().rows.length, 2)
@@ -125,4 +130,26 @@ test('monthly quality excludes unknown outcomes and prevents double counting', (
   assert.equal(periods[2].observedRate, 0)
   assert.throws(() => qualityTrend({ windows: windows.toReversed() }))
   assert.throws(() => qualityTrend({ windows: [...windows, window('2026-04', 1, 'clear')] }))
+})
+
+test('failure detail limits never hide another failed suite from required checks', () => {
+  const tests = ['packages/taro-runtime/tests/class.spec.ts', 'packages/taro-runtime/tests/dom.spec.ts']
+  const failure = {
+    runner: 'jest',
+    data: {
+      success: false,
+      numTotalTests: 3,
+      numPassedTests: 0,
+      numPendingTests: 0,
+      numTodoTests: 0,
+      numFailedTests: 3,
+      numFailedTestSuites: 2,
+      testResults: tests.map((name, i) => ({
+        name, status: 'failed', assertionResults: i ? [] : Array(3).fill({ status: 'failed' })
+      }))
+    }
+  }
+  const result = selectTests({ files: ['packages/taro-runtime/src/dom/class-list.ts'], failure, limit: 1 })
+  assert.equal(result.selected[0].value, tests[0])
+  assert.ok(result.requiredGaps.some(row => row.value === tests[1] && row.reasons.includes('failed-suite')))
 })

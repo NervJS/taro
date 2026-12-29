@@ -235,3 +235,16 @@ test('local comparisons show missing, changed and identical inputs and archive s
   a.options.revision = 'b'.repeat(40)
   assert.equal(a.call('archive', {})[0].last, null)
 })
+
+test('distinct invalid UTF-8 bytes block packet verification', t => {
+  const sender = fixture(t)
+  const receiver = fixture(t)
+  const files = ['binary']
+  for (const [i, { options }] of [sender, receiver].entries()) {
+    options.workspace = realpathSync(options.directory)
+    writeFileSync(join(options.workspace, files[0]), Buffer.from([0xfe + i]))
+  }
+  sender.call('start', { ...start, files })
+  const packet = sender.call('packet', { id })
+  assert.equal(receive(packet, { files, capabilities: [] }, receiver.options).scopeVerified, false)
+})

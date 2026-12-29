@@ -60,7 +60,7 @@ export function entryRoute (entry, sources, tracked, grep) {
   const modules = [...tracked].filter(path => path.startsWith(root) && /\.[cm]?[jt]sx?$/.test(path) && !path.endsWith('.d.ts'))
   const imports = files => {
     const lines = grep(files, '-E', '-e', "from[[:space:]]*['\"]\\.")
-    const runtime = [...records(lines)].filter(([, code]) => /^(?:import\s+(?!type\b)|\}\s*from\b)/.test(code))
+    const runtime = [...records(lines)].filter(([, code]) => /^(?:(?:import|export)\b|\}\s*from\b)/.test(code))
     return directImports(runtime.map(([file, code]) => file + '\0' + code).join('\n'), modules)
   }
   const deps = imports([entry]).get(entry)

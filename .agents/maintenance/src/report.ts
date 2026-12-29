@@ -162,7 +162,7 @@ function request ({ version, report, input, revision, ...extra }) {
 
 function legacy (mode, file, revision) {
   if (!Object.hasOwn(reports, mode) || (reports[mode][0] === 'none' ? file : !file)) {
-    throw new Error('Usage: node .agents/maintenance/report.mjs (' + Object.keys(reports).join('|') + ') [FILE [SHA]] or --json')
+    throw new Error('Usage: node .agents/maintenance/src/report.ts (' + Object.keys(reports).join('|') + ') [FILE [SHA]] or --json')
   }
   const [kind, , run] = reports[mode]
   if (kind === 'none') return run()

@@ -1,3 +1,4 @@
+import { createRequire } from 'node:module'
 import { posix } from 'node:path'
 
 import { testFile } from './benchmark.ts'
@@ -14,6 +15,39 @@ export function packageTests (files, tracked) {
   return [...tracked].filter(path => testFile.test(path) && packages.has(owner(path)))
 }
 
+export function runtimeLine (line: string) {
+  const code = line.trimStart()
+  if (/^(?:[/]|[*]|(?:import|export)\s+type\b)/.test(code)) return false
+  const named = /^(?:import|export)\s*\{([^}]*)\}\s*from\b/.exec(code)
+  if (!named) return true
+  const items = named[1].split(',').map(item => item.trim()).filter(Boolean)
+  return !items.length || items.some(item => !/^type\s+(?!as\b)/.test(item))
+}
+
+const require = createRequire(import.meta.url)
+let ts
+
+// Grep returns individual lines, including the end of a multiline declaration.
+// Parse call expressions separately so quoted code and trailing comments are inert.
+function moduleRefs (code: string) {
+  if (!runtimeLine(code)) return []
+  const declaration = /^\s*(?:(?:import|export)\b[^'"`]*?\bfrom\s*|import\s*|\}?\s*from\s*)['"]([^'"]+)['"]/.exec(code)
+  if (declaration && !code.includes(';')) return [declaration[1]]
+  if (!declaration && !/\b(?:require|import)\s*\(/.test(code)) return []
+  ts ??= require('typescript')
+  const refs: string[] = []
+  function visit (node) {
+    if ((ts.isImportDeclaration(node) || ts.isExportDeclaration(node)) && node.moduleSpecifier &&
+      runtimeLine(node.getText())) refs.push(node.moduleSpecifier.text)
+    if (ts.isCallExpression(node) && (node.expression.kind === ts.SyntaxKind.ImportKeyword ||
+      (ts.isIdentifier(node.expression) && node.expression.text === 'require')) &&
+      node.arguments.length && ts.isStringLiteral(node.arguments[0])) refs.push(node.arguments[0].text)
+    ts.forEachChild(node, visit)
+  }
+  visit(ts.createSourceFile('line.ts', code, ts.ScriptTarget.Latest, true))
+  return refs
+}
+
 // Resolve literal relative imports against the test's location. Never import test code.
 export function directImports (lines, files) {
   const targets = new Map(files.map(file => [modulePath(file), file]))
@@ -22,7 +56,8 @@ export function directImports (lines, files) {
     const end = line.indexOf('\0')
     if (end < 0) continue
     const test = line.slice(0, end).replace(/^[a-f0-9]{40,64}:/, '')
-    for (const [, ref] of line.slice(end + 1).matchAll(/\b(?:from|require|import)\s*\(?\s*['"](\.{1,2}(?:\/[^'"]*)?)['"]/g)) {
+    for (const ref of moduleRefs(line.slice(end + 1))) {
+      if (!/^\.{1,2}(?:\/|$)/.test(ref)) continue
       const path = posix.join(posix.dirname(test), ref).replace(/\/$/, '')
       const directory = ref.endsWith('/') || ref === '.' || ref === '..'
       const target = directory ? targets.get(path + '/index') : targets.get(modulePath(path)) ?? targets.get(path + '/index')

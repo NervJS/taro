@@ -72,3 +72,10 @@ test('Rust suite summaries retain skipped and filtered counts and flag incomplet
     failures: [{ line: 3, category: 'suite' }]
   })
 })
+
+test('only Jest accepts focused suites with consistent completed assertions', () => {
+  const data = { ...pass, testResults: [{ ...pass.testResults[0], status: 'focused' }] }
+  assert.equal(testSummary({ runner: 'jest', data, exitCode: 0 }).status, 'passed')
+  assert.equal(testSummary({ runner: 'vitest', data, exitCode: 0 }).status, 'inconclusive')
+  assert.equal(testSummary({ runner: 'jest', data: { ...data, wasInterrupted: true }, exitCode: 0 }).status, 'inconclusive')
+})

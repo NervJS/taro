@@ -44,10 +44,15 @@ function publicImports (pkg, root, tests, tracked, grep) {
     if (!match || owner(test) !== pkg) continue
     const [, alias, members, ref] = match
     if (ref !== name && !directImports(test + '\0' + code, entries).has(test)) continue
-    if (!bindings.has(test)) bindings.set(test, { namespaces: new Set(), named: new Set() })
+    if (!bindings.has(test)) bindings.set(test, { namespaces: new Set(), named: new Map() })
     const { namespaces, named } = bindings.get(test)
     if (alias) namespaces.add(alias)
-    else for (const id of members.split(',')) named.add(id.trim())
+    else {
+      for (const member of members.split(',')) {
+        const binding = /^(\w+)(?:\s+as\s+(\w+))?$/.exec(member.trim())
+        if (binding) named.set(binding[2] ?? binding[1], binding[1])
+      }
+    }
   }
   return bindings
 }
@@ -160,9 +165,10 @@ export function consumerCalls (source, tests, tracked, grep, companions = []) {
   const calls = grep([...bindings.keys()], '-E', '-e', '[a-zA-Z_][a-zA-Z0-9_]*[[:space:]]*[(]')
   for (const [test, code] of records(calls)) {
     const { namespaces, named } = bindings.get(test)
-    for (const [, alias, method] of code.matchAll(/(?<![.\w])(?:(\w+)\.)?(\w+)\s*\(/g)) {
+    for (const [, alias, local] of code.matchAll(/(?<![.\w])(?:(\w+)\.)?(\w+)\s*\(/g)) {
+      const method = alias ? local : named.get(local)
       const target = exported.get(method)
-      if (!target || (alias ? !namespaces.has(alias) : !named.has(method))) continue
+      if (!target || (alias && !namespaces.has(alias))) continue
       if (!index && !init && !target.handler) continue
       if (companions.length && (!index || changed.size > 1 || changed.has(target.file))) {
         if (!callbacks.has(test)) callbacks.set(test, new Map())

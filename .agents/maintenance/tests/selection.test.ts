@@ -196,3 +196,9 @@ test('timing rejects invalid paths before launch and rejects failed or mismatche
   failed.data.success = false
   assert.throws(() => measure([file], () => failed))
 })
+
+test('Vitest paths compare by segments across Windows separators', () => {
+  const sample = result(1)
+  sample.data.testResults[0].name = sample.data.testResults[0].name.replaceAll('/', '\\')
+  assert.equal(measure([file], () => sample).rows[0].passed, 1)
+})

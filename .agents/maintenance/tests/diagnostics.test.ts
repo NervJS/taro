@@ -5,12 +5,17 @@ import { tmpdir } from 'node:os'
 import { dirname, join } from 'node:path'
 import { test } from 'node:test'
 
-import { artifacts } from '../src/artifacts.ts'
+import { artifacts, hostTarget } from '../src/artifacts.ts'
 import { review } from '../src/checks.ts'
 import { evaluate, questions } from '../src/evaluation.ts'
 import { impact } from '../src/impact.ts'
 import { downstreamPlan } from '../src/instructions.ts'
 import { evidenceReport, issueReport } from '../src/intake.ts'
+
+test('native target matches the Linux ARM binding loader', () => {
+  assert.equal(hostTarget('linux', 'arm'), 'linux-arm-gnueabihf')
+  assert.match(hostTarget('linux', 'arm64'), /^linux-arm64-(gnu|musl)$/)
+})
 
 const root = new URL('../../../', import.meta.url)
 function report (mode, input?: string) {

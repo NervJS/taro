@@ -25,8 +25,10 @@ node .agents/skills/taro-runner-compatibility/scripts/compare-mini.ts
   For watch mode, make the same edit after each initial build.
 - The [comparison script](../scripts/compare-mini.ts) builds the React and
   Vue 3 fixtures with each compiler in a fresh CLI process. It checks the
-  manifest, app script, page script, page reference to the base template
-  and the platform loop directive in that template. Pass an adapter
+  loaded runner and manifest page list, then checks that the app script,
+  page script and page template are nonempty. Subpackage reproductions also
+  check the group and its scripts. Inspect base template references and
+  platform loop directives separately. Pass an adapter
   such as `qq` or `swan` to change the default `weapp` target. For Vite, make
   `@vitejs/plugin-react` or both `@vitejs/plugin-vue` and
   `@vitejs/plugin-vue-jsx` resolvable from the framework plugin. A missing

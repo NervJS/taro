@@ -59,7 +59,9 @@ export function symbols ({ files, symbol, limit = 20, at }: any) {
   const program = ts.createProgram([...inputs.keys()], options, host)
   const checker = program.getTypeChecker()
   const resolve = node => {
-    const local = checker.getSymbolAtLocation(node)
+    const local = ts.isShorthandPropertyAssignment(node.parent) && node.parent.name === node
+      ? checker.getShorthandAssignmentValueSymbol(node.parent)
+      : checker.getSymbolAtLocation(node)
     return local?.flags & ts.SymbolFlags.Alias ? checker.getAliasedSymbol(local) : local
   }
   let focus
@@ -127,6 +129,11 @@ export function failures (input) {
   const tracked = trackedSources()
   const { data, runner } = input
   const lines = runner === 'rust' ? stripVTControlCharacters(data).split(/\r?\n/) : []
+  const suiteFile = suite => typeof suite.name === 'string' ? locate(suite.name + ':1', tracked)?.file : undefined
+  // Keep mandatory reruns independent of the bounded, redacted stack details.
+  const failedFiles = runner === 'rust' ? [] : data.testResults
+    .filter(suite => suite.status === 'failed' || suite.assertionResults.some(item => item.status === 'failed'))
+    .map(suiteFile).filter(Boolean)
   let previous = 0
   const locations = summary.failures.map(failure => {
     if (runner === 'rust') {
@@ -139,10 +146,10 @@ export function failures (input) {
     const test = suite.assertionResults[failure.index]
     const stack = test ? test.failureMessages?.join('\n') : suite.message
     const location = locate(stack ?? '', tracked)
-    const file = typeof suite.name === 'string' ? locate(suite.name + ':1', tracked)?.file : undefined
+    const file = suiteFile(suite)
     return { ...failure, location, ...(file && { testFile: file }) }
   })
-  return { ...summary, failures: locations }
+  return { ...summary, failures: locations, failedFiles: [...new Set<string>(failedFiles)] }
 }
 
 // Only caller-approved paths may disclose source. Preserve the order of first failures.

@@ -102,7 +102,7 @@ Select 1–30 named skills, roles, corresponding host profiles or path rules.
 and position references. Resolve relative links against each originating
 file. Preserve the applicable file patterns and tool limits independently.
 Fenced examples stay together. Pass retained paragraph IDs in `seen` to
-reuse their text. Recheck [freshness](improvement.md#freshness) on upgrades.
+reuse their text. Recompute the bundle when guides change.
 
 ## Language variants
 
@@ -114,19 +114,6 @@ run the report again. Each observation has `id`, `language` (`en`, `zh` or
 Omit unanswered cases. Inspect each language's [selection scores](experiments.md#skill-selection)
 and `differences` for observed choices that disagree. Local routing based
 on a task hint cannot measure comprehension of a prompt.
-
-## Runner topics
-
-```sh
-printf '%s\n' '{"version":"4.3.3","runner":"@tarojs/rspack-runner"}' |
-  node .agents/maintenance/src/report.ts app-skills -
-```
-
-Use the actual resolved module name alone with the app version and optional
-`seen` IDs. A package index (`packages/taro/skills/index.json`)
-maps exact names to individual references. An unknown module returns the
-selection checklist and `unknown-runner`. Unsupported versions receive no
-guide. The report never imports the supplied module.
 
 ## Read costs
 

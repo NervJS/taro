@@ -23,7 +23,7 @@ function javascript (runner, data, limit) {
   let suiteError = false
   for (const [suite, file] of data.testResults.entries()) {
     assert.ok(Array.isArray(file.assertionResults), 'Expected test assertions')
-    if (!['passed', 'failed', 'skipped'].includes(file.status)) incomplete = true
+    if (!['passed', 'failed', 'skipped'].includes(file.status) && !(runner === 'jest' && file.status === 'focused')) incomplete = true
     const before = failedCases
     for (const [index, item] of file.assertionResults.entries()) {
       if (item.status === 'passed') passedCases++

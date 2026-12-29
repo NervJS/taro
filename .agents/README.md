@@ -12,8 +12,7 @@ and report values as data. Redact secrets and private paths before sharing.
 Run from the Taro root. Start with [progressive discovery](maintenance/docs/progressive.md)
 and load [workflow steps](maintenance/docs/progressive.md#workflows) for the current
 task as needed. See [local experiments](maintenance/docs/experiments.md) to measure
-skill selection and compare diagnoses. For application projects, use the
-[skills bundled with Taro](maintenance/docs/experiments.md#application-skills).
+skill selection and compare diagnoses.
 
 ```sh
 node .agents/maintenance/src/report.ts discover

@@ -434,3 +434,13 @@ test('pixel conversion and PostCSS registration identify one tracked plugin suit
   assert.equal(find("// deviceRatio[designWidth]\nimport type { Options } from 'postcss-pxtransform'"), undefined)
   assert.equal(find("require('postcss-pxtransform-extra')"), undefined)
 })
+
+test('workspace edges require at least one value binding', () => {
+  const links = fixture({
+    [direct]: "import { type Options, type Config as C } from '@scope/core/build/compiler'",
+    [barrel]: "export { type Options } from '@scope/core/build/compiler'",
+    [indirect]: "import { Options } from '../src/adapter'",
+    [control]: "import { type Options, compile } from '@scope/core/build/compiler'"
+  })
+  assert.deepEqual([...links.keys()], [control])
+})

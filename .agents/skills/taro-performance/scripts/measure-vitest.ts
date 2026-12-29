@@ -45,7 +45,7 @@ export function measure (files, execute = run) {
       assert.ok(Number.isFinite(seconds) && seconds > 0)
       const [suite] = data.testResults
       assert.ok(summary.status === 'passed' && data.testResults.length === 1 && suite.status === 'passed' &&
-        suite.name === join(root, row.file), 'Expected exactly the requested passing test file')
+        suite.name.replaceAll('\\', '/') === join(root, row.file).replaceAll('\\', '/'), 'Expected exactly the requested passing test file')
       if (!round) {
         row.warmup = seconds
         row.passed = summary.passed

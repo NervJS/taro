@@ -31,6 +31,10 @@ mixed diff. Run focused checks before broad suites and record any gaps.
   input alongside accepted calls. This skips declaration internals.
 - **Agent configuration** — Run `node --test .agents/maintenance/tests/*.test.ts` and `pnpm exec tsc -p .agents/maintenance/tsconfig.json --noEmit`
   for path matching, metadata, links, documented scripts and report logic.
+- **Issue triage** — Run `node --test .github/scripts/tests/*.test.ts` and
+  `pnpm exec tsc -p .github/scripts/tsconfig.json --noEmit`. The integration
+  tests use simulated GitHub and model responses, including publication
+  failures. They need no credentials or network access.
 - **Rspack runner** — Follow the [Rspack skill](skills/taro-rspack-validation/SKILL.md)
   for incremental builds and Vitest.
 - **CLI** — Build dependencies with `pnpm --filter-prod '@tarojs/service...' run build`,
@@ -57,3 +61,14 @@ cp target/wasm32-wasip1/release/swc_plugin_*.wasm packages/taro-helper/swc/
 
 Reapply the copy after a regular local helper build, which restores the
 checked-in plugin backups. The Rspack preparation script preserves installed plugins.
+
+## Issue triage boundaries
+
+The default GitHub Models chat endpoint uses the repository token. A custom
+`TRIAGE_ENDPOINT` requires HTTPS and a separate `TRIAGE_MODEL_TOKEN` supplied
+by the caller. The checked-in workflow supplies no separate token, so an
+override fails before any request. Redirects are disabled. Search errors
+leave the candidate list empty. Model failures skip publication, while
+failed issue reads or writes fail the run. Only existing bug reports with
+missing version or reproduction information can receive fixed follow-up
+prompts. The bot never publishes model-authored Markdown.

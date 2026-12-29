@@ -119,7 +119,9 @@ node .agents/maintenance/src/report.ts failures "$inputs/test-summary-input.json
 
 Use the [test summary input](progressive.md#test-results). This report
 adds the first recognized tracked source frame per failed JS assertion,
-suite error or failing Rust suite. It matches against tracked paths
+suite error or failing Rust suite up to the detail limit. `failedFiles`
+retains every recognized failing Jest or Vitest suite for selection, even
+when its stack is omitted. It matches against tracked paths
 without opening files named by the log. Inspect the original stack at the
 reported index when a location is null or points to a wrapper. Locations
 are hints. Use `symbols` to inspect a JS or TS caller and its implementation

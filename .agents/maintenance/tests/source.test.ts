@@ -83,3 +83,12 @@ test('Rust failures use frames from their own suite and retain summary line poin
   assert.equal(result.failures[1].location, null)
   assert.equal(result.failures[1].line, 4)
 })
+
+test('shorthand properties refer to their value declaration', () => {
+  const file = '.agents/maintenance/src/source.ts'
+  const { references } = symbols({ files: [file], symbol: 'symbol' })
+  const shorthand = references.at(-1)
+  assert.ok(shorthand.definition.line < shorthand.line)
+  const focused = symbols({ files: [file], symbol: 'symbol', at: shorthand })
+  assert.equal(focused.excerpt.line, shorthand.definition.line)
+})

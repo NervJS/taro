@@ -7,6 +7,7 @@ import { test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 
 import { frontmatter, instructionCoverage, instructionSets, validationPlan } from '../src/instructions.ts'
+import { reportIndex } from '../src/report.ts'
 
 const root = fileURLToPath(new URL('../../../', import.meta.url))
 const read = file => readFileSync(resolve(root, file), 'utf8')
@@ -126,17 +127,16 @@ test('route real sources to all relevant checks without leaking into neighboring
   }
 })
 
-test('shared mini watch changes suggest both consumers without redundant Rspack runs', () => {
+test('shared mini changes suggest existing suites without redundant Rspack runs', () => {
   const plugin = 'packages/taro-runner-utils/src/bundler/miniPlugin.ts'
-  const helper = 'tests/__tests__/utils/watch-chunk-pages.ts'
-  const webpack = 'tests/__tests__/add-chunk-pages-watch.spec.ts'
+  const webpack = 'tests/__tests__/using-components-npm-path.spec.ts'
   const rspack = 'packages/taro-rspack-runner/tests/mini-e2e.spec.ts'
   const [jest, vitest] = validationPlan([plugin]).packageSuites
-  assert.match(jest, /@tarojs\/tests .*--runTestsByPath __tests__\/add-chunk-pages-watch\.spec\.ts$/)
+  assert.match(jest, /@tarojs\/tests .*--runTestsByPath __tests__\/using-components-npm-path\.spec\.ts$/)
   assert.match(vitest, /@tarojs\/rspack-runner run test:ci tests\/mini-e2e\.spec\.ts$/)
-  assert.deepEqual(validationPlan([helper]).packageSuites, [jest, vitest])
+  assert.ok(files.includes(webpack) && files.includes(rspack))
   assert.deepEqual(validationPlan([webpack]).packageSuites, [jest])
-  assert.deepEqual(validationPlan([plugin, helper, webpack, rspack]).packageSuites,
+  assert.deepEqual(validationPlan([plugin, webpack, rspack]).packageSuites,
     [jest, 'pnpm --filter @tarojs/rspack-runner run test:ci'])
   assert.deepEqual(validationPlan([plugin + '.bak']).packageSuites, [])
 })
@@ -156,6 +156,41 @@ test('coverage counts each source once and groups only unmatched package sources
   assert.deepEqual(JSON.parse(output), instructionCoverage(paths))
 })
 
+test('maintenance checks and package test rules match existing files', () => {
+  const { steps } = validationPlan(['.agents/maintenance/src/instructions.ts'])
+  assert.equal(steps.find(step => step.area === 'agents').check, 'node --test .agents/maintenance/tests/*.test.ts')
+  assert.ok(files.some(path => /^\.agents\/maintenance\/tests\/[^/]+\.test\.ts$/.test(path)))
+  for (const file of ['packages/babel-plugin-transform-solid-jsx/test/unique-transform.spec.js',
+    'packages/css-to-react-native/src/utils/sortRules.spec.js']) {
+    assert.ok(files.includes(file))
+    assert.ok(validationPlan([file]).steps.some(step => step.area === 'testing'))
+  }
+})
+
+test('documented report commands use registered names', () => {
+  const names = new Set(reportIndex().map(row => row.name))
+  for (const file of guides) {
+    for (const [, name] of read(file).matchAll(/node \.agents\/maintenance\/src\/report\.ts ([a-z][a-z-]*)\b/g)) {
+      assert.ok(names.has(name), file + ' references unknown report ' + name)
+    }
+  }
+})
+
+function headingSlugs (source: string) {
+  const slugs = new Set<string>()
+  for (const [, title] of source.matchAll(/^#+ (.+)$/gm)) {
+    const base = title.toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replaceAll(' ', '-')
+    let slug = base
+    for (let i = 1; slugs.has(slug); i++) slug = base + '-' + i
+    slugs.add(slug)
+  }
+  return slugs
+}
+
+test('duplicate heading anchors skip suffixes already used by explicit titles', () => {
+  assert.deepEqual([...headingSlugs('## Title\n## Title-1\n## Title')], ['title', 'title-1', 'title-2'])
+})
+
 test('local Markdown links and heading anchors resolve', () => {
   const destinations = /\]\(([^)]+)\)|^\[[^\]]+\]: (\S+)/gm
   for (const file of guides) {
@@ -167,9 +202,7 @@ test('local Markdown links and heading anchors resolve', () => {
       const target = relative ? resolve(root, dirname(file), relative) : resolve(root, file)
       assert.ok(existsSync(target), file + ' links to ' + link)
       if (!anchor) continue
-      const headings = [...read(target).matchAll(/^#+ (.+)$/gm)]
-      const slugs = headings.map(([, title]) => title.toLowerCase().replace(/[^\p{L}\p{N} _-]/gu, '').replaceAll(' ', '-'))
-      assert.ok(slugs.includes(anchor), file + ' links to missing heading ' + link)
+      assert.ok(headingSlugs(read(target)).has(anchor), file + ' links to missing heading ' + link)
     }
     for (const [, ref] of source.matchAll(/\]\[([^\]\n]+)\]/g)) {
       assert.ok(source.includes('[' + ref + ']:'), file + ' has undefined link ' + ref)
