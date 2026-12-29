@@ -8,6 +8,21 @@ const { test } = require('node:test')
 // 从当前目录加载依赖，避免误用仓库根目录的 TypeScript 和 ESLint 插件。
 const consumer = createRequire(path.resolve('package.json'))
 
+test('taro/react 忽略未使用的 catch 参数，仍检查未使用的局部变量', async () => {
+  const { ESLint } = consumer('eslint')
+  const eslint = new ESLint({ useEslintrc: false, baseConfig: { extends: ['taro/react'] } })
+  const [result] = await eslint.lintText([
+    'export function parse(text: string) {',
+    '  const unused = 1',
+    '  try { return JSON.parse(text) } catch (err) { return null }',
+    '}'
+  ].join('\n'), { filePath: 'index.ts' })
+
+  assert.deepEqual(result.messages.map(({ ruleId, severity, line }) => [ruleId, severity, line]), [
+    ['@typescript-eslint/no-unused-vars', 1, 2]
+  ])
+})
+
 test('taro/react 支持 TypeScript 6 并保留原有规则', async () => {
   const { ESLint } = consumer('eslint')
   assert.match(consumer('typescript').version, /^6\.0\./)
