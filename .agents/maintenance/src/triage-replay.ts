@@ -1,0 +1,69 @@
+import assert from 'node:assert/strict'
+
+import { eligibleForReranking, isReordering } from '../../../.github/scripts/src/triage-plan.ts'
+import { issuePlan } from './issue-plan.ts'
+import { triageMetrics } from './triage-metrics.ts'
+
+type Snapshot = Parameters<typeof issuePlan>[0] & {
+  confirmedLabels?: string[]
+  confirmedRelated?: number[]
+  aiOrder?: unknown
+}
+
+function hits<T> (suggested: T[], confirmed?: T[]) {
+  return confirmed === undefined ? null : suggested.filter(item => confirmed.includes(item)).length
+}
+
+// Reordering cannot change the set of hits. Compare only the first suggestion
+// for the same issue, with the same eligible choices and independent judgments.
+function outcome (related: number[], order: unknown, confirmed?: number[]) {
+  if (!eligibleForReranking(related)) return 'ineligible'
+  if (order === undefined) return 'no-order'
+  if (!isReordering(order, related)) return 'invalid-order'
+  if (confirmed === undefined) return 'unreviewed'
+  const ruleHit = confirmed.includes(related[0])
+  const aiHit = confirmed.includes(order[0])
+  if (ruleHit === aiHit) return ruleHit ? 'both-hit' : 'both-missed'
+  return ruleHit ? 'regressed' : 'improved'
+}
+
+export function triageReplay ({ cases }: { cases: Snapshot[] }) {
+  assert.ok(Array.isArray(cases) && cases.length, 'Supply a nonempty issue window')
+  const observations = cases.map(({ repo, issue, candidates, confirmedLabels, confirmedRelated }) => {
+    // Never use judgments or a recorded model response to construct the baseline.
+    const { labels, related, missingInfo } = issuePlan({ repo, issue, candidates })
+    assert.ok(repo.toLowerCase() === cases[0].repo.toLowerCase(), 'Use one repository per replay')
+    return { number: issue.number, labels: labels.suggested, related, missingInfo, confirmedLabels, confirmedRelated }
+  })
+  const metrics = triageMetrics({ observations })
+  const results = observations.map(({ number, labels, related, missingInfo, confirmedLabels, confirmedRelated }, index) => ({
+    number,
+    labels,
+    related,
+    missingInfo,
+    labelHits: hits(labels, confirmedLabels),
+    relatedHits: hits(related, confirmedRelated),
+    outcome: outcome(related, cases[index].aiOrder, confirmedRelated)
+  }))
+  const count = (value: ReturnType<typeof outcome>) => results.filter(row => row.outcome === value).length
+  const improved = count('improved')
+  const regressed = count('regressed')
+  const shared = count('both-hit')
+  const paired = improved + regressed + shared + count('both-missed')
+  const ruleHits = shared + regressed
+  const aiHits = shared + improved
+  return {
+    results,
+    metrics,
+    comparison: {
+      paired,
+      improved,
+      regressed,
+      ruleHits,
+      aiHits,
+      netHits: improved - regressed,
+      ruleTop1Rate: paired ? ruleHits / paired : null,
+      aiTop1Rate: paired ? aiHits / paired : null
+    }
+  }
+}

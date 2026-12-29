@@ -17,7 +17,8 @@ The examples below use synthetic data. Set `inputs` to the directory holding
 your own local files. Run `node --test .agents/maintenance/tests/*.test.ts` and
 `pnpm exec tsc -p .agents/maintenance/tsconfig.json --noEmit` to
 check the reports and agent configuration. The checks use installed
-workspace dependencies, including `fast-glob` and `js-yaml` from `project-graph` and
+workspace dependencies, including `ajv` from ESLint,
+`fast-glob` and `js-yaml` from `project-graph` and
 `picomatch` from `taro-runner-utils`.
 
 See the [agent guide](../README.md) for discovery, path routing and the
@@ -194,7 +195,9 @@ files or loads the binding.
 
 ## Issue intake
 
-Preview [issue routing and feedback](docs/triage.md), prepare a
+Use [offline previews](docs/preview.md) and [historical replay](docs/triage-replay.md)
+to check decisions before publication. Inspect
+[issue routing and feedback](docs/triage.md), prepare a
 [PR plan](docs/pr-plan.md) or start a [release draft](docs/release-draft.md)
 from redacted local inputs.
 

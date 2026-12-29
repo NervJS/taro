@@ -45,6 +45,10 @@ JSON
   How many relevant results were absent from search is unknown.
   Weak matches, raw inputs and reasons stay out of the comment.
 
+Use [offline previews](preview.md) to see the exact proposed comment and
+the policy revision. [Replay historical snapshots](triage-replay.md)
+to compare first-result accuracy with recorded model orders.
+
 The GitHub adapter uses the same ranking and prompts with a bounded search
 instead of supplied candidates. See [publication boundaries](../../DEVELOPMENT.md#issue-triage-boundaries)
 before enabling any optional service.

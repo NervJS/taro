@@ -28,6 +28,7 @@ import { deviceEvidence, nativeTrace } from './native-trace.ts'
 import { contextReport, releaseReport } from './planning.ts'
 import { platformReport } from './platform.ts'
 import { prPlan } from './pr-plan.ts'
+import { preview } from './preview.ts'
 import { qualityReport } from './quality.ts'
 import { releaseDraft } from './release-draft.ts'
 import { experiment, replay, replaySource } from './replay.ts'
@@ -39,6 +40,7 @@ import { loadedArtifacts, recall, stability, testBudget } from './selection.ts'
 import { failureContext, failures, symbols } from './source.ts'
 import { testQuality } from './test-quality.ts'
 import { triageMetrics } from './triage-metrics.ts'
+import { triageReplay } from './triage-replay.ts'
 import { compareReads, readTrace, trialPlan, trialReview } from './trials.ts'
 import { triggerCases, triggerLanguages, triggers } from './triggers.ts'
 import { workflow, workflowNames } from './workflows.ts'
@@ -49,6 +51,7 @@ const [mode, file, revision] = process.argv.slice(2)
 const reports = {
   'automation-audit': ['none', 'docs/automation-audit.md', automationAudit],
   'release-draft': ['json', 'docs/release-draft.md', releaseDraft],
+  'triage-replay': ['json', 'docs/triage-replay.md', triageReplay],
   'triage-metrics': ['json', 'docs/triage.md#feedback', triageMetrics],
   'pr-plan': ['json', 'docs/pr-plan.md', prPlan],
   'issue-plan': ['json', 'docs/triage.md#issue-plan', issuePlan],
@@ -159,7 +162,9 @@ function parse (raw) {
   }
 }
 
-function request ({ version, report, input, revision, ...extra }) {
+function request (payload) {
+  if (payload?.dryRun === true) return preview(payload, reports)
+  const { version, report, input, revision, ...extra } = payload
   assert.ok(version === 1 && !Object.keys(extra).length && typeof report === 'string' && Object.hasOwn(reports, report))
   const [kind, , run] = reports[report]
   assert.ok(report === 'compatibility' ? typeof revision === 'string' : revision === undefined)
@@ -184,7 +189,13 @@ function legacy (mode, file, revision) {
 
 function main () {
   try {
-    if (mode === '--json') {
+    if (mode === '--dry-run') {
+      assert.equal(process.argv.length, 5)
+      const [report, path] = process.argv.slice(3)
+      const input = parse(readFileSync(path === '-' ? 0 : path, 'utf8'))
+      const output = request({ version: 1, dryRun: true, report, input })
+      process.stdout.write(JSON.stringify(output) + '\n')
+    } else if (mode === '--json') {
       assert.equal(process.argv.length, 3)
       process.stdout.write(JSON.stringify(request(parse(readFileSync(0, 'utf8')))) + '\n')
     } else {
@@ -193,8 +204,9 @@ function main () {
     }
   } catch (error) {
     // Parser and assertion errors can contain supplied data. Keep them out of the machine response.
-    if (mode === '--json') process.stdout.write(JSON.stringify({ version: 1, ok: false, error: 'report-failed' }) + '\n')
-    else console.error(error.message)
+    if (mode === '--json' || mode === '--dry-run') {
+      process.stdout.write(JSON.stringify({ version: 1, ok: false, error: 'report-failed' }) + '\n')
+    } else console.error(error.message)
     process.exitCode = 1
   }
 }

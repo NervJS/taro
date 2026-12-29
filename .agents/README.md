@@ -29,7 +29,7 @@ If the host cannot run the catalog, use these starting points.
 | Task | Role or skill | Local reports |
 | --- | --- | --- |
 | build | [Build diagnosis](roles/compiler-expert.md) | diagnose, artifacts, platforms |
-| issue | [Triage](roles/issue-triage.md), [reproduction](skills/taro-issue-reproduction/SKILL.md) | issue, repro, diagnose, issue-plan, triage-metrics |
+| issue | [Triage](roles/issue-triage.md), [reproduction](skills/taro-issue-reproduction/SKILL.md) | issue, repro, diagnose, issue-plan, triage-metrics, triage-replay |
 | review | [Review](roles/regression-reviewer.md), [regression tests](skills/taro-regression-test/SKILL.md) | review, evidence, tests, impact, pr-plan |
 | compiler | [Build diagnosis](roles/compiler-expert.md), [runner comparison](skills/taro-runner-compatibility/SKILL.md) | artifacts, platforms, runners |
 | rspack | [Rspack validation](skills/taro-rspack-validation/SKILL.md) | artifacts, diagnose |
@@ -71,6 +71,10 @@ without execution access, give them reports prepared by an authorized
 operator. Record missing evidence separately from verified results.
 
 ## Report interface
+
+For Issue, PR, test and replay inputs, use the
+[offline preview](maintenance/docs/preview.md) to inspect rule versions,
+sources and proposed writes. It accepts both CLI arguments and JSON requests.
 
 Existing [local commands](maintenance/README.md) accept files or standard
 input. For a single machine interface, pass one JSON request on standard

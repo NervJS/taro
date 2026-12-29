@@ -186,3 +186,48 @@ test('GitHub failures and incomplete comment scans stop publication', async () =
   await assert.rejects(invalid.run({ GITHUB_REPOSITORY: 'org/../other' }))
   assert.equal(invalid.requests.length, 0)
 })
+
+test('read-only previews predict create, update and skip without inference or a write credential', async () => {
+  const readOnly = { ...ai, GITHUB_TOKEN: '', TRIAGE_READ_TOKEN: 'reader', TRIAGE_DRY_RUN: 'true' }
+  const preview = scenario()
+  const result = await preview.run(readOnly)
+  assert.ok(result?.dryRun)
+  assert.equal(result.publication.reason, 'create')
+  assert.equal(result.publication.writes.length, 1)
+  assert.equal(result.provenance.source, 'github')
+  assert.equal(result.provenance.ranking, 'rules')
+  assert.ok(preview.requests.every(r => r.method === 'GET' && r.auth === 'Bearer reader'))
+  const live = scenario()
+  await live.run()
+  assert.equal(result.publication.writes[0].body, live.posted())
+  const comments = () => [{ id: 75, user: bot, body: live.posted() }]
+  const rerun = scenario({ comments })
+  const unchanged = await rerun.run(readOnly)
+  assert.equal(unchanged?.publication.reason, 'unchanged')
+  assert.deepEqual(unchanged?.publication.writes, [])
+  const changed = scenario({ comments, issue: { labels: [] } })
+  const update = await changed.run(readOnly)
+  assert.equal(update?.publication.reason, 'update')
+  assert.equal(update?.publication.writes[0].commentId, 75)
+  assert.ok(changed.requests.every(r => r.method === 'GET'))
+  assert.doesNotMatch(JSON.stringify(update), /reader|independent|private|injected|@team/)
+})
+
+test('read, infer and publish use distinct capabilities and invalid dry-run values fail closed', async () => {
+  const triage = scenario({ model: () => completion('{"related":[11,9]}') })
+  const tokens = { ...ai, GITHUB_TOKEN: '', TRIAGE_READ_TOKEN: 'reader', TRIAGE_WRITE_TOKEN: 'publisher' }
+  const result = await triage.run(tokens)
+  assert.equal(result?.provenance.ranking, 'model')
+  assert.equal(result?.provenance.modelStatus, 'applied')
+  assert.deepEqual(result?.provenance.ruleOrder, [9, 11])
+  assert.match(triage.posted(), /#11\n- #9/)
+  for (const request of triage.requests) {
+    assert.equal(request.auth, 'Bearer ' + (request.method === 'GET' ? 'reader' : request.url === modelUrl ? 'independent' : 'publisher'))
+  }
+  const blocked = scenario()
+  await assert.rejects(blocked.run({ ...tokens, TRIAGE_DRY_RUN: 'yes' }))
+  await assert.rejects(blocked.run({ ...tokens, TRIAGE_WRITE_TOKEN: '' }))
+  await assert.rejects(blocked.run({ ...tokens, TRIAGE_WRITE_TOKEN: ' reader ' }))
+  await assert.rejects(blocked.run({ TRIAGE_READ_TOKEN: 'reader' }))
+  assert.ok(!blocked.requests.some(row => row.method !== 'GET'))
+})

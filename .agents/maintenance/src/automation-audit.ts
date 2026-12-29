@@ -3,10 +3,10 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
+import { loadLabelPolicy, templates } from './label-policy.ts'
+
 const root = fileURLToPath(new URL('../../../.github/', import.meta.url))
 const yaml = createRequire(new URL('../../../packages/project-graph/package.json', import.meta.url))('js-yaml')
-const templates = { bug: 'bug_report.yml', feature: 'feature_request.yml' }
-const targets = { 'ASCF 元服务': 'map-ascf', '支付宝 IOT 小程序': 'map-alipay-iot' }
 
 function localFile (name: string) {
   const file = join(root, name)
@@ -15,7 +15,8 @@ function localFile (name: string) {
 }
 
 // Resolve only literal settings in the checked-in Taro workflows. Never evaluate expressions.
-function inspect (load: (name: string) => any) {
+function inspect (read: (name: string) => string) {
+  const load = (file: string) => yaml.load(read(file))
   const findings: { scope: string, code: string }[] = []
   function flag (scope: string, code: string) {
     if (!findings.some(row => row.scope === scope && row.code === code)) findings.push({ scope, code })
@@ -54,23 +55,19 @@ function inspect (load: (name: string) => any) {
       }
     }
   }
-  const { policy } = load('advanced-issue-labeler.yml')
+  const policy = loadLabelPolicy(read)
   for (const [scope, template] of Object.entries(templates)) {
     if (!routes.has(template)) flag(scope, 'route-template')
     const form = load('ISSUE_TEMPLATE/' + template)
     const options = form.body.find(field => field.id === 'platform')?.attributes.options ?? []
-    const keys = policy.filter(rule => rule.template.includes(template)).flatMap(rule => rule.section)
-      .filter(section => section.id.includes('platform')).flatMap(section => section.label.flatMap(row => row.keys))
-    for (const [label, code] of Object.entries(targets)) {
-      if (options.some(item => item.label === label) && !keys.includes(label)) flag(scope, code)
-    }
+    for (const target of policy.unmapped(template, options.map(item => item.label))) flag(scope, 'map-' + target)
   }
   return { advisory: true, findings }
 }
 
 export function automationAudit (read = localFile) {
   try {
-    return inspect(file => yaml.load(read(file)))
+    return inspect(read)
   } catch {
     // YAML errors include excerpts that can contain private configuration.
     throw new Error('Cannot inspect local automation configuration')

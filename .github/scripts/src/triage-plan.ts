@@ -16,13 +16,63 @@ export const validNumber = (value: unknown): value is number =>
 
 export const validRepo = (repo: string) => /^[a-z\d-]+\/[a-z\d_.-]+$/i.test(repo) && !/\/\.{1,2}$/.test(repo)
 
+export function issueKind (labels: string[]) {
+  const bug = labels.includes('bug')
+  const feature = labels.includes('enhancement')
+  if (bug && feature) return 'conflict'
+  return bug ? 'bug' : feature ? 'feature' : null
+}
+
+export function isReordering (order: unknown, numbers: number[]): order is number[] {
+  if (!Array.isArray(order) || order.length !== numbers.length) return false
+  const remaining = new Set(numbers)
+  return remaining.size === numbers.length &&
+    order.every(number => Number.isSafeInteger(number) && number > 0 && remaining.delete(number)) &&
+    remaining.size === 0
+}
+
+export function eligibleForReranking (numbers: number[]) {
+  return numbers.length >= 2 && numbers.length <= 3 && isReordering(numbers, numbers)
+}
+
+// Normalize the issue and candidate export at the same boundary for the
+// local CLI, historical replay and the sparse GitHub adapter.
+export type IssueSnapshot = {
+  repo: string
+  issue: TriageIssue
+  candidates?: (RelatedCandidate & { repo: string, commits?: string[] })[]
+}
+
+export function scopedCandidates ({ repo, issue, candidates = [] }: IssueSnapshot) {
+  if (typeof repo !== 'string' || !validRepo(repo) || !validNumber(issue?.number) ||
+    typeof issue.title !== 'string' || typeof issue.body !== 'string' ||
+    !Array.isArray(issue.labels) || !issue.labels.every(label => typeof label === 'string') ||
+    !Array.isArray(candidates)) throw new Error('Invalid issue export')
+  const selected = new Map<number, RelatedCandidate>()
+  for (const row of candidates) {
+    if (typeof row?.repo !== 'string' || row.repo.toLowerCase() !== repo.toLowerCase() ||
+      !validNumber(row.number) || row.number === issue.number || selected.has(row.number) ||
+      (row.type !== 'PR' && row.type !== 'Issue')) continue
+    const commits = row.type === 'PR' ? row.commits ?? [] : []
+    if (typeof row.title !== 'string' || typeof (row.body ?? '') !== 'string' ||
+      !Array.isArray(commits) || !commits.every(subject => typeof subject === 'string')) throw new Error('Invalid candidate')
+    selected.set(row.number, {
+      number: row.number,
+      title: row.title,
+      type: row.type,
+      body: [...commits.slice(0, 10).map(subject => subject.slice(0, 256)), row.body ?? ''].join('\n')
+    })
+  }
+  return [...selected.values()]
+}
+
 export function triagePlan (issue: TriageIssue, candidates: RelatedCandidate[], repo: string) {
   const form = parseForm(issue.body)
   const matches = rankRelated(issue, candidates, repo)
   const related = matches.filter(match => match.highConfidence).slice(0, 3).map(match => match.number)
   // Use the template label already present on GitHub. Never let issue text
   // or inferred labels authorize a public follow-up.
-  const bug = issue.labels.includes('bug') && !issue.labels.includes('enhancement')
+  const bug = issueKind(issue.labels) === 'bug'
   const fields = Object.keys(MISSING_INFO_MESSAGES) as Field[]
   const missingInfo = bug ? fields.filter(key => !form.checks[key]) : []
   return { form, matches, related, missingInfo }

@@ -66,8 +66,9 @@ checked-in plugin backups. The Rspack preparation script preserves installed plu
 
 Use the [local issue plan](maintenance/docs/triage.md) to inspect label
 conflicts, compiler and platform hints, related issues and fixed prompts
-without contacting any service. The GitHub adapter needs a repository token
-to read an issue and search up to nine results. It ranks up to eight eligible
+without contacting any service. Use [offline previews](maintenance/docs/preview.md)
+for the JSON contracts and proposed writes. The GitHub adapter needs a
+repository credential to read an issue and search up to nine results. It ranks up to eight eligible
 candidates and leaves label writes to the existing labeler. Search failures
 still allow prompts for missing bug details. Only the bot's marked comment
 can be updated. An unchanged plan skips inference and publication. If the
@@ -75,12 +76,28 @@ comment scan fails or exceeds five pages, publication stops. Empty plans
 leave earlier comments intact. Concurrent runs can still race on creation.
 GitHub read or publication failures are surfaced. Set `TRIAGE_DRY_RUN=true`
 for GitHub reads with a rule preview and no inference or publication.
+It still checks existing bot comments. Only the literal values `true`
+and `false` are recognized when the variable is defined.
+
+The checked-in caller uses `GITHUB_TOKEN`. To separate access in another
+trusted caller, supply `TRIAGE_READ_TOKEN` and, for publication only,
+a distinct `TRIAGE_WRITE_TOKEN`. Setting either disables the legacy token
+fallback. Assign only read access to the former and issue comment write
+access to the latter. The adapter can check token equality but cannot
+verify the actual grants. It never accepts a caller-provided comment body.
+Keep the dependency-free triage rules in the sparse script directory
+until the workflow can load other paths. The local CLI imports those same
+rules and never invokes the GitHub publisher.
 
 No model is needed. The adapter ignores legacy endpoint and model defaults.
 Optional reranking requires all of the following inputs from a trusted caller.
 
 - Set `TRIAGE_AI_ENABLED=true`, an explicit `TRIAGE_MODEL` and an HTTPS
-  `TRIAGE_ENDPOINT` serving chat completions. List approved exact hostnames
+  `TRIAGE_ENDPOINT`. Set `TRIAGE_MODEL_FORMAT` to `chat-completions`
+  (default) or `responses`. Other values keep the rule order. For a new
+  format, trusted code can pass a pure `ModelCodec` to `rankWithModel`.
+  Only the transport controls the endpoint, credentials and request limits.
+  List approved exact hostnames
   in `TRIAGE_ALLOWED_HOSTS`, separated by commas. Redirects are disabled.
 - Supply an independent inference-only `TRIAGE_MODEL_TOKEN` as a secret.
   The repository token is never sent to a model. Review the external data
@@ -88,6 +105,11 @@ Optional reranking requires all of the following inputs from a trusted caller.
 - Only two or three high-confidence matches qualify. One request can reorder
   them using bounded titles and candidate numbers. Invalid replies, timeouts
   and rate limits keep the rule order. No model text reaches a comment.
+- The adapter emits version 1 JSON identifying its rule order, final order,
+  search and model status. For [paired evaluation](maintenance/docs/triage-replay.md),
+  record `result.related` as `aiOrder` only when
+  `provenance.modelStatus` is `applied`. Retain a redacted input snapshot
+  separately. Generated comments contain no provider details.
 
 The checked-in workflow does not pass the opt-in or the separate secret.
 Before changing deployment, remove model defaults and the unused models
