@@ -27,7 +27,7 @@ export class ScrollView implements ComponentInterface {
   // An imperative anchor can override the prop for this batch only.
   private pendingAnchor?: PendingAnchor
   private controller?: ScrollController
-  // A later axis change in the same render must preserve these prop writes.
+  // An axis enabled in the same batch must preserve later coordinates.
   private renderCoordinates?: ScrollCoordinates
   private scrollAxesChanged = false
 
@@ -109,6 +109,7 @@ export class ScrollView implements ComponentInterface {
   @Watch('mpScrollIntoView')
   watchScrollIntoView () {
     if (this.el.__taroLegacyScrollAnchor && this.mpScrollIntoViewOffset == null && !this.pendingAnchor) {
+      this.scroll.cancelAnchor()
       this.mpScrollIntoViewMethod(this.mpScrollIntoView)
       return
     }
@@ -221,8 +222,19 @@ export class ScrollView implements ComponentInterface {
     if (this.scrollX && typeof left === 'number' && Number.isFinite(left)) {
       coordinates.left = { value: left, animated, duration }
     }
-    if (this.renderCoordinates) Object.assign(this.renderCoordinates, coordinates)
-    if (!this.pendingAnchor) this.scroll.write(coordinates)
+    if (this.pendingAnchor) return
+    if (this.renderCoordinates) {
+      Object.assign(this.renderCoordinates, coordinates)
+    } else if (this.mpScrollIntoViewOffset != null && this.mpScrollIntoView &&
+      (!this.scrollX || !this.scrollY) && (coordinates.top || coordinates.left)) {
+      // Awaiting this method can be followed by an axis change in the same task.
+      // A standalone method need not render, so expire only its own batch.
+      this.renderCoordinates = coordinates
+      setTimeout(() => {
+        if (this.renderCoordinates === coordinates) this.renderCoordinates = undefined
+      }, 0)
+    }
+    this.scroll.write(coordinates)
   }
 
   disconnectedCallback () {
@@ -235,6 +247,11 @@ export class ScrollView implements ComponentInterface {
   @Method()
   async mpScrollIntoViewMethod (selector: string) {
     if (typeof selector !== 'string') return
+    if (!selector) {
+      this.scroll.cancelAnchor()
+      if (this.pendingAnchor) this.pendingAnchor.find = () => undefined
+      return
+    }
     const find = this.scroll.capture(selector)
     if (!find()) return
     this.scroll.cancelAnchor()
@@ -251,7 +268,12 @@ export class ScrollView implements ComponentInterface {
       top: { value: parseScrollCoordinate(this.mpScrollTop) },
       left: { value: parseScrollCoordinate(this.mpScrollLeft) },
     })
-    if (this.mpScrollIntoViewOffset != null) this.mpScrollIntoViewMethod(this.mpScrollIntoView)
+    if (!this.mpScrollIntoView || (!this.scrollX && !this.scrollY)) return
+    const find = this.scroll.capture(this.mpScrollIntoView)
+    // Preserve native timing on visible mounts, but keep hidden requests alive.
+    if (this.mpScrollIntoViewOffset != null || this.el.getClientRects?.().length === 0 || find()?.getClientRects?.().length === 0) {
+      this.scroll.align(find)
+    }
   }
 
   upperAndLower = debounce(() => {

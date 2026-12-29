@@ -43,7 +43,6 @@ interface ScrollState {
   alignment?: ScrollLogicalPosition
   scrollX: boolean
   scrollY: boolean
-  animated: boolean
   top?: number
   left?: number
   anchor?: ReturnType<ScrollController['capture']>
@@ -55,6 +54,7 @@ function ScrollView (props: IProps) {
   const isScrollingRef = useRef<boolean>(false)
   const controller = useRef<ScrollController | null>(null)
   const lastScroll = useRef<ScrollState | null>(null)
+  const animated = useRef(true)
   const offset = props.scrollIntoViewOffset ?? undefined
   const [containerHeight, setContainerHeight] = useState(0)
   const onTouchMove = (e) => {
@@ -63,9 +63,14 @@ function ScrollView (props: IProps) {
     }
   }
 
+  // A pending retry reads the latest preference without replaying a completed anchor.
+  useEffect(() => {
+    animated.current = props.scrollWithAnimation ?? true
+  }, [props.scrollWithAnimation])
+
   useEffect(() => {
     const root = container.current as HTMLElement
-    const scroll = new ScrollController(root, () => ({ ...lastScroll.current!, retryNative: true }))
+    const scroll = new ScrollController(root, () => ({ ...lastScroll.current!, animated: animated.current }))
     controller.current = scroll
     return () => {
       scroll.disconnect()
@@ -87,7 +92,6 @@ function ScrollView (props: IProps) {
       alignment,
       scrollX: !!scrollX,
       scrollY: !!scrollY,
-      animated: props.scrollWithAnimation ?? true,
       top: props.scrollTop ?? (hidden && scrollY ? 0 : undefined),
       left: props.scrollLeft ?? (hidden && scrollX ? 0 : undefined),
     }
@@ -129,7 +133,7 @@ function ScrollView (props: IProps) {
       else scroll.resume()
     } else if (id) {
       const find = scroll.capture(id)
-      if (scroll.align(find, { initial: !previous && offset === undefined, axes: requested })) next.anchor = find
+      if (scroll.align(find, { initial: !previous, axes: requested })) next.anchor = find
     }
     if (!next.anchor) {
       if (scrollY) write('top')
@@ -141,7 +145,6 @@ function ScrollView (props: IProps) {
     props.scrollIntoView,
     props.scrollIntoViewAlignment,
     offset,
-    // Animation changes the next scroll, not the current position.
     props.scrollX,
     props.scrollY
   ])

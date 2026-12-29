@@ -241,7 +241,7 @@ it.each([undefined, 0])('stops native scrolling at a hidden replacement anchor (
     root.scrollLeft = 75
     await page.rootInstance.mpScrollIntoViewMethod('next')
     expect(scrollTo).toHaveBeenLastCalledWith({ left: 75, top: 0, behavior: 'instant' })
-    expect(next.scrollIntoView).toHaveBeenCalledTimes(offset === undefined ? 1 : 0)
+    expect(next.scrollIntoView).not.toHaveBeenCalled()
   } finally {
     page.rootInstance.disconnectedCallback()
     scrollTo.mockRestore()
@@ -441,6 +441,49 @@ it.each(['x', 'y'])('retains a coordinate when both axes start disabled (scroll-
   }
 })
 
+it.each([
+  { axis: 'x', coordinate: 'top', left: 250, top: 400 },
+  { axis: 'y', coordinate: 'left', left: 400, top: 150 },
+])('keeps a standalone imperative $coordinate before enabling scroll-$axis', async ({
+  axis, coordinate, left, top
+}) => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    scrollX: axis !== 'x',
+    scrollY: axis !== 'y',
+    mpScrollIntoView: 'anchor',
+    mpScrollIntoViewOffset: 0,
+    mpScrollIntoViewAlignment: 'start',
+  })
+  try {
+    await page.rootInstance.mpScrollToMethod({ [coordinate]: 400 })
+    root.setAttribute(`scroll-${axis}`, 'true')
+    await page.waitForChanges()
+    expect([root.scrollLeft, root.scrollTop]).toEqual([left, top])
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it('expires a standalone scrollTo even when it causes no render', async () => {
+  const { page, root, scrollTo } = await createOffsetFixture({
+    mpScrollIntoView: 'anchor',
+    mpScrollIntoViewOffset: 0,
+    mpScrollIntoViewAlignment: 'start',
+  })
+  try {
+    jest.useFakeTimers()
+    await page.rootInstance.mpScrollToMethod({ top: 400 })
+    jest.advanceTimersByTime(1)
+    jest.useRealTimers()
+    root.setAttribute('scroll-x', 'true')
+    await page.waitForChanges()
+    expect([root.scrollLeft, root.scrollTop]).toEqual([250, 150])
+  } finally {
+    jest.useRealTimers()
+    scrollTo.mockRestore()
+  }
+})
+
 it('keeps the latest coordinate when scrollTo follows a prop before enabling another axis', async () => {
   const { page, root, scrollTo } = await createOffsetFixture({
     mpScrollIntoView: 'anchor', mpScrollIntoViewOffset: 0, mpScrollIntoViewAlignment: 'start',
@@ -572,6 +615,36 @@ it.each(['prop', 'method', 'replace', 'clear', 'disconnect', 'half scale'])('ret
     page.rootInstance.disconnectedCallback()
     jest.useRealTimers()
     style.mockRestore()
+    scrollTo.mockRestore()
+  }
+})
+
+it.each(['mount', 'prop', 'method', 'clear method'])('retries a hidden native anchor only while requested (%s)', async entry => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({
+    mpScrollIntoViewAlignment: 'start', mpScrollIntoView: entry === 'mount' ? 'anchor' : undefined,
+  })
+  const hidden = entry === 'prop' ? root : target
+  hidden.getClientRects = () => ({ length: hidden.hidden ? 0 : 1 } as DOMRectList)
+  target.scrollIntoView = jest.fn(() => { root.scrollTop = 150 })
+  jest.useFakeTimers()
+  try {
+    hidden.hidden = true
+    if (entry === 'mount') page.rootInstance.componentDidLoad()
+    else if (entry === 'prop') root.setAttribute('scroll-into-view', 'anchor')
+    else await page.rootInstance.mpScrollIntoViewMethod('anchor')
+    await Promise.resolve()
+    jest.advanceTimersByTime(1050)
+    expect(target.scrollIntoView).not.toHaveBeenCalled()
+    if (entry === 'clear method') await page.rootInstance.mpScrollIntoViewMethod('')
+    hidden.hidden = false
+    jest.advanceTimersByTime(1050)
+    expect(root.scrollTop).toBe(entry === 'clear method' ? 0 : 150)
+    expect(target.scrollIntoView).toHaveBeenCalledTimes(entry === 'clear method' ? 0 : 1)
+    expect(scrollTo).not.toHaveBeenCalled()
+    expect(jest.getTimerCount()).toBe(0)
+  } finally {
+    page.rootInstance.disconnectedCallback()
+    jest.useRealTimers()
     scrollTo.mockRestore()
   }
 })
