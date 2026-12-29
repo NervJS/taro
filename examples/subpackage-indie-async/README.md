@@ -29,18 +29,19 @@ pnpm --filter subpackage-indie-async-example run dev
 
 ### 配置与产物对应
 
-`asyncSubPackages` 规则决定动态 import chunk 的物理目录，`test` 匹配 `taro-project/src/` 相对路径（省略扩展名），`root` 为 `dist/` 相对目录：
+`asyncSubPackages` 规则决定动态 import chunk 的物理目录，`test` 匹配 `taro-project/src/` 相对路径（省略扩展名），`root` 为 `dist/` 相对目录；支持 `minChunks: 2` 跨异步分包自动共享抽离与 `minChunks: 1` 全局纯异步兜底：
 
-| test | 源码文件 | 产物目录 | 说明 |
+| 规则条件 | 源码文件 | 产物目录 | 说明 |
 | --- | --- | --- | --- |
-| `pages/sub1/OnlySub1` | `pages/sub1/OnlySub1.jsx` | `pages/sub1-async/` | 私有异步组件 |
-| `pages/sub2/OnlySub2` | `pages/sub2/OnlySub2.jsx` | `pages/sub2-async/` | 私有异步组件 |
-| `components/SharedBySub1Sub2` | `components/SharedBySub1Sub2.jsx` | `pages/shared-async/` | 两页共享模块 |
-| `components/heavy-content/index` | `components/heavy-content/index.jsx` | `pages/heavy-async/` | 单独指定重组件，priority 10 |
+| `test: 'pages/sub1/OnlySub1'` | `pages/sub1/OnlySub1.jsx` | `pages/sub1-async/` | Sub1 私有异步组件 |
+| `test: 'pages/sub2/OnlySub2'` | `pages/sub2/OnlySub2.jsx` | `pages/sub2-async/` | Sub2 私有异步组件 |
+| `test: 'components/heavy-content/index'` | `components/heavy-content/index.jsx` | `pages/heavy-async/` | 单独指定重组件，priority 10 |
+| `minChunks: 2`（省略 `test`） | `components/auto-shared/{index.jsx,data.json}`、`components/SharedBySub1Sub2.jsx` | `pages/shared-async/` | 自动抽离跨异步分包共享的 JS/CSS/JSON（含两页直接 `import()` 的未匹配组件） |
+| `minChunks: 1`（省略 `test`） | `components/FallbackPanel.jsx` | `pages/fallback-async/` | 全局纯异步兜底，承接未命中常规规则与 `minChunks >= 2` 的纯异步 chunk |
 
 `HeavyContent` 还带有一个私有 helper 与 `logo.png`：helper 随组件进入同一目标，图片仍按已有静态资源策略输出。
 
-每个异步目录包含编译器生成的加载入口三件套：`index.js` 同步 require 真实 chunk、`index.json` 为 `{}`、`index.wxml` 为 `<view />`。宿主的 [app.json](miniapp/app.json) 已注册 `pages/order/pages/{sub1-async,sub2-async,shared-async,heavy-async}`，`independent` 必须为 `false`。修改 `test` 或 `root` 后需同步更新宿主注册。
+每个异步目录包含编译器生成的加载入口三件套：`index.js` 同步 require 真实 chunk、`index.json` 为 `{}`、`index.wxml` 为 `<view />`。宿主的 [app.json](miniapp/app.json) 已注册 `pages/order/pages/{sub1-async,sub2-async,shared-async,heavy-async,fallback-async}`，`independent` 必须为 `false`。修改 `test` 或 `root` 后需同步更新宿主注册。
 
 ### 微信开发者工具验证
 
@@ -48,10 +49,10 @@ Node 测试不覆盖真实渲染、分包加载和样式命中，需在微信开
 
 1. 导入 `examples/subpackage-indie-async/miniapp/`，不要导入 `dist/`。
 2. 从原生首页分别打开 Sub1、Sub2。
-3. 在 Sub1 依次点击"动态导入 OnlySub1"、"动态导入 SharedBySub1Sub2"、"动态导入 HeavyContent"，确认组件渲染、图片显示，且调试器无加载错误。
-4. 在 Sub2 同样点击三个按钮，确认共享模块和 heavy 组件不重复、状态一致。
-5. 打开 `pages/order/pages/heavy-async/`，确认 heavy 的真实异步 chunk 与加载入口三件套都在该目录，且没有把 `OnlySub1`、`OnlySub2` 等模块连带搬入。
-6. 打开 Sub1/Sub2 页面 WXSS，确认 `.heavy`、`.only1`、`.only2`、`.shared` 样式实际命中；如未命中，检查异步 chunk 对应的 WXSS 是否已按 `import()` 语义注入消费页面。
+3. 在 Sub1 依次点击"动态导入 OnlySub1"、"动态导入 SharedBySub1Sub2"、"动态导入 HeavyContent"、"动态导入 FallbackPanel（minChunks: 1）"，确认组件渲染（含 OnlySub1 内部的 `AutoSharedBadge` 与 JSON 文案）、图片显示，且调试器无加载错误。
+4. 在 Sub2 同样点击三个按钮，确认 `OnlySub2` 内的 `AutoSharedBadge`、`SharedBySub1Sub2` 与 `HeavyContent` 均从 `pages/shared-async/` / `pages/heavy-async/` 加载且不重复打包。
+5. 打开 `pages/order/pages/shared-async/` 与 `pages/order/pages/fallback-async/`，确认 `auto-shared`（含 `data.json`）、`SharedBySub1Sub2` 落在 `shared-async/`，`FallbackPanel` 落在 `fallback-async/`，均生成加载入口三件套。
+6. 打开 Sub1/Sub2 页面 WXSS，确认 `.heavy`、`.only1`、`.only2`、`.shared`、`.auto-shared-badge`、`.fallback-panel` 样式实际命中；如未命中，检查异步 chunk 对应的 WXSS 是否已按 `import()` 语义注入消费页面。
 7. 通过调试器/真机确认动态 import 失败时进入业务 `catch`，不永久 pending。
 
 异步组件样式已由编译器回填到消费页面的 `index.wxss`（`only`、`shared`、`heavy` 深层后代选择器均命中），不再残留根级散落 WXSS。函数级 byte 校验不代替微信最终包体积检查。

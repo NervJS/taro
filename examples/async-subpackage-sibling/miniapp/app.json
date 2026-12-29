@@ -1,0 +1,21 @@
+{
+  "pages": ["pages/entry/index", "pages/modal-host/index"],
+  "subPackages": [
+    {
+      "root": "pages/cart",
+      "pages": ["pages/cart/index"]
+    },
+    {
+      "root": "pages/cart-async",
+      "pages": ["index"],
+      "independent": false
+    }
+  ],
+  "window": {
+    "backgroundTextStyle": "light",
+    "navigationBarBackgroundColor": "#fff",
+    "navigationBarTitleText": "并列异步分包宿主",
+    "navigationBarTextStyle": "black"
+  },
+  "lazyCodeLoading": "requiredComponents"
+}
