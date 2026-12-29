@@ -31,6 +31,7 @@ export default function Sub1Page() {
   const [OnlySub1Comp, setOnlySub1Comp] = useState(null)
   const [SharedComp, setSharedComp] = useState(null)
   const [HeavyComp, setHeavyComp] = useState(null)
+  const [FallbackComp, setFallbackComp] = useState(null)
 
   // 仅 sub1 消费：chunk 归属 pages/sub1-async
   const loadOnlySub1 = useCallback(async () => {
@@ -73,6 +74,20 @@ export default function Sub1Page() {
     }
   }, [])
 
+  // 未配置 test 且仅 sub1 消费：由 minChunks: 1 兜底到 pages/fallback-async
+  const loadFallback = useCallback(async () => {
+    Taro.showLoading({ title: '动态加载中' })
+    try {
+      const module = await import('../../components/FallbackPanel')
+      setFallbackComp(() => module.default)
+      setStatus('FallbackPanel 加载完成（pages/fallback-async，minChunks: 1 兜底）')
+    } catch (err) {
+      setStatus(`FallbackPanel 加载失败：${err.message}`)
+    } finally {
+      Taro.hideLoading()
+    }
+  }, [])
+
   return (
     <View className="sub1-page">
       <View className="header">
@@ -87,6 +102,9 @@ export default function Sub1Page() {
         </Button>
         <Button className="button" onClick={loadHeavy}>
           动态导入 HeavyContent
+        </Button>
+        <Button className="button" onClick={loadFallback}>
+          动态导入 FallbackPanel（minChunks: 1）
         </Button>
       </View>
       {!!status && (
@@ -104,6 +122,7 @@ export default function Sub1Page() {
       {OnlySub1Comp && <OnlySub1Comp />}
       {SharedComp && <SharedComp />}
       {HeavyComp && <HeavyComp />}
+      {FallbackComp && <FallbackComp />}
     </View>
   )
 }
