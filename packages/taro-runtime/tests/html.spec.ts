@@ -337,6 +337,38 @@ describe('html with <style>', () => {
   })
 })
 
+describe('unquoted attribute value', () => {
+  test.each([
+    ['<a href=/detail/1>Go</a>', '/detail/1'],
+    ['<a href = /detail/1 >Go</a>', '/detail/1'],
+    ['<a href=https://taro.zone/docs/?a=1>Go</a>', 'https://taro.zone/docs/?a=1'],
+  ])('should keep slashes in %s', (html, href) => {
+    const res = parser(html + '<p>next</p>', document)
+    expect(res).toHaveLength(2)
+    expect(res[0].getAttribute('href')).toBe(href)
+    expect(res[0].textContent).toBe('Go')
+    expect(res[1].textContent).toBe('next')
+  })
+
+  test('should keep attributes after a value with slashes', () => {
+    const [el] = parser('<div data-url=/a/b title=foo>text</div>', document)
+    expect(el.getAttribute('data-url')).toBe('/a/b')
+    expect(el.getAttribute('title')).toBe('foo')
+    expect(el.textContent).toBe('text')
+  })
+
+  test.each([
+    ['<img src=/a/b.png/>', '/a/b.png'],
+    ['<img src="/a/b.png"/>', '/a/b.png'],
+    ['<img src=/a/b.png />', '/a/b.png'],
+  ])('should still self-close %s', (html, src) => {
+    const res = parser('<div>' + html + 'text</div>', document)
+    const [img, text] = res[0].childNodes
+    expect(img.getAttribute('src')).toBe(src)
+    expect(text.textContent).toBe('text')
+  })
+})
+
 describe('html with tag should be skipped', () => {
   test('scanSkipTag should skip script', () => {
     const s = '<script type="text/javascript"> </script><div></div>'
