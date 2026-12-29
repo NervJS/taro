@@ -181,7 +181,7 @@ describe('PR 3.3 runtime entry integration & side-effect guards', () => {
       expect(res.status).toBe(1)
       expect(res.stdout).toBe('')
       expect(res.stderr).toContain('不受 Taro 4.4.0+ 支持')
-      expect(res.stderr).toContain('^20.19.0 || >=22.12.0')
+      expect(res.stderr).toContain('^20.19.0 || >=22.13.0')
       expect(res.stderr).toContain('推荐 Node.js 24 LTS，或使用符合核心支持范围的版本')
       expect(fs.existsSync(poisonedFixture.sentinelPath)).toBe(false)
     })
@@ -224,13 +224,13 @@ describe('PR 3.3 runtime entry integration & side-effect guards', () => {
       expect(res.status).toBe(0)
       expect(res.stdout).toContain(`Taro CLI: ${CLI_PKG_VERSION}`)
       expect(res.stdout).toContain('Node.js: v18.20.8')
-      expect(res.stdout).toContain('Supported Node.js range: ^20.19.0 || >=22.12.0')
+      expect(res.stdout).toContain('Supported Node.js range: ^20.19.0 || >=22.13.0')
       expect(res.stderr).toBe('')
       expect(fs.existsSync(poisonedFixture.sentinelPath)).toBe(false)
     })
 
-    it('warns exactly once across bin/taro + CLI on transitional Node 20.0.0 and continues', () => {
-      const res = runBin(stubFixture, 'v20.0.0', ['build'])
+    it.each(['v20.0.0', 'v22.12.0'])('warns exactly once across bin/taro + CLI on transitional Node %s and continues', (nodeVersion) => {
+      const res = runBin(stubFixture, nodeVersion, ['build'])
       expect(res.status).toBe(0)
       expect(res.stdout).toContain('BANNER_PRINTED')
       expect(res.stdout).toContain('CLI_RUN_OK')
@@ -238,7 +238,7 @@ describe('PR 3.3 runtime entry integration & side-effect guards', () => {
       expect(matches).toHaveLength(1)
     })
 
-    it.each(['v20.19.0', 'v24.13.0'])('runs silently on supported Node %s', (nodeVersion) => {
+    it.each(['v20.19.0', 'v22.13.0', 'v23.11.0', 'v24.13.0'])('runs silently on supported Node %s', (nodeVersion) => {
       const res = runBin(stubFixture, nodeVersion, ['build'])
       expect(res.status).toBe(0)
       expect(res.stdout).toContain('BANNER_PRINTED')

@@ -5,8 +5,8 @@
  * D01 / D02: Taro Node.js engines.node 全仓清单扫描与一致性校验脚本
  *
  * 用法：
- *   node scripts/check-node-engines.js --mode=inventory [--expected "^20.19.0 || >=22.12.0"] [--json report.json]
- *   node scripts/check-node-engines.js --mode=check [--expected "^20.19.0 || >=22.12.0"] [--expected-packages manifest.json] [--json report.json]
+ *   node scripts/check-node-engines.js --mode=inventory [--expected "^20.19.0 || >=22.13.0"] [--json report.json]
+ *   node scripts/check-node-engines.js --mode=check [--expected "^20.19.0 || >=22.13.0"] [--expected-packages manifest.json] [--json report.json]
  *   node scripts/check-node-engines.js --self-test
  */
 
@@ -15,7 +15,7 @@ const os = require('os')
 const path = require('path')
 const { execFileSync } = require('child_process')
 
-const DEFAULT_CORE_RANGE = '^20.19.0 || >=22.12.0'
+const DEFAULT_CORE_RANGE = '^20.19.0 || >=22.13.0'
 
 /**
  * napi-rs target triple 到 npm 平台包目录/包名的映射。
@@ -49,7 +49,7 @@ const APPROVED_EXCEPTIONS = [
   {
     name: 'eslint-config-taro',
     expected: '^20.19.0 || ^22.13.0 || >=24',
-    reason: '#19782 的 typescript-eslint 8 引入 eslint-visitor-keys@5，严格安装不支持 Node 22.12 和 23',
+    reason: '#19782 的 typescript-eslint 8 引入 eslint-visitor-keys@5，严格安装额外排除 Node 23',
     owner: 'eslint-config-taro 维护者',
     approvedBy: 'docs/taro-4.4.0-node/migration-guide.md#eslint-config-taro（随该例外合入生效）',
     reviewCondition: 'eslint-visitor-keys 放宽 Node 要求或 Taro 核心范围变更时复查'
@@ -1124,16 +1124,17 @@ function runSemverAndWorkspaceSelfTests (tmpDir, core) {
   })
 
   const exDir = path.join(tmpDir, 'case-exceptions')
+  const stricterRange = '^20.19.0 || ^22.13.0 || >=24'
   buildSelfTestFixture(exDir, core)
   writePkg(exDir, 'packages/eslint-config-taro/package.json', {
     name: 'eslint-config-taro',
     version: '4.4.0',
-    engines: { node: '^20.19.0 || >=22.13.0' }
+    engines: { node: stricterRange }
   })
   const strictOk = evaluateEngines({
     rootDir: exDir,
     expectedCoreRange: core,
-    exceptions: [mkEx('eslint-config-taro', '^20.19.0 || >=22.13.0')]
+    exceptions: [mkEx('eslint-config-taro', stricterRange)]
   })
   assertTest(strictOk.summary.failureCount === 0 && strictOk.summary.approvedExceptionCount === 1, '合法严格子集例外应通过')
 
@@ -1143,7 +1144,7 @@ function runSemverAndWorkspaceSelfTests (tmpDir, core) {
     'bad-range',
     '>=22.013.0',
     '>=22.13.0-',
-    '>=22.12.0-rc.1',
+    '>=22.13.0-rc.1',
     '>=24.0.0 <20.0.0',
     core
   ]
@@ -1167,7 +1168,7 @@ function runSemverAndWorkspaceSelfTests (tmpDir, core) {
     rootDir: exDir,
     expectedCoreRange: core,
     exceptions: [
-      mkEx('eslint-config-taro', '^20.19.0 || >=22.13.0'),
+      mkEx('eslint-config-taro', stricterRange),
       mkEx('eslint-config-taro', '^20.19.0 || >=22.14.0')
     ]
   })

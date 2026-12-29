@@ -5,7 +5,7 @@ import * as path from 'node:path'
 // eslint-disable-next-line @typescript-eslint/no-var-requires
 const checkNodeVersion = require('../../bin/check-node-version')
 
-const CORE_RANGE = '^20.19.0 || >=22.12.0'
+const CORE_RANGE = '^20.19.0 || >=22.13.0'
 
 describe('check-node-version (PR 3.2)', () => {
   beforeEach(() => {
@@ -28,6 +28,7 @@ describe('check-node-version (PR 3.2)', () => {
       expect(meta.version).toBe(cliPkg.version)
       expect(meta.supportedRange).toBe(cliPkg.engines.node)
       expect(meta.supportedRange).toBe(CORE_RANGE)
+      expect(checkNodeVersion.DEFAULT_SUPPORTED_RANGE).toBe(CORE_RANGE)
     })
 
     it('ignores unrelated package.json in process.cwd()', () => {
@@ -70,7 +71,8 @@ describe('check-node-version (PR 3.2)', () => {
       'v21.7.3',
       'v22.0.0',
       'v22.11.0',
-      'v22.12.0-rc.1'
+      'v22.12.0',
+      'v22.13.0-rc.1'
     ])('marks %s as transitional (warn once and continue)', version => {
       const res = checkNodeVersion.evaluateNodeVersion(version, CORE_RANGE)
       expect(res.status).toBe('transitional')
@@ -79,7 +81,6 @@ describe('check-node-version (PR 3.2)', () => {
     it.each([
       'v20.19.0',
       'v20.19.2',
-      'v22.12.0',
       'v22.13.0',
       'v22.23.0',
       'v23.11.0',
@@ -87,7 +88,7 @@ describe('check-node-version (PR 3.2)', () => {
       'v24.13.0',
       'v25.1.0',
       'v26.0.0'
-    ])('marks %s as supported (no odd/even rejection >= 22.12.0)', version => {
+    ])('marks %s as supported (no odd/even rejection >= 22.13.0)', version => {
       const res = checkNodeVersion.evaluateNodeVersion(version, CORE_RANGE)
       expect(res.status).toBe('supported')
     })
