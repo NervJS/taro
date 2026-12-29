@@ -64,13 +64,20 @@ jobs:
       - name: Record Node 20.19.0 path
         shell: bash
         run: echo "NODE_20_19_0=$(which node)" >> "$GITHUB_ENV"
-      - name: Prepare Node 22.12.0 (22.x floor)
+      - name: Prepare Node 22.12.0 (transitional)
         uses: actions/setup-node@v6
         with:
           node-version: '22.12.0'
       - name: Record Node 22.12.0 path
         shell: bash
         run: echo "NODE_22_12_0=$(which node)" >> "$GITHUB_ENV"
+      - name: Prepare Node 22.13.0 (22.x floor)
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22.13.0'
+      - name: Record Node 22.13.0 path
+        shell: bash
+        run: echo "NODE_22_13_0=$(which node)" >> "$GITHUB_ENV"
       - name: Setup Node.js 24.x (recommended)
         uses: actions/setup-node@v6
         with:
@@ -86,7 +93,7 @@ jobs:
         run: |
           mkdir -p /tmp/node-policy-reports
           node scripts/check-node-engines.js --self-test
-          node scripts/check-node-engines.js --mode=check --expected "^20.19.0 || >=22.12.0" --json /tmp/node-policy-reports/engines-check.json
+          node scripts/check-node-engines.js --mode=check --expected "^20.19.0 || >=22.13.0" --json /tmp/node-policy-reports/engines-check.json
       - name: Verify tarball validator self-test (D06)
         shell: bash
         run: node scripts/verify-node-tarball.js --self-test --with-pnpm
@@ -122,7 +129,7 @@ jobs:
             --expected-version "$CLI_VER" \
             --tgz-dir /tmp/node-policy-tgz/deps \
             --report /tmp/node-policy-reports/audit-tgz.json
-      - name: Verify clean consumer across Node 18/20.18/20.19/22.12/24 (D04/D07)
+      - name: Verify clean consumer across Node 18/20.18/20.19/22.12/22.13/24 (D04/D07)
         shell: bash
         run: |
           deps=()
@@ -137,6 +144,7 @@ jobs:
             --node "$NODE_20_18_3" \
             --node "$NODE_20_19_0" \
             --node "$NODE_22_12_0" \
+            --node "$NODE_22_13_0" \
             --node "$NODE_24" \
             --with-pnpm \
             --report /tmp/node-policy-reports/verify-consumer.json
@@ -193,7 +201,7 @@ jobs:
       - name: Install dependencies
         run: pnpm -r install --frozen-lockfile
       - name: Verify engines.node consistency (D01/D02)
-        run: node scripts/check-node-engines.js --mode=check --expected "^20.19.0 || >=22.12.0"
+        run: node scripts/check-node-engines.js --mode=check --expected "^20.19.0 || >=22.13.0"
       - name: Lint
         run: pnpm lint
       - name: Download artifact bindings-${{ matrix.target }}

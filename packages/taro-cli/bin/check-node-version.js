@@ -6,7 +6,7 @@ const os = require('os')
 const path = require('path')
 const semver = require('semver')
 
-const DEFAULT_SUPPORTED_RANGE = '^20.19.0 || >=22.12.0'
+const DEFAULT_SUPPORTED_RANGE = '^20.19.0 || >=22.13.0'
 const RECOMMENDED_NODE_VERSION = '24 LTS'
 const MIN_MAJOR_VERSION = 20
 const WARNED_SYMBOL = Symbol.for('taro.cli.nodeVersionWarned')

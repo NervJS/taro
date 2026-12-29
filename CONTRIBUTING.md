@@ -6,7 +6,7 @@
 
 ### 1. 环境准备
 
-> 需要安装 [Node.js](https://nodejs.org/en/)（支持范围 `^20.19.0 || >=22.12.0`，推荐 **Node.js 24 LTS**）及 [pnpm 10](https://pnpm.io/zh/installation)（仓库固定版本 `10.0.0`）
+> 需要安装 [Node.js](https://nodejs.org/en/)（支持范围 `^20.19.0 || >=22.13.0`，推荐 **Node.js 24 LTS**）及 [pnpm 10](https://pnpm.io/zh/installation)（仓库固定版本 `10.0.0`）
 
 首先把 Taro 仓库 fork 一份到自己的 Github，然后从个人仓库把项目 clone 到本地，项目默认是 `main` 分支。
 

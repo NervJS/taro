@@ -65,7 +65,7 @@
 
 ### Requirements
 
-Taro 4.4.0 and later require Node.js `^20.19.0 || >=22.12.0` (**Node.js 24 LTS** recommended). Projects staying on Node.js 18 should pin Taro `4.3.x`. See the [Taro 4.4.0 Node.js Migration Guide](./docs/taro-4.4.0-node/migration-guide.md) for details.
+Taro 4.4.0 and later require Node.js `^20.19.0 || >=22.13.0` (**Node.js 24 LTS** recommended). Projects staying on Node.js 18 should pin Taro `4.3.x`. See the [Taro 4.4.0 Node.js Migration Guide](./docs/taro-4.4.0-node/migration-guide.md) for details.
 
 ### Version
 
