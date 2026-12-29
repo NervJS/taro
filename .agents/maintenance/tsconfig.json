@@ -7,8 +7,6 @@
     "allowImportingTsExtensions": true,
     "noEmit": true,
     "strictNullChecks": false,
-    "noUnusedLocals": false,
-    "noUnusedParameters": false,
     "types": ["node"]
   },
   "include": ["src/**/*.ts", "tests/**/*.ts", "../skills/*/scripts/*.ts"]

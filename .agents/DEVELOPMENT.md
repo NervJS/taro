@@ -1,8 +1,15 @@
 # Taro development commands
 
-Use Node.js 24 and the pnpm version pinned in the root
-[`package.json`](../package.json). Keep changes compatible with the full
-`engines.node` range. Run commands from the workspace root.
+Run commands from the workspace root with the pnpm version pinned in the
+[root package.json](../package.json). Keep Taro packages compatible with
+its full `engines.node` range, including supported Node.js 20 releases.
+
+For TypeScript scripts and tests in [`.agents`](package.json) and
+[`.github/scripts`](../.github/scripts/package.json), use Node.js 24.3 or
+later (recommended) or Node.js 22.18 or later on the 22.x line. These
+versions run `.ts` files directly without the experimental warning on
+stderr. Use the project-specific [type checks below](#choose-checks-by-change)
+to catch type errors.
 
 ## Install and build
 

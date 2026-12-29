@@ -23,7 +23,7 @@ function fixture (entries, target = source, companions = []) {
   }
   const read = paths => Object.entries(files).filter(([file]) => paths.some(p => file === p || file.startsWith(p + '/')))
     .flatMap(([file, code]: [string, string]) => code.split('\n').map(line => 'a'.repeat(40) + ':' + file + '\0' + line)).join('\n')
-  const grep = (paths, flag, option, pattern) => {
+  const grep = (paths, _flag, _option, pattern) => {
     const lines = read(paths)
     if (!pattern.startsWith('^[[:space:]]*import')) return lines
     const matches = lines.split('\n').filter(line => /\0\s*import\s+[*{]/.test(line))

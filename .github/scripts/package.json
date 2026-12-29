@@ -1,4 +1,7 @@
 {
   "private": true,
-  "type": "module"
+  "type": "module",
+  "engines": {
+    "node": "^22.18.0 || >=24.3.0"
+  }
 }
