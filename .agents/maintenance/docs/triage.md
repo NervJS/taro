@@ -27,7 +27,11 @@ JSON
 - Supply the rendered form, label names and optionally candidate issues and PRs
   from the same repository. Candidates can include a redacted `body`. Only
   supplied PRs can include `commits` as subject lines. The report considers up
-  to ten per PR. It never looks up a referenced number.
+  to ten per PR. It never looks up a referenced number. Keep search order.
+  All paths rank the first eight distinct, eligible candidates. To simulate
+  a partial, failed or skipped search, set `search` to `incomplete`,
+  `unavailable` or `skipped`. These states discard candidates and preserve
+  the previous comment. A complete search with no hits can still update it.
 - An existing `bug` or `enhancement` label selects a
   [label policy](../../../.github/advanced-issue-labeler.yml). The preview
   omits existing labels and flags conflicting single-choice fields. Both
@@ -40,7 +44,8 @@ JSON
   link, steps or target. The checks assume the repository's form headings.
 - `matches` includes evidence codes and heuristic scores. References in either
   direction, distinctive title overlap, diagnostic codes and stack paths
-  help rank candidates. Review `possibleDuplicate` manually. The comment
+  help rank candidates. Conflicting platform or compiler selections suppress
+  title evidence. Explicit references still count. Review `possibleDuplicate` manually. The comment
   contains only fixed prompts and up to three high-confidence references.
   How many relevant results were absent from search is unknown.
   Weak matches, raw inputs and reasons stay out of the comment.
@@ -77,6 +82,11 @@ and related numbers before review. Compare them with a maintainer's complete
 set for the same scope, including relevant items that were missed. An empty
 confirmed list explicitly rejects all suggestions. Omit an unreviewed list
 to keep its proposals pending. Each proposal counts at most once per issue.
+
+For labels and references separately, `reviewCoverage` is the fraction of
+issues with a confirmed list, including an empty list. `unreviewedIssues`
+includes `unreviewedEmpty`, the issues with neither a judgment nor a proposal.
+`pending` counts proposals only. Review silent cases when measuring recall.
 
 `precision` is the accepted share of reviewed proposals. `recall` is the
 accepted share of the confirmed set. `labels.correctionRate` is the rejected

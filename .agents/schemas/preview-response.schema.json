@@ -38,7 +38,7 @@
           "required": ["reason", "writes", "digest"],
           "additionalProperties": false,
           "properties": {
-            "reason": { "enum": ["read-only", "empty", "unchanged", "create", "update"] },
+            "reason": { "enum": ["read-only", "empty", "unchanged", "search-unavailable", "create", "update"] },
             "digest": { "anyOf": [{ "type": "null" }, { "$ref": "#/definitions/digest" }] },
             "writes": {
               "type": "array",

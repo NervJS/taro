@@ -18,12 +18,22 @@ function javascript (runner, data, limit) {
   const failures = []
   let passedCases = 0
   let skippedCases = 0
+  let passedSuites = 0
+  let pendingSuites = 0
   let incomplete = false
   let failedCases = 0
   let suiteError = false
   for (const [suite, file] of data.testResults.entries()) {
     assert.ok(Array.isArray(file.assertionResults), 'Expected test assertions')
     if (!['passed', 'failed', 'skipped'].includes(file.status) && !(runner === 'jest' && file.status === 'focused')) incomplete = true
+    if (runner === 'jest') {
+      // Jest 27 reports an entirely pending file as passed. Newer versions mark it skipped.
+      const legacySkipped = file.status === 'passed' && file.assertionResults.length > 0 &&
+        file.assertionResults.every(item => item.status === 'pending')
+      if (file.status === 'skipped' && file.assertionResults.some(item => item.status === 'passed')) incomplete = true
+      if (file.status === 'skipped' || legacySkipped) pendingSuites++
+      else if (file.status === 'passed' || file.status === 'focused') passedSuites++
+    }
     const before = failedCases
     for (const [index, item] of file.assertionResults.entries()) {
       if (item.status === 'passed') passedCases++
@@ -40,6 +50,12 @@ function javascript (runner, data, limit) {
       suiteError = true
       if (failures.length < limit) failures.push({ suite, category: diagnose(file.message ?? '').category ?? 'suite' })
     }
+  }
+  // Jest counts files, while Vitest also counts nested suites.
+  if (runner === 'jest') {
+    if (data.numTotalTestSuites !== undefined && data.numTotalTestSuites !== data.testResults.length) incomplete = true
+    if (data.numPassedTestSuites !== undefined && data.numPassedTestSuites !== passedSuites) incomplete = true
+    if (data.numPendingTestSuites !== undefined && data.numPendingTestSuites !== pendingSuites) incomplete = true
   }
   const total = count(data.numTotalTests)
   const complete = !incomplete && !data.wasInterrupted && passedCases === passed && failedCases === failed &&

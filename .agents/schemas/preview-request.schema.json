@@ -20,6 +20,7 @@
     "id": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
     "ids": { "type": "array", "items": { "$ref": "#/definitions/id" } },
     "strings": { "type": "array", "items": { "type": "string" } },
+    "search": { "enum": ["available", "incomplete", "unavailable", "skipped"] },
     "repo": { "type": "string", "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$" },
     "issue": {
       "type": "object",
@@ -57,6 +58,7 @@
         "repo": { "$ref": "#/definitions/repo" },
         "issue": { "$ref": "#/definitions/issue" },
         "candidates": { "$ref": "#/definitions/candidates" },
+        "search": { "$ref": "#/definitions/search" },
         "previousComment": {
           "type": "object",
           "additionalProperties": false,
@@ -159,6 +161,19 @@
               "candidates": { "$ref": "#/definitions/candidates" },
               "confirmedLabels": { "$ref": "#/definitions/strings" },
               "confirmedRelated": { "$ref": "#/definitions/ids" },
+              "provenance": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["ruleVersion", "ruleOrder", "modelStatus"],
+                "properties": {
+                  "source": { "type": "string" },
+                  "ruleVersion": { "$ref": "#/definitions/id" },
+                  "ruleOrder": { "$ref": "#/definitions/ids" },
+                  "ranking": { "enum": ["rules", "model"] },
+                  "modelStatus": { "type": "string" },
+                  "search": { "$ref": "#/definitions/search" }
+                }
+              },
               "aiOrder": { "description": "Untrusted recorded proposal. The scorer discards invalid permutations." }
             }
           }

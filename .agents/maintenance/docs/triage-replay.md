@@ -23,6 +23,7 @@ node .agents/maintenance/src/report.ts triage-replay - <<'JSON'
       ],
       "confirmedLabels": ["F-react"],
       "confirmedRelated": [9],
+      "provenance": { "ruleVersion": 2, "ruleOrder": [8, 9], "modelStatus": "applied", "ranking": "model", "search": "available" },
       "aiOrder": [9, 8]
     }
   ]
@@ -40,11 +41,15 @@ JSON
   array means the reviewer confirmed no items. `metrics` covers the full
   rule cohort. `results` returns rule suggestions, missing field codes and
   counts of accepted suggestions per issue. Unknown counts stay null.
-- Supply the recorded model ranking as `aiOrder`. The report compares only
-  exact permutations of two or three high-confidence suggestions with known
-  reference judgments. Unchanged orders count. Inspect the excluded outcomes
-  `ineligible`, `no-order`, `invalid-order` and `unreviewed` for selection bias.
-  An order alone cannot prove which provider produced it or when.
+  Read `reviewCoverage` and `unreviewedEmpty` alongside recall.
+- Copy the original adapter's `provenance` and the applied `result.related`
+  as `aiOrder`. Never reconstruct the original order from the current rules.
+  Pairing requires the same rule version and ordered shortlist, a recorded
+  model application, a permutation of two or three suggestions and an
+  independent judgment. Unchanged orders count.
+- Records without provenance still contribute to rule metrics. Inspect
+  `unverified`, `baseline-drift`, `not-applied`, `ineligible`, `no-order`,
+  `invalid-order` and `unreviewed` to see why cases were excluded from pairing.
 - In the example the rules place 8 first. The recorded order moves 9 first,
   so `comparison.improved` and `netHits` are both one. A lost first hit
   counts as `regressed`. Both-hit and both-missed cases count towards

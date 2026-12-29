@@ -1,7 +1,7 @@
-import { formatComment, scopedCandidates, triagePlan } from '../../../.github/scripts/src/triage-plan.ts'
+import { issueIntake } from './intake.ts'
 import { labelPlan } from './label-policy.ts'
 
-import type { IssueSnapshot } from '../../../.github/scripts/src/triage-plan.ts'
+import type { IssueSnapshot } from './intake.ts'
 
 function packageHints (input: string) {
   const pattern = /(?:^|[^\w.-])(?:packages\/taro-platform-|@tarojs\/plugin-platform-)(weapp|alipay|h5|tt|qq|jd|swan|ascf|harmony(?:-hybrid|-cpp)?)(?![\w-])/gi
@@ -13,9 +13,8 @@ function packageHints (input: string) {
 
 // Inputs should be redacted exports. Never fetch a URL or return raw fields.
 export function issuePlan (input: IssueSnapshot) {
-  const { repo, issue } = input
-  const sameRepo = scopedCandidates(input)
-  const { form, matches, related, missingInfo } = triagePlan(issue, sameRepo, repo)
+  const { issue } = input
+  const { form, ...decision } = issueIntake(input)
   const { labels, selected, unmapped } = labelPlan(form.fields, issue.labels)
   return {
     advisory: true,
@@ -27,9 +26,6 @@ export function issuePlan (input: IssueSnapshot) {
       packageHints: packageHints(issue.title + '\n' + issue.body)
     },
     checks: form.checks,
-    matches,
-    related,
-    missingInfo,
-    comment: formatComment({ related, missingInfo })
+    ...decision
   }
 }

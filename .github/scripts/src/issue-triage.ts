@@ -1,11 +1,11 @@
 import { pathToFileURL } from 'node:url'
 
 import { rankWithModel } from './triage-model.ts'
-import { formatComment, scopedCandidates, triagePlan, validNumber, validRepo } from './triage-plan.ts'
-import { marker, planComment, triageRuleVersion } from './triage-publication.ts'
+import { candidateLimit, formatComment, triagePlan, triageRuleVersion, validNumber, validRepo } from './triage-plan.ts'
+import { marker, planComment } from './triage-publication.ts'
 
 import type { Ranking } from './triage-model.ts'
-import type { IssueSnapshot } from './triage-plan.ts'
+import type { IssueSnapshot, SearchStatus } from './triage-plan.ts'
 import type { CommentWrite, PreviousComment } from './triage-publication.ts'
 
 type SearchItem = { number: number, repository_url: string, title: string, body?: string, pull_request?: unknown }
@@ -44,15 +44,20 @@ async function githubFetch (request: typeof fetch, path: string, token: string, 
   return res.json()
 }
 
-async function searchIssues (read: Read, query: string): Promise<SearchItem[] | null> {
+async function searchIssues (read: Read, query: string): Promise<{ search: SearchStatus, items: SearchItem[] }> {
+  if (!query) return { search: 'skipped', items: [] }
   try {
-    const search = await read<{ items: SearchItem[] }>(`/search/issues?q=${encodeURIComponent(query)}&per_page=9`)
-    if (Array.isArray(search?.items)) return search.items
+    // Allow one extra result for the issue itself.
+    const page = await read<{ items: SearchItem[], incomplete_results: boolean }>(
+      `/search/issues?q=${encodeURIComponent(query)}&per_page=${candidateLimit + 1}`
+    )
+    if (page?.incomplete_results === true) return { search: 'incomplete', items: [] }
+    if (page?.incomplete_results === false && Array.isArray(page.items)) return { search: 'available', items: page.items }
   } catch {
     // Search is optional. Never log a query or an upstream error body.
   }
   console.warn('Issue search unavailable. Continuing without candidates.')
-  return null
+  return { search: 'unavailable', items: [] }
 }
 
 async function findComment (read: Read, issuePath: string): Promise<PreviousComment | undefined> {
@@ -70,9 +75,9 @@ async function findComment (read: Read, issuePath: string): Promise<PreviousComm
   throw new Error('Could not verify comment uniqueness within the page limit')
 }
 
-function searchCandidates (items: SearchItem[] | null): IssueSnapshot['candidates'] {
+function searchCandidates (items: SearchItem[]): IssueSnapshot['candidates'] {
   const prefix = 'https://api.github.com/repos/'
-  return (items ?? []).flatMap(item => {
+  return items.flatMap(item => {
     if (typeof item?.title !== 'string' || typeof item.repository_url !== 'string' ||
       !item.repository_url.toLowerCase().startsWith(prefix)) return []
     return [{
@@ -124,19 +129,17 @@ export async function main (env: NodeJS.ProcessEnv, request: typeof fetch) {
     body: typeof raw.body === 'string' ? raw.body : '',
     labels: raw.labels.map(label => typeof label === 'string' ? label : label?.name)
   }
-  const query = buildSearchQuery(repo, issue.title)
-  const items = query ? await searchIssues(read, query) : []
-  const candidates = scopedCandidates({ repo, issue, candidates: searchCandidates(items) }).slice(0, 8)
-  const { related, missingInfo } = triagePlan(issue, candidates, repo)
+  const { search, items } = await searchIssues(read, buildSearchQuery(repo, issue.title))
+  const { candidates, related, missingInfo } = triagePlan({ repo, issue, search, candidates: searchCandidates(items) })
   const decision = { related, missingInfo }
   const previous = related.length || missingInfo.length ? await findComment(read, issuePath) : undefined
-  let publication = planComment(number, decision, previous, items !== null)
+  let publication = planComment(number, decision, previous, search)
   let ranking: Ranking | undefined
   if (!dryRun && publication.writes.length) {
     const token = (split ? env.TRIAGE_WRITE_TOKEN : env.GITHUB_TOKEN)?.trim()
     if (!token || (split && token === readToken)) throw new Error('Invalid issue publication credential')
     ranking = await rankWithModel(env, request, issue.title, candidates, related)
-    if (ranking.source === 'model') publication = planComment(number, decision, previous, true, ranking.related)
+    if (ranking.source === 'model') publication = planComment(number, decision, previous, search, ranking.related)
     await publish(request, token, repo, publication.writes[0])
   }
   const result = { related: ranking?.related ?? related, missingInfo }
@@ -151,7 +154,7 @@ export async function main (env: NodeJS.ProcessEnv, request: typeof fetch) {
       ruleOrder: related,
       ranking: ranking?.source ?? 'rules',
       modelStatus: ranking?.status ?? 'skipped',
-      search: !query ? 'skipped' : items === null ? 'unavailable' : 'available'
+      search
     }
   }
 }

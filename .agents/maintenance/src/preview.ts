@@ -2,7 +2,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 
-import { planComment, triageRuleVersion } from '../../../.github/scripts/src/triage-publication.ts'
+import { planComment, triageRuleVersion } from './intake.ts'
 import { labelPolicyId } from './label-policy.ts'
 
 const sources = {
@@ -36,7 +36,7 @@ export function preview (request, reports) {
     ...(report === 'triage-replay' && { comparison: 'recorded-orders' })
   }
   const publication = report === 'issue-plan'
-    ? planComment(input.issue.number, result, input.previousComment)
+    ? planComment(input.issue.number, result, input.previousComment, input.search)
     : { reason: 'read-only', digest: null, writes: [] }
   return { version, report, ok: true, dryRun: true, provenance, publication, result }
 }

@@ -22,6 +22,10 @@ const apiPaths = [
   /^packages\/shared\/src\/native-apis\.ts$/
 ]
 
+export function isApiPath (file: string) {
+  return apiPaths.some(pattern => pattern.test(file))
+}
+
 function entries (directory, select) {
   return readdirSync(new URL(directory, root), { withFileTypes: true })
     .map(select).filter(Boolean).sort().map(relative => {
@@ -111,7 +115,7 @@ export function route ({ files = [], task, detail = 'full', seen, description, .
   const inRspack = file => file.startsWith('packages/taro-rspack-runner/')
   if (steps.some(step => step.area === 'compiler') && !files.every(inRspack)) selected.add('compiler')
   if (files.some(inRspack)) selected.add('rspack')
-  if (files.some(file => apiPaths.some(pattern => pattern.test(file)))) selected.add('api')
+  if (files.some(isApiPath)) selected.add('api')
   const choices = [...selected].map(name => tasks[name])
   return {
     ...(description !== undefined && { conflicts: scopeConflicts(description, files, steps) }),

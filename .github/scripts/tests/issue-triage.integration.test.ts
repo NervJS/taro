@@ -33,11 +33,12 @@ type Scenario = {
   failAt?: string
   issue?: object
   candidates?: unknown[]
+  incomplete?: boolean
   comments?: (page: number) => unknown
 }
 
 // All requests, including writes, end here. Never consult the process environment.
-function scenario ({ model, failAt, issue, candidates = items, comments }: Scenario = {}) {
+function scenario ({ model, failAt, issue, candidates = items, incomplete = false, comments }: Scenario = {}) {
   const requests: { url: string, method: string, body: string, auth: string | null, redirect?: string }[] = []
   const request: typeof fetch = async (input, init) => {
     const url = String(input)
@@ -50,7 +51,7 @@ function scenario ({ model, failAt, issue, candidates = items, comments }: Scena
     })
     if (url.split('?')[0] === failAt) return new Response('untrusted response', { status: 403 })
     if (url === issueUrl) return Response.json({ title: 'rn build', body: 'private-report', labels: [{ name: 'bug' }, 'T-rn'], ...issue })
-    if (url.startsWith(searchUrl + '?')) return Response.json({ items: candidates })
+    if (url.startsWith(searchUrl + '?')) return Response.json({ items: candidates, incomplete_results: incomplete })
     if (url.startsWith(commentsUrl + '?')) return Response.json(comments ? comments(Number(new URL(url).searchParams.get('page'))) : [])
     if (url === modelUrl && model) return model()
     if (url === commentsUrl || url === patchUrl) return Response.json({})
@@ -169,6 +170,27 @@ test('search outages preserve prompts and never overwrite existing suggestions',
   const retry = scenario({ failAt: searchUrl, comments: () => [{ user: bot, body: first.posted(), id: 75 }], issue: { body: '### 复现步骤\nopen' } })
   await retry.run()
   assert.ok(retry.requests.every(r => r.method === 'GET'))
+})
+
+test('partial or skipped searches cannot replace a bot comment or send partial matches to inference', async () => {
+  const original = scenario()
+  await original.run()
+  const comments = () => [{ id: 75, user: bot, body: original.posted() }]
+  for (const options of [{ incomplete: true, candidates: [...items].reverse() }, { issue: { title: '!' } }]) {
+    const retry = scenario({ ...options, comments, issue: { ...options.issue, body: '### 复现步骤\nopen' } })
+    const result = await retry.run(ai)
+    assert.equal(result.provenance.search, options.incomplete ? 'incomplete' : 'skipped')
+    assert.deepEqual(result.related, [])
+    assert.equal(result.publication.reason, 'search-unavailable')
+    assert.ok(retry.requests.every(row => row.method === 'GET'))
+  }
+  const first = scenario({ incomplete: true })
+  await first.run(ai)
+  assert.match(first.posted(), /最小复现/)
+  assert.doesNotMatch(first.posted(), /#9|#11/)
+  const complete = scenario({ candidates: [], comments })
+  assert.equal((await complete.run()).publication.reason, 'update')
+  assert.equal(complete.requests.at(-1)?.method, 'PATCH')
 })
 
 test('GitHub failures and incomplete comment scans stop publication', async () => {

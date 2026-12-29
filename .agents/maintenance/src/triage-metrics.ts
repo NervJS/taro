@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 
-import { validNumber } from '../../../.github/scripts/src/triage-plan.ts'
+import { validNumber } from './intake.ts'
 
 type Feedback = {
   number: number
@@ -15,6 +15,9 @@ type Feedback = {
 // means pending review. An explicitly empty set means no suggestion was valid.
 function tally<T> (valid: (item: T) => boolean) {
   let pending = 0
+  let reviewedIssues = 0
+  let unreviewedIssues = 0
+  let unreviewedEmpty = 0
   let accepted = 0
   let rejected = 0
   let missed = 0
@@ -24,9 +27,12 @@ function tally<T> (valid: (item: T) => boolean) {
     }
     const values = new Set(proposed)
     if (confirmed === undefined) {
+      unreviewedIssues++
+      if (!values.size) unreviewedEmpty++
       pending += values.size
       return
     }
+    reviewedIssues++
     const truth = new Set(confirmed)
     for (const value of values) {
       if (truth.has(value)) accepted++
@@ -41,6 +47,10 @@ function tally<T> (valid: (item: T) => boolean) {
       rejected,
       missed,
       pending,
+      reviewedIssues,
+      unreviewedIssues,
+      unreviewedEmpty,
+      reviewCoverage: reviewedIssues / (reviewedIssues + unreviewedIssues),
       precision: judged ? accepted / judged : null,
       recall: accepted + missed ? accepted / (accepted + missed) : null
     }

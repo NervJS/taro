@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
 
+import { testFile } from '../src/benchmark.ts'
 import { prPlan } from '../src/pr-plan.ts'
 
 const source = 'packages/taro-runtime/src/dom/class-list.ts'
@@ -34,6 +35,46 @@ test('public and shared paths need regression checks even when the PR descriptio
   assert.ok(result.tests.selected.length)
   assert.ok(result.checks.length)
   assert.doesNotMatch(JSON.stringify(result), /private/)
+})
+
+test('changed Stencil E2E suites are required, while helpers and unrelated files stay out', () => {
+  const e2e = 'packages/taro-components/__tests__/image.e2e.ts'
+  const component = 'packages/taro-components/src/components/image/image.tsx'
+  for (const files of [[e2e], [component, e2e]]) {
+    const result = prPlan({ pr: { ...pr, files } })
+    assert.ok(result.tests.selected.some(row => row.value === e2e && row.reasons.includes('changed-test')))
+    assert.ok(!result.risk.reasons.includes('no-test-change'))
+    assert.deepEqual(result.untested, [])
+  }
+  for (const other of [
+    'packages/taro-components/__tests__/utils.ts',
+    'packages/taro-components/src/image.e2e.ts',
+    'packages/taro-h5/__tests__/image.e2e.ts'
+  ]) assert.ok(!testFile.test(other), other)
+})
+
+test('platform API risk follows routing rules and excludes neighboring files, tests and documentation', () => {
+  for (const file of ['packages/taro-platform-harmony/src/apis/device/clipboard.ts', 'packages/taro-platform-alipay/src/apis.ts']) {
+    const result = prPlan({ pr: { ...pr, files: [file] } })
+    assert.equal(result.risk.level, 'high', file)
+    assert.ok(result.risk.reasons.includes('public-api'), file)
+    assert.equal(result.risk.reasons.includes('incomplete-test-plan'), !result.tests.selected.length, file)
+  }
+  const files = [
+    'packages/taro-platform-alipay/src/components.ts',
+    'packages/taro-platform-harmony/src/apis/device/clipboard.spec.ts',
+    'packages/taro-platform-harmony/src/apis/README.md'
+  ]
+  const adjacent = prPlan({ pr: { ...pr, files } })
+  assert.ok(!adjacent.risk.reasons.includes('public-api'))
+  assert.ok(!adjacent.risk.reasons.includes('incomplete-test-plan'))
+})
+
+test('a production change with no selected tests requires manual validation', () => {
+  const result = prPlan({ pr: { ...pr, files: ['packages/unmatched/src/no-selection.ts'] } })
+  assert.deepEqual(result.tests.selected, [])
+  assert.ok(result.risk.reasons.includes('incomplete-test-plan'))
+  assert.ok(result.checks.some(check => check.includes('manual validation')))
 })
 
 test('both sides of a rename guide review, only the current test is suggested', () => {

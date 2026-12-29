@@ -8,7 +8,7 @@ const root = new URL('../../../', import.meta.url)
 const clean = value => value.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ')
 const text = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 4096
 const path = /^(packages|tests|crates)\/[\w./-]+\.(?:[cm]?[jt]sx?|rs)$/
-export const testFile = /(?:\.spec|[.-]test)\.[cm]?[jt]sx?$|\/tests\/.*\.rs$/
+export const testFile = /(?:\.spec|[.-]test)\.[cm]?[jt]sx?$|\/tests\/.*\.rs$|^packages\/taro-components\/__tests__\/[^/]+\.e2e\.ts$/
 
 // Keep the pilot families fixed. New families enter development until explicitly reserved.
 const reserved = new Set(['windows-component', 'alipay-text'])

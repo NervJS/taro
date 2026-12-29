@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 
 import { testFile } from './benchmark.ts'
+import { isApiPath } from './catalog.ts'
 import { review } from './checks.ts'
 import { selectTests } from './coverage.ts'
 import { releaseReport } from './planning.ts'
@@ -90,7 +91,7 @@ export function prPlan ({ pr, related, codeowners = '', contributions = [] }: an
   const sources = files.filter(path => /\/(?:src|types)\//.test(path) && !testFile.test(path) && !/\.md$/i.test(path))
   const production = risks.length || inspect.length || sources.length
   const reasons = []
-  if (sources.some(path => /^packages\/(?:[^/]+\/types\/|taro-api\/src\/|taro-h5\/src\/api\/|shared\/src\/native-apis\.)/.test(path))) {
+  if (sources.some(path => /^packages\/[^/]+\/types\//.test(path) || isApiPath(path))) {
     reasons.push('public-api')
   } else if (risks.some(row => row.area === 'public-contract')) reasons.push('public-contract')
   if (downstream.direct.length > 1) reasons.push('shared-dependency')
@@ -103,9 +104,11 @@ export function prPlan ({ pr, related, codeowners = '', contributions = [] }: an
   if (evidence ? !evidence.complete : production && /^fix[( :!]/i.test(pr.title.trim())) reasons.push('missing-evidence')
   if (missing.length) reasons.push('incomplete-description')
   if (overlaps.length) reasons.push('related-pr')
-  if (tests.requiredGaps.length || tests.split) reasons.push('incomplete-test-plan')
+  const noSelection = production && !tests.split && !tests.selected.length
+  if (tests.requiredGaps.length || tests.split || noSelection) reasons.push('incomplete-test-plan')
   const checks = [...new Set([...risks, ...validation.steps].map(row => row.check))]
   if (untested.length) checks.push('Review each listed package for a regression case and a neighboring control.')
+  if (noSelection) checks.push('No tests selected. Add a regression test or document manual validation.')
   if (tests.split) checks.push('Split the test selection by package into groups of at most 50 paths.')
   return {
     advisory: true,

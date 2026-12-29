@@ -2,11 +2,10 @@ import { createHash } from 'node:crypto'
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 
-import { issueKind } from '../../../.github/scripts/src/triage-plan.ts'
+import { issueKind } from './intake.ts'
 
-import type { parseForm } from '../../../.github/scripts/src/issue-form.ts'
+import type { IssueFields as Fields } from './intake.ts'
 
-type Fields = ReturnType<typeof parseForm>['fields']
 type Label = { name: string, keys: string[] }
 type Policy = {
   template: string[]

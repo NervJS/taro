@@ -56,6 +56,7 @@ export function parseForm (body: string) {
   return {
     checks,
     compilers,
+    selectedCompiler: /^(?:Rspack|Vite|Webpack 5)$/i.test(compiler) ? compilers[0] : undefined,
     fields: { version: [major ? 'v' + major[1] : version], framework: [framework], platform, area: [get('相关领域')] }
   }
 }

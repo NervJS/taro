@@ -1,8 +1,22 @@
 import assert from 'node:assert/strict'
 
 import { filled } from '../../../.github/scripts/src/issue-form.ts'
+import { formatComment, triagePlan } from '../../../.github/scripts/src/triage-plan.ts'
 
+import type { IssueSnapshot } from '../../../.github/scripts/src/triage-plan.ts'
+
+// The sparse checkout owns the pure rules. Keep transport, model access and
+// raw candidate data out of the local reports.
 export { issueReport } from '../../../.github/scripts/src/issue-form.ts'
+export { eligibleForReranking, isReordering, issueKind, triageRuleVersion, validNumber } from '../../../.github/scripts/src/triage-plan.ts'
+export { planComment } from '../../../.github/scripts/src/triage-publication.ts'
+export type { IssueSnapshot }
+export type IssueFields = ReturnType<typeof triagePlan>['form']['fields']
+
+export function issueIntake (input: IssueSnapshot) {
+  const { form, matches, related, missingInfo } = triagePlan(input)
+  return { form, matches, related, missingInfo, comment: formatComment({ related, missingInfo }) }
+}
 
 // Shared case, command and environment identify comparable observations.
 export function evidenceReport (record) {

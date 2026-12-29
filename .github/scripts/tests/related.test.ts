@@ -97,3 +97,38 @@ test('hidden comments and fenced examples cannot create public issue references'
   const matches = rankRelated({ ...issue, body }, [7, 8, 9].map(number => candidate(number, 'patch')), repo)
   assert.deepEqual(matches.map(row => row.number), [7])
 })
+
+test('incompatible platform or compiler selections block title-only duplicates but preserve references', () => {
+  const form = (platform: string, compiler: string) => '### 相关平台\n- [x] ' + platform + '\n### 编译器\n' + compiler
+  const source = { ...issue, body: form('微信小程序', 'Rspack') }
+  for (const body of [form('Web 端（H5）', 'Rspack'), form('微信小程序', 'Vite'), form('微信小程序', 'Webpack 5')]) {
+    const matches = rankRelated(source, [
+      candidate(1, issue.title, body),
+      candidate(2, issue.title, body + '\n### 问题描述\nSee #42'),
+      candidate(3, issue.title, source.body)
+    ], repo)
+    assert.deepEqual(matches.filter(row => row.highConfidence).map(row => row.number), [2, 3])
+    assert.deepEqual(matches.filter(row => row.possibleDuplicate).map(row => row.number), [3])
+  }
+})
+
+test('overlap, unknown choices and compiler mentions in prose do not establish a conflict', () => {
+  const source = { ...issue, body: '### 相关平台\n- [x] 微信小程序\n- [x] 京东小程序\n### 编译器\nRspack' }
+  for (const body of [
+    '### 相关平台\n- [x] Web 端（H5）\n- [x] 京东小程序',
+    '### 相关平台\n- [x] 所有平台',
+    '### 相关平台\n- [x] 所有小程序',
+    '### 相关平台\n- [x] 新的平台',
+    '### 相关平台\n- [x] 自定义平台',
+    '### 编译器\nVite or Rspack',
+    '### 编译器\n不确定或不适用',
+    '### 问题描述\nVite failed on H5',
+    '### 编译器\n_No response_\n### 问题描述\nVite'
+  ]) {
+    const [match] = rankRelated(source, [candidate(1, issue.title, body)], repo)
+    assert.ok(match?.highConfidence && match.possibleDuplicate, body)
+  }
+  const mini = { ...issue, body: '### 相关平台\n- [x] 所有小程序' }
+  const rows = rankRelated(mini, [candidate(1, issue.title, '### 相关平台\n- [x] Web 端（H5）')], repo)
+  assert.ok(!rows.some(row => row.highConfidence || row.possibleDuplicate))
+})

@@ -3,6 +3,10 @@ import { rankRelated } from './related.ts'
 
 import type { RelatedCandidate } from './related.ts'
 
+export const triageRuleVersion = 2
+export const candidateLimit = 8
+export type SearchStatus = 'available' | 'incomplete' | 'unavailable' | 'skipped'
+
 export const MISSING_INFO_MESSAGES = Object.freeze({
   version: '请补充 `taro info` 输出或当前使用的完整 Taro 版本号。',
   reproduction: '请在复现链接中补充最小复现仓库。',
@@ -40,14 +44,16 @@ export function eligibleForReranking (numbers: number[]) {
 export type IssueSnapshot = {
   repo: string
   issue: TriageIssue
+  search?: SearchStatus
   candidates?: (RelatedCandidate & { repo: string, commits?: string[] })[]
 }
 
-export function scopedCandidates ({ repo, issue, candidates = [] }: IssueSnapshot) {
+function scopedCandidates ({ repo, issue, search = 'available', candidates = [] }: IssueSnapshot) {
   if (typeof repo !== 'string' || !validRepo(repo) || !validNumber(issue?.number) ||
     typeof issue.title !== 'string' || typeof issue.body !== 'string' ||
     !Array.isArray(issue.labels) || !issue.labels.every(label => typeof label === 'string') ||
     !Array.isArray(candidates)) throw new Error('Invalid issue export')
+  if (search !== 'available') return []
   const selected = new Map<number, RelatedCandidate>()
   for (const row of candidates) {
     if (typeof row?.repo !== 'string' || row.repo.toLowerCase() !== repo.toLowerCase() ||
@@ -62,20 +68,23 @@ export function scopedCandidates ({ repo, issue, candidates = [] }: IssueSnapsho
       type: row.type,
       body: [...commits.slice(0, 10).map(subject => subject.slice(0, 256)), row.body ?? ''].join('\n')
     })
+    if (selected.size === candidateLimit) break
   }
   return [...selected.values()]
 }
 
-export function triagePlan (issue: TriageIssue, candidates: RelatedCandidate[], repo: string) {
+export function triagePlan (input: IssueSnapshot) {
+  const { issue, repo } = input
+  const candidates = scopedCandidates(input)
   const form = parseForm(issue.body)
-  const matches = rankRelated(issue, candidates, repo)
+  const matches = rankRelated(issue, candidates, repo, form)
   const related = matches.filter(match => match.highConfidence).slice(0, 3).map(match => match.number)
   // Use the template label already present on GitHub. Never let issue text
   // or inferred labels authorize a public follow-up.
   const bug = issueKind(issue.labels) === 'bug'
   const fields = Object.keys(MISSING_INFO_MESSAGES) as Field[]
   const missingInfo = bug ? fields.filter(key => !form.checks[key]) : []
-  return { form, matches, related, missingInfo }
+  return { candidates, form, matches, related, missingInfo }
 }
 
 export function formatComment ({ related, missingInfo }: { related: number[], missingInfo: Field[] }) {

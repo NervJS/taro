@@ -32,6 +32,39 @@ test('count assertions separately from suite errors and require completion evide
   }
 })
 
+test('Jest suite counts must match the file results even when all assertions are present', () => {
+  const suites = { numTotalTestSuites: 1, numPassedTestSuites: 1, numPendingTestSuites: 0 }
+  const status = (change, runner = 'jest') => testSummary({ runner, data: { ...pass, ...suites, ...change }, exitCode: 0 }).status
+  assert.equal(status({}), 'passed')
+  assert.equal(status({ numTotalTestSuites: 2 }), 'inconclusive')
+  assert.equal(status({ numTotalTestSuites: 2, numPassedTestSuites: 2 }), 'inconclusive')
+  assert.equal(status({ numPassedTestSuites: 0 }), 'inconclusive')
+  assert.equal(status({ numPendingTestSuites: 1 }), 'inconclusive')
+  assert.equal(status({
+    numPassedTestSuites: 0,
+    numPendingTestSuites: 1,
+    testResults: [{ ...pass.testResults[0], status: 'skipped' }]
+  }), 'inconclusive')
+  assert.equal(status({ numTotalTestSuites: 2, numFailedTestSuites: 1 }), 'failed')
+  assert.equal(status({ numTotalTestSuites: 2, numPassedTestSuites: 2 }, 'vitest'), 'passed')
+})
+
+test('Jest counts focused suites as passed and recognizes legacy skipped files', () => {
+  for (const status of ['skipped', 'passed']) {
+    const data = {
+      ...pass,
+      numTotalTestSuites: 2,
+      numPassedTestSuites: 1,
+      numPendingTestSuites: 1,
+      testResults: [
+        { status: 'focused', assertionResults: [{ status: 'passed' }, { status: 'todo' }] },
+        { status, assertionResults: [{ status: 'pending' }] }
+      ]
+    }
+    assert.equal(testSummary({ runner: 'jest', data, exitCode: 0 }).status, 'passed')
+  }
+})
+
 test('cap failure details and omit untrusted names and stack traces', () => {
   const failed = { status: 'failed', fullName: 'private', failureMessages: ['AssertionError: private'] }
   const data = {

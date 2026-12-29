@@ -23,7 +23,7 @@ const form = [
 
 test('only labeled bugs get specific prompts, honoring placeholders, fenced headings and exact versions', () => {
   const issue = { number: 42, title: 'compile fails', body: form, labels: ['bug'] }
-  const plan = (body = form, labels = issue.labels) => triagePlan({ ...issue, labels, body }, [], 'NervJS/taro')
+  const plan = (body = form, labels = issue.labels) => triagePlan({ repo: 'NervJS/taro', issue: { ...issue, labels, body } })
   assert.deepEqual(plan().missingInfo, ['version', 'reproduction', 'steps'])
   assert.deepEqual(plan(form, ['enhancement']).missingInfo, [])
   assert.deepEqual(plan(form, ['bug', 'enhancement']).missingInfo, [])
