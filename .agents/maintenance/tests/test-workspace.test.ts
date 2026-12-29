@@ -4,20 +4,23 @@ import { test } from 'node:test'
 import { firstPass, rankRecommendations } from '../src/test-ranking.ts'
 import { annotateFailures, apiTests, coldEvidence, pxTransformTest, setupImports, workspaceLinks } from '../src/test-workspace.ts'
 
+import type { Grep } from '../src/test-files.ts'
+import type { PriorTest } from '../src/test-ranking.ts'
+
 const source = 'packages/core/src/build/compiler.ts'
 const helper = 'packages/core/src/build/options.ts'
 const barrel = 'packages/client/src/adapter.ts'
-const testPath = name => 'packages/client/tests/' + name + '.spec.ts'
+const testPath = (name: string) => 'packages/client/tests/' + name + '.spec.ts'
 const direct = testPath('direct')
 const indirect = testPath('indirect')
 const control = testPath('control')
 
-function fixtureGrep (files) {
+function fixtureGrep (files: Record<string, string>): Grep {
   return paths => Object.entries(files).filter(([file]) => paths.some(p => file === p || file.startsWith(p + '/')))
-    .flatMap(([file, code]: [string, string]) => code.split('\n').map(line => 'a'.repeat(40) + ':' + file + '\0' + line)).join('\n')
+    .flatMap(([file, code]) => code.split('\n').map(line => 'a'.repeat(40) + ':' + file + '\0' + line)).join('\n')
 }
 
-function fixture (entries, sources = [source]) {
+function fixture (entries: Record<string, string>, sources = [source]) {
   const files = {
     'packages/client/package.json': '  "@scope/core": "workspace:*",',
     'packages/core/package.json': '  "name": "@scope/core",',
@@ -34,8 +37,8 @@ test('workspace imports use the manifest name and preserve the cross-package re-
     [indirect]: "import Compile from '../src/adapter'",
     [control]: "import { other } from '@scope/core/build/compilerExtras'"
   })
-  assert.deepEqual(links.get(direct).via, [source])
-  assert.deepEqual(links.get(indirect).via, [barrel, source])
+  assert.deepEqual(links.get(direct)?.via, [source])
+  assert.deepEqual(links.get(indirect)?.via, [barrel, source])
   assert.ok(!links.has(control))
   const ranked = rankRecommendations([source], [], new Map(), [], new Map(), new Map(), new Map(), links)
   assert.deepEqual(ranked.map(row => row.path), [direct, indirect])
@@ -48,8 +51,8 @@ test('Stylelint registration changes reach rule suites and a config that runs th
   const pkg = 'packages/stylelint-sample/'
   const entry = pkg + 'src/index.js'
   const registry = pkg + 'src/rules/index.js'
-  const rule = name => pkg + 'src/rules/' + name + '/index.js'
-  const suite = name => pkg + 'src/rules/' + name + '/__tests__/index.spec.js'
+  const rule = (name: string) => pkg + 'src/rules/' + name + '/index.js'
+  const suite = (name: string) => pkg + 'src/rules/' + name + '/__tests__/index.spec.js'
   const config = 'packages/stylelint-config-client/index.js'
   const client = 'packages/stylelint-config-client/__tests__/index.test.js'
   const registered = "import { messages, ruleName } from '../index.js'\ntestRule({ ruleName, config: true })"
@@ -70,19 +73,19 @@ test('Stylelint registration changes reach rule suites and a config that runs th
     [client]: "const stylelint = require('stylelint')\nreturn stylelint.lint({\nextends: './index.js'"
   }
   const links = fixture(entries, [registry])
-  assert.deepEqual(links.get(client).via, [config, entry, registry])
-  assert.deepEqual(links.get(suite('width')).via, [rule('width'), registry])
+  assert.deepEqual(links.get(client)?.via, [config, entry, registry])
+  assert.deepEqual(links.get(suite('width'))?.via, [rule('width'), registry])
   assert.ok(!links.has(suite('unused')))
   const ranked = rankRecommendations([registry], [], new Map(), [], new Map(), new Map(), new Map(), links)
   assert.deepEqual(new Set(firstPass([registry], ranked).map(row => row.path)), new Set([suite('width'), suite('height'), client]))
-  assert.deepEqual(fixture(entries, [entry]).get(suite('height')).via, [rule('height'), registry, entry])
-  assert.deepEqual(fixture(entries, [rule('width')]).get(client).via, [config, entry, registry, rule('width')])
+  assert.deepEqual(fixture(entries, [entry]).get(suite('height'))?.via, [rule('height'), registry, entry])
+  assert.deepEqual(fixture(entries, [rule('width')]).get(client)?.via, [config, entry, registry, rule('width')])
   assert.equal(fixture(entries, [rule('height')]).size, 0)
   assert.equal(fixture({ ...entries, [config]: entries[config].replace('true', '[null]') }, [rule('width')]).size, 0)
   assert.ok(fixture({ ...entries, [config]: entries[config].replace('true', '[\n  true,\n  {}]') }, [rule('width')]).has(client))
   assert.ok(!fixture({ ...entries, [suite('width')]: registered.replace('ruleName', 'type ruleName') }, [registry]).has(suite('width')))
   assert.ok(!fixture({ ...entries, [entry]: "import rules from './rules'" }, [registry]).has(client))
-  assert.deepEqual(fixture(entries, [config]).get(client).via, [config])
+  assert.deepEqual(fixture(entries, [config]).get(client)?.via, [config])
   assert.ok(!fixture({ ...entries, [client]: entries[client].replace('./index.js', './other') }, [registry]).has(client))
   assert.ok(!fixture({ ...entries, [config]: entries[config].replace('stylelint-sample', 'stylelint-sample-extra') }, [registry]).has(client))
 })
@@ -105,7 +108,7 @@ test('helper coverage requires two distinct named calls through the matching wra
     [control]: "import { chooseMode } from '../src/adapter'\nchooseMode()\nchooseMode()\n// mergeOptions()"
   })
   assert.deepEqual([...links.keys()], [indirect])
-  assert.equal(links.get(indirect).reason, 'workspace-helper')
+  assert.equal(links.get(indirect)?.reason, 'workspace-helper')
 })
 
 test('helper calls must resolve to named imports from the same wrapper', () => {
@@ -140,7 +143,7 @@ test('a negative assertion on the same export survives pruning alongside its nor
   ].join('\n')
   annotateFailures(ranked, grep)
   assert.deepEqual(firstPass([source], ranked).map(row => row.path), [control, indirect])
-  assert.deepEqual(ranked.find(row => row.path === indirect).calls, [source + '#compileBundle:throws'])
+  assert.deepEqual(ranked.find(row => row.path === indirect)?.calls, [source + '#compileBundle:throws'])
 })
 
 test('setup consumers are local to an uncovered package even when a different package has a match', () => {
@@ -202,7 +205,7 @@ test('a unique suite can complement a filename match but ambiguous titles are ig
   const command = 'packages/client/src/inspect.ts'
   const named = testPath('inspect')
   const tests = [direct, named, control]
-  const title = path => path + "\0describe('inspect', () => {})"
+  const title = (path: string) => path + "\0describe('inspect', () => {})"
   const evidence = coldEvidence([command], tests, () => [direct, named].map(title).join('\n'), named)
   const ranked = rankRecommendations([command], tests, new Map(), [], new Map(), evidence)
   assert.deepEqual(firstPass([command], ranked).map(row => row.path), [named, direct])
@@ -235,11 +238,12 @@ test('a consumer of two changed modules survives separate single-module checks',
   }, files)
   const ranked = rankRecommendations(files, [], new Map(), [], new Map(), new Map(), new Map(), links)
   const combined = ranked.find(r => r.path === indirect)
+  assert.ok(combined)
   assert.deepEqual(combined.via, [[barrel, source], [second, helper]])
-  assert.deepEqual(ranked.find(row => row.path === direct).via, [[source]])
+  assert.deepEqual(ranked.find(row => row.path === direct)?.via, [[source]])
   assert.ok(firstPass(files, ranked).includes(combined))
   assert.equal(firstPass(files, ranked).length, 3)
-  assert.equal(ranked.find(row => row.path === testPath('duplicate')).via.length, 1)
+  assert.equal(ranked.find(row => row.path === testPath('duplicate'))?.via.length, 1)
 })
 
 test('a single wrapper preserves both changed modules in the focused pass', () => {
@@ -253,6 +257,7 @@ test('a single wrapper preserves both changed modules in the focused pass', () =
   }, files)
   const ranked = rankRecommendations(files, [], new Map(), [], new Map(), new Map(), new Map(), links)
   const combined = ranked.find(row => row.path === indirect)
+  assert.ok(combined)
   assert.deepEqual(combined.via, [[barrel, source], [barrel, helper]])
   assert.ok(firstPass(files, ranked).includes(combined))
 })
@@ -283,9 +288,9 @@ test('named API calls match local factories and implementations across changed p
     commented + '\0// api.noCall()',
     commented + '\0api.noCallback()'
   ]
-  const grep = paths => lines.filter(line => paths.includes(line.split('\0')[0])).join('\n')
+  const grep: Grep = paths => lines.filter(line => paths.includes(line.split('\0')[0])).join('\n')
   assert.deepEqual(apiTests([source, barrel], tests, grep), [factory, api])
-  const history = Array(4).fill({ reasons: ['prior-fix'] })
+  const history = Array.from({ length: 4 }, () => ({ reasons: ['prior-fix'] }))
   assert.deepEqual(apiTests([source], tests, grep, history), [factory])
   assert.deepEqual(apiTests([source], tests, grep, [...history, history[0]]), [])
   assert.deepEqual(apiTests([source], tests, grep, [history[0], { reasons: ['direct-import'] }]), [])
@@ -331,7 +336,7 @@ test('a test subclass follows its named base through the public entry and a dire
   files[entry] = "import { Compiler } from './build'\nexport { Options }"
   assert.equal(fixture(files).size, 0)
   files[entry] = "export { Compiler } from './build/compiler'"
-  assert.deepEqual(fixture(files).get(suite).via, [entry, source])
+  assert.deepEqual(fixture(files).get(suite)?.via, [entry, source])
   files[entry] = "export * from './build'"
   files[index] = "export type { Compiler } from './compiler'\nexport * from './other'"
   assert.equal(fixture(files).size, 0)
@@ -347,7 +352,7 @@ test('cross-package combinations win ties over prefix matches but preserve exact
     [indirect, { reason: 'workspace-subclass', via: [source], additional: [[helper]] }],
     [control, { reason: 'workspace-import', via: [helper] }]
   ])
-  const rank = history => rankRecommendations(inputs, [exact, prefix], imports, history, new Map(), new Map(), new Map(), links)
+  const rank = (history: PriorTest[]) => rankRecommendations(inputs, [exact, prefix], imports, history, new Map(), new Map(), new Map(), links)
   const ranked = rank([])
   assert.deepEqual(ranked.map(row => row.path), [exact, direct, indirect, prefix, control])
   assert.equal(rank([{ path: prefix, revisions: ['fix'] }])[0].path, prefix)
@@ -367,7 +372,7 @@ test('a runner using a compiled platform entry reaches the program and its templ
   }
   for (const [index, path] of [entry, program, template].entries()) {
     const links = fixture(files, [path])
-    assert.deepEqual(links.get(runner).via, [entry, program, template].slice(0, index + 1))
+    assert.deepEqual(links.get(runner)?.via, [entry, program, template].slice(0, index + 1))
   }
   files[program] = "import type { Template } from './template'"
   assert.equal(fixture(files, [template]).size, 0)
@@ -377,7 +382,7 @@ test('runner suites use the literal adapter and prefer a focused suite when seve
   const cli = 'packages/taro-cli/src/presets/platforms/'
   const runner = 'packages/taro-mini-runner/tests/'
   const inputs = [cli + 'qq.ts', cli + 'tt.ts']
-  const build = adapter => "await compile('app', {\n  buildAdapter: '" + adapter + "'\n})"
+  const build = (adapter: string) => "await compile('app', {\n  buildAdapter: '" + adapter + "'\n})"
   const links = fixture({
     [runner + 'bytedance.spec.ts']: build('tt'),
     [runner + 'qq.spec.ts']: build('qq'),
@@ -388,7 +393,7 @@ test('runner suites use the literal adapter and prefer a focused suite when seve
     [control]: build('tt')
   }, inputs)
   assert.deepEqual([...links.keys()].sort(), [runner + 'bytedance.spec.ts', runner + 'qq.spec.ts'])
-  assert.deepEqual(links.get(runner + 'bytedance.spec.ts').via, [inputs[1]])
+  assert.deepEqual(links.get(runner + 'bytedance.spec.ts')?.via, [inputs[1]])
 })
 
 test('root calls follow a named re-export and a local alias, excluding unrelated exports', () => {
@@ -401,7 +406,7 @@ test('root calls follow a named re-export and a local alias, excluding unrelated
   }
   const links = fixture(files)
   assert.deepEqual([...links.keys()], [direct])
-  assert.deepEqual(links.get(direct).via, [entry, source])
+  assert.deepEqual(links.get(direct)?.via, [entry, source])
   assert.equal(fixture({ ...files, [entry]: "export type { compile as build } from './build/compiler'" }).size, 0)
   assert.equal(fixture({ ...files, [entry]: "export { compile as build } from './build/other'" }).size, 0)
 })
@@ -455,18 +460,18 @@ test('a helper called only outside the exported function does not establish dele
 
 test('a one-line callable entry stops at its own closing brace', () => {
   const entry = 'packages/core/src/index.ts'
-  const calls = code => fixture({
+  const calls = (code: string) => fixture({
     [entry]: "import { compile } from './build/compiler'\nexport default function run () { " + code + ' }\nfunction internal () { compile() }',
     [direct]: "import run from '@scope/core'\nrun()"
   })
-  assert.equal(calls('return compile()').get(direct).reason, 'workspace-call')
+  assert.equal(calls('return compile()').get(direct)?.reason, 'workspace-call')
   assert.equal(calls('return {}').size, 0)
 })
 
 test('pixel conversion and PostCSS registration identify one tracked plugin suite', () => {
   const plugin = 'packages/postcss-pxtransform/__tests__/index.test.js'
   const input = 'packages/taro-runtime-rn/src/compute.ts'
-  const find = (code, tests = [plugin], count = 2) => pxTransformTest([input], new Set(tests), () =>
+  const find = (code: string, tests = [plugin], count = 2) => pxTransformTest([input], new Set(tests), () =>
     code.split('\n').map(line => 'a'.repeat(40) + ':' + input + '\0' + line).join('\n'), count)
   assert.equal(find('return config.deviceRatio[designWidth(input)] * size'), plugin)
   assert.equal(find("['postcss-pxtransform', opts, require('postcss-pxtransform')]"), plugin)

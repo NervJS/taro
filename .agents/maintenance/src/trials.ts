@@ -197,6 +197,7 @@ export function trialReview ({ split, seed, rounds, suite, variant, pairs }: any
     const { id, round } = entry
     const pair = submitted.get(round + '/' + id)
     const row = registry.cases.find(row => row.id === id)
+    assert.ok(row, 'Missing scheduled case')
     const item = replayCases.find(item => item.id === id)
     const { prompt } = plan.questions.find(question => question.id === id)
     const common = { ...entry, domain: row.domain, family: row.family }

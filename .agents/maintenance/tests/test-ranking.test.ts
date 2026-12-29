@@ -6,11 +6,12 @@ import { scheduleChecks, selectTests } from '../src/coverage.ts'
 import { annotateCalls, annotateExportChecks, dependencyEvidence, independentFixes, templateTest } from '../src/test-dependencies.ts'
 import { appendHint, completeImports, directImports, exportedNames, firstPass, jointTests, methodTest, packageTests, rankRecommendations, retainCompanions } from '../src/test-ranking.ts'
 
-import type { SelectionBudget, SelectionCheck } from '../src/coverage.ts'
+import type { SelectionBudget, SelectionCheck, SelectionPlan } from '../src/coverage.ts'
 import type { SelectionStrategy } from '../src/selection.ts'
+import type { HistoricalTest, RankedCheck, WorkspaceLink } from '../src/test-ranking.ts'
 
 const files = ['packages/app/src/ui/navigationBar.ts', 'packages/app/src/storage/index.ts']
-const testPath = name => 'packages/app/tests/' + name + '.spec.ts'
+const testPath = (name: string | number) => 'packages/app/tests/' + name + '.spec.ts'
 const sha = 'a'.repeat(40)
 
 test('cold-start signals stay in the owning package and skip unrelated generic index files', () => {
@@ -53,7 +54,7 @@ test('broad patches do not drown out direct tests and repeated integration evide
 })
 
 test('additional replay deduplicates patches, excludes curated fixes and separates labels from inputs', () => {
-  const make = (id, status) => '\0' + id.repeat(40) + ' ' + sha + ' fix(app): repair\0\nM\0' +
+  const make = (id: string, status: string) => '\0' + id.repeat(40) + ' ' + sha + ' fix(app): repair\0\nM\0' +
     files[0] + '\0' + status + '\0' + testPath('existing') + '\0A\0' + testPath('added') + '\0'
   const log = make('b', 'M') + make('c', 'M') + make('d', 'M') + make('e', 'A')
   const rows = selectRecentCases(log, [{ patchId: 'known' }], (_, revision) => revision[0] === 'b' ? 'known' : 'shared')
@@ -87,6 +88,16 @@ test('specific matches defer broader directory checks without discarding other d
   assert.equal(ranked.length, 4)
 })
 
+test('a missing consumer route keeps the leader without hiding distinct implementation evidence', () => {
+  const base = { imports: [], reasons: ['consumer-call'], fixes: 0 }
+  const rows: RankedCheck[] = [
+    { ...base, path: testPath('leader') },
+    { ...base, path: testPath('client'), via: [[files[0]]] },
+    { ...base, path: testPath('copy'), via: [[files[0]]] }
+  ]
+  assert.deepEqual(firstPass([files[0]], rows), rows.slice(0, 2))
+})
+
 test('focused plans keep the full fallback and leave unused slots empty', () => {
   const files = ['packages/taro-runtime/src/dom/class-list.ts']
   const focused = selectTests({ files })
@@ -95,7 +106,7 @@ test('focused plans keep the full fallback and leave unused slots empty', () => 
   assert.ok(focused.selected.every(row => row.kind === 'file'))
   assert.ok(focused.deferred.some(row => row.kind === 'suite' && row.reasons.includes('owner')))
   assert.ok(focused.selected.length < ranked.selected.length)
-  const all = plan => [...plan.selected, ...plan.deferred].map(row => JSON.stringify(row)).sort()
+  const all = (plan: SelectionPlan) => [...plan.selected, ...plan.deferred].map(row => JSON.stringify(row)).sort()
   assert.deepEqual(all(focused), all(ranked))
 })
 
@@ -104,6 +115,7 @@ test('time and count limits expose every required gap, including unknown duratio
   const budget = { seconds: 4, durations: { 'a.test.ts': 4, 'b.test.ts': 3 } }
   const plan = selectTests({ files, limit: 3, budget })
   assert.deepEqual(plan.selected.map(row => row.value), [files[0]])
+  assert.ok(plan.timing)
   assert.deepEqual(plan.timing.overflow.map(row => row.value), [files[1]])
   assert.deepEqual(plan.timing.unknown.map(row => row.value), [files[2]])
   assert.equal(plan.timing.estimatedSeconds, 4)
@@ -137,7 +149,7 @@ test('joint history uses exact inputs across packages and ignores unrelated or b
   const sources = new Set([...files, 'packages/lib/src/parser.ts'])
   const [integration, repeated, other, regression] = ['mini-e2e', 'compat', 'misc', 'watch'].map(testPath)
   const tracked = new Set([integration, repeated, other, regression])
-  const patch = (id, type, inputs, added, modified) => '\0' + id.repeat(40) + ' ' + type + '(app): change\0\n' +
+  const patch = (id: string, type: string, inputs: string[], added: string[], modified: string[]) => '\0' + id.repeat(40) + ' ' + type + '(app): change\0\n' +
     [...inputs.map(path => 'M\0' + path), ...added.map(path => 'A\0' + path), ...modified.map(path => 'M\0' + path)].join('\0') + '\0'
   const feature = patch('b', 'feat', [...sources], [integration, other], [repeated])
   const refactor = patch('c', 'refactor', [...sources], [], [repeated])
@@ -155,7 +167,7 @@ test('joint history uses exact inputs across packages and ignores unrelated or b
   const named = testPath('navigation-bar-shared')
   const imports = new Map([[named, new Set([files[0]])]])
   const added = patch('a', 'feat', [...sources], [named], [])
-  const select = log => jointTests(log, sources, new Set([named]), [], imports)
+  const select = (log: string) => jointTests(log, sources, new Set([named]), [], imports)
   assert.deepEqual([...select(added)], [[named, 'joint-feature']])
   assert.equal(jointTests(added, sources, new Set([named])).size, 0)
   assert.equal(select(patch('b', 'feat', [...sources, 'packages/lib/src/other.ts'], [named], [])).size, 0)
@@ -171,7 +183,7 @@ test('a joint feature can recover a missing package without pushing out stronger
   const feature = 'packages/lib/tests/parser-shared.spec.ts'
   const imports = new Map([...local, feature].map((path, i) => [path, new Set([inputs[i]])]))
   const evidence = new Map([[feature, 'joint-feature']])
-  const rank = (symbols, history = [], links?: any) =>
+  const rank = (symbols: Map<string, string[]>, history: HistoricalTest[] = [], links?: Map<string, WorkspaceLink>) =>
     rankRecommendations(inputs, [...imports.keys()], imports, history, symbols, evidence, new Map(), links).map(row => row.path)
   assert.deepEqual(rank(new Map()), [...local.slice(0, 4), feature, local[4]])
   const checks = new Map(local.map(path => [path, ['runCheck']]))
@@ -181,7 +193,9 @@ test('a joint feature can recover a missing package without pushing out stronger
   assert.deepEqual(rank(checks, [{ path: root, revisions: [sha] }], links), [...local.slice(0, 4), feature, root, local[4]])
   assert.deepEqual(rank(checks, [{ path: root, revisions: [sha, 'b'.repeat(40)] }], links), [root, ...local, feature])
   const represented = 'packages/lib/tests/parser.spec.ts'
-  imports.set(represented, new Set([inputs.at(-1)]))
+  const parser = inputs.at(-1)
+  assert.ok(parser)
+  imports.set(represented, new Set([parser]))
   assert.deepEqual(rank(new Map(), [{ path: represented, revisions: [sha] }]), [represented, ...local, feature])
 })
 
@@ -194,12 +208,13 @@ test('focused budget chooses the cheapest full importer in the window and record
   const result = plan()
   assert.deepEqual(result.selected, [checks[3]])
   assert.deepEqual(result.deferred, [checks[0], checks[1], checks[2], checks[4]])
+  assert.ok(result.timing)
   assert.deepEqual(result.timing.overflow, [checks[0]])
   assert.deepEqual(result.timing.alternatives, [{ original: names[0], alternative: names[3], sources: files, seconds: 1 }])
   assert.equal(result.timing.remaining, 2)
-  assert.deepEqual(plan('ranked').timing.alternatives, [])
+  assert.deepEqual(plan('ranked').timing?.alternatives, [])
   delete durations[names[0]]
-  assert.deepEqual(plan().timing.unknown, [checks[0]])
+  assert.deepEqual(plan().timing?.unknown, [checks[0]])
   assert.deepEqual(plan().selected, [checks[3]])
   checks[0].reasons.push('changed-test')
   assert.deepEqual(plan().requiredGaps, [checks[0]])
@@ -214,6 +229,7 @@ test('a second blocked importer cannot spend the remaining budget twice on the s
   const budget = { seconds: 5, durations: { [rows[2].path]: 2, [rows[3].path]: 2 } }
   const result = scheduleChecks(checks, files, rows, 'focused', 4, budget)
   assert.deepEqual(result.selected, [checks[2]])
+  assert.ok(result.timing)
   assert.deepEqual(result.timing.unknown, checks.slice(0, 2))
   assert.equal(result.timing.estimatedSeconds, 2)
 })
@@ -244,7 +260,7 @@ test('trace narrow test helpers and re-exports without treating them as direct i
     [bridge, "export { run } from '../src/ui'"],
     [barrel, "export * from './navigationBar'"]
   ])
-  const grep = paths => paths.map(path => sha + ':' + path + '\0' + content.get(path)).join('\n')
+  const grep = (paths: string[]) => paths.map(path => sha + ':' + path + '\0' + content.get(path)).join('\n')
   const { paths } = dependencyEvidence(lines, files, new Set([...files, entry, bridge, barrel]), grep)
   assert.deepEqual(paths.get(entry), [[bridge, barrel, files[0]]])
   const [row] = rankRecommendations(files, [entry], new Map(), [], new Set(), new Map(), paths)
@@ -286,7 +302,7 @@ test('repeated patches with the same outside companion give one historical vote'
 test('small fixes covering only the input keep their companion tests without promoting bulk patches', () => {
   const names = ['a', 'b', 'c', 'd'].map(testPath)
   const history = names.slice(0, 2).map(path => ({ path, revisions: ['a'] }))
-  const pick = paths => {
+  const pick = (paths: string[]) => {
     const patches = '\0a\0\n' + paths.join('\0') + '\0'
     return firstPass(files, rankRecommendations(files, names, new Map(), independentFixes(history, patches, files)))
       .map(row => row.path)
@@ -315,7 +331,7 @@ test('indirect evidence ignores type-only links, high fan-out exports and cycles
   const checks = ranking.map<SelectionCheck>(({ path, reasons }) => ({ kind: 'file', value: path, reasons }))
   const plan = scheduleChecks(checks, files, ranking, 'focused', 2, { seconds: 1, durations: { [direct]: 4, [entry]: 1 } })
   assert.deepEqual(plan.selected, [])
-  assert.deepEqual(plan.timing.alternatives, [])
+  assert.deepEqual(plan.timing?.alternatives, [])
 })
 
 test('an indirect hint cannot displace an export reference at the rank limit', () => {
@@ -385,7 +401,7 @@ test('construction hints stay on the called method and follow reassignment in so
     tests[2] + '\0const s = new Store({}); s.read(); s.reset()'
   ].join('\n')
   annotateCalls(ranked, lines, grep)
-  assert.deepEqual(ranked.map(row => row.calls.map(call => call.split('#')[1])), [
+  assert.deepEqual(ranked.map(row => row.calls?.map(call => call.split('#')[1])), [
     ['read', 'read:empty', 'read:argument'],
     ['read', 'save', 'read:argument'],
     ['read', 'reset', 'read:empty']
@@ -417,7 +433,7 @@ test('a shared named binding can cross a busy module only with a second changed 
   const bridge = 'packages/app/src/adapter.ts'
   const lines = [client + "\0import { parse as run } from '../src/adapter'", other + "\0import { separate } from '../src/adapter'"].join('\n')
   const broad = Array.from({ length: 8 }, (_, i) => bridge + '\0export const item' + i + ' = 0')
-  const grep = paths => paths.includes(bridge)
+  const grep = (paths: string[]) => paths.includes(bridge)
     ? [...broad, bridge + "\0import { read } from './storage'"].join('\n')
     : files[0] + "\0import { parse } from '../adapter'"
   const tracked = new Set([...files, bridge, client, other])
@@ -431,7 +447,7 @@ test('a prior consumer pair is kept for a complete multi-source match only', () 
   const paths = ['packages/lib/tests/main.spec.ts', 'packages/lib/tests/parser.spec.ts']
   const patches = '\0a\0\n' + [...files, 'packages/lib/src/index.ts', ...paths].join('\0') + '\0'
   const history = paths.map(path => ({ path, revisions: ['a'] }))
-  const pick = inputs => firstPass(inputs, rankRecommendations(inputs, [], new Map(), independentFixes(history, patches, inputs)))
+  const pick = (inputs: string[]) => firstPass(inputs, rankRecommendations(inputs, [], new Map(), independentFixes(history, patches, inputs)))
   assert.equal(pick(files).length, 2)
   assert.equal(pick([files[0]]).length, 1)
   assert.equal(pick([...files, 'packages/app/src/unrelated.ts']).length, 1)
@@ -448,7 +464,7 @@ test('a template import is a last resort only for a unique test of the same dire
   assert.equal(templateTest(line.replace('require', '// require'), file), undefined)
 })
 
-function relatedPatch (type, paths, id = sha) {
+function relatedPatch (type: string, paths: string[], id = sha) {
   return '\0' + id + ' ' + type + '(app): change\0\n' + paths.map(path => 'M\0' + path).join('\0') + '\0'
 }
 
@@ -471,7 +487,7 @@ test('a narrow non-fix can identify a missing consumer without changing fix coun
     relatedPatch('test', [files[0], testPath('local')]),
     relatedPatch('test', [files[0], 'packages/client/tests/deleted.spec.ts'])
   ]
-  const empty = []
+  const empty: RankedCheck[] = []
   retainCompanions(ignored.join(''), sources, tracked, empty)
   assert.deepEqual(empty, [])
 })
@@ -525,8 +541,8 @@ test('a shared helper requires matching named calls on both sides', () => {
   const calls = [source + '\0read(data)', source + '\0encode(data)', tests[0] + '\0expect(parse(data))',
     tests[1] + '\0decode(data)', tests[2] + '\0// encode(data)', tests[2] + '\0obj.encode(data)',
     tests[3] + '\0decode(data)', tests[4] + '\0compress(data)']
-  function find (direct = new Set()) {
-    const grep = (paths, flag) => (flag === '-E' ? declarations : calls).filter(line => paths.includes(line.split('\0')[0])).join('\n')
+  function find (direct = new Set<string>()) {
+    const grep = (paths: string[], flag: string) => (flag === '-E' ? declarations : calls).filter(line => paths.includes(line.split('\0')[0])).join('\n')
     return dependencyEvidence(lines.join('\n'), [source], new Set([source, helper, other]), grep).helperTests(direct)
   }
   assert.deepEqual([...find()], [tests[0]])
@@ -581,12 +597,12 @@ test('a named class suite must construct it and exercise a method of the changed
   const suite = testPath('events')
   const lines = suite + "\0import * as runtime from '../src/index'"
   const tracked = new Set([source, observer, suite, 'packages/app/src/index.ts'])
-  const files = {
+  const files: Record<string, string> = {
     [source]: "import { NodeObserver as Watch } from './observer'\n  public appendChild (child) {\n    Watch.record(event)\n  }",
     [suite]: "describe('NodeObserver', () => {\n const observer = new NodeObserver()\n node.appendChild(child)\n})"
   }
   function scan () {
-    const grep = paths => paths.flatMap(path => (files[path] ?? '').split('\n').map(code => path + '\0' + code)).join('\n')
+    const grep = (paths: string[]) => paths.flatMap(path => (files[path] ?? '').split('\n').map(code => path + '\0' + code)).join('\n')
     return dependencyEvidence(lines, [source], tracked, grep).constructors
   }
   assert.deepEqual([...scan()], [suite])
@@ -654,8 +670,8 @@ test('a shared option needs a matching suite, title and assertion on the importe
   const inputs = [source + "\0import { defaults } from './options'", source + '\0const extraPackages: string[] = config.extra || []']
   const title = suite + "\0it('extraPackages accepts subpaths', () => {"
   const check = suite + '\0expect(accepts(pkg, list)).toBe(true)'
-  const find = (...lines) => {
-    const grep = paths => [...inputs, ...lines].filter(line => paths.includes(line.split('\0')[0])).join('\n')
+  const find = (...lines: string[]) => {
+    const grep = (paths: string[]) => [...inputs, ...lines].filter(line => paths.includes(line.split('\0')[0])).join('\n')
     const imports = suite + "\0import { isShared as accepts } from '../src/options'"
     return dependencyEvidence(imports, [source], new Set([source, helper]), grep).optionTest()
   }
@@ -706,9 +722,9 @@ test('a helper must import a value before it contributes indirect evidence', () 
   const via = 'packages/app/tests/wrapper.ts'
   const client = testPath('consumer')
   const lines = client + "\0import { read } from './wrapper'"
-  const trace = bindings => {
+  const trace = (bindings: string) => {
     const route = via + '\0import { ' + bindings + " } from '../src/storage'"
-    const grep = paths => paths.includes(via) ? route : ''
+    const grep = (paths: string[]) => paths.includes(via) ? route : ''
     return dependencyEvidence(lines, [files[1]], new Set([via, files[1], client]), grep).paths
   }
   assert.equal(trace('type Read').size, 0)
@@ -743,7 +759,7 @@ test('resolve split declarations from their original tree and exclude erased or 
     "const example = `import {\n  read\n} from '../src/storage'\n`"
   ]
   const paths = examples.map((_, i) => testPath(String(i)))
-  const prefix = i => sha + ':' + paths[i] + '\0'
+  const prefix = (i: number) => sha + ':' + paths[i] + '\0'
   const content = examples.flatMap((code, i) => code.split('\n').map(line => prefix(i) + line))
   const lines = content.filter(line => line.includes(' from ')).join('\n')
   let reads = 0
@@ -765,7 +781,7 @@ test('imports in multiline fixtures cannot displace the real caller in the focus
   const statement = "import { read } from '../src/storage'"
   const load = "const store = require('../src/storage')"
   for (const prefix of ['', sha + ':']) {
-    const records = (file, lines) => lines.map(line => prefix + file + '\0' + line)
+    const records = (file: string, lines: string[]) => lines.map(line => prefix + file + '\0' + line)
     const content = [
       ...records(noise, ['/*', statement, load, '*/', 'const fixture = `', statement, load, '`']),
       ...records(caller, [statement, 'read()'])
@@ -785,11 +801,13 @@ test('repeated searches reuse the same tree for bindings, paths and real module 
     'import {', "  read as load } from '../src/storage'  ",
     "const bar = require('../src/ui/navigationBar')", "await import('../src/storage')"
   ].map(line => file + '\0' + line)
-  const cache = new Map()
+  const cache = new Map<string, Map<string, string[]>>()
   const bindings = completeImports(lines[0], () => lines.join('\n'), cache)
   assert.match(bindings, /read as load/)
-  const search = line => completeImports(line, () => assert.fail('unexpected reread'), cache)
+  const search = (line: string) => completeImports(line, () => assert.fail('unexpected reread'), cache)
   assert.equal(search(lines[1].trimEnd()), bindings)
   assert.equal(search(lines.slice(0, 2).join('\n')), bindings)
-  assert.deepEqual([...directImports(search(lines.slice(2).join('\n')), files).get(file)], files)
+  const targets = directImports(search(lines.slice(2).join('\n')), files).get(file)
+  assert.ok(targets)
+  assert.deepEqual([...targets], files)
 })

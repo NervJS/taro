@@ -12,7 +12,6 @@ const entryPoints = [
   'src/context.ts',
   'src/coverage.ts',
   'src/feedback.ts',
-  'src/history.ts',
   'src/pr-plan.ts',
   'src/preview.ts',
   'src/report.ts',
@@ -24,7 +23,8 @@ const entryPoints = [
   'tests/improvement.test.ts',
   'tests/planning.test.ts',
   'tests/pr-plan.test.ts',
-  'tests/selection.test.ts'
+  'tests/selection.test.ts',
+  'tests/test-ranking.test.ts'
 ]
 
 test('maintenance modules pass strict checks and migration entries reject unchecked nulls and implicit any', () => {

@@ -7,11 +7,14 @@
   },
   "include": [
     "src/automation-audit.ts",
+    "src/benchmark.ts",
     "src/catalog.ts",
     "src/checks.ts",
     "src/compatibility.ts",
     "src/delta.ts",
     "src/diagnose.ts",
+    "src/evaluation.ts",
+    "src/history.ts",
     "src/impact.ts",
     "src/instructions.ts",
     "src/intake.ts",
@@ -23,6 +26,12 @@
     "src/results.ts",
     "src/safety.ts",
     "src/source.ts",
+    "src/test-consumers.ts",
+    "src/test-dependencies.ts",
+    "src/test-entrypoints.ts",
+    "src/test-files.ts",
+    "src/test-ranking.ts",
+    "src/test-workspace.ts",
     "src/triage-*.ts",
     "src/workflows.ts",
     "src/workspace-deps.ts",
@@ -37,6 +46,9 @@
     "tests/results.test.ts",
     "tests/source.test.ts",
     "tests/strict.test.ts",
+    "tests/test-consumers.test.ts",
+    "tests/test-entrypoints.test.ts",
+    "tests/test-workspace.test.ts",
     "tests/triage-*.test.ts"
   ]
 }

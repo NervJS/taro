@@ -145,9 +145,11 @@ export function questions () {
   return cases.map(({ id, symptom, causes }) => ({ id, symptom, causes }))
 }
 
-export function evaluate (answers, pool = cases) {
+type Answer = { id: string, source?: string, cause?: number, test?: string }
+
+export function evaluate (answers: Answer[], pool = cases) {
   assert.ok(Array.isArray(answers), 'Expected an array of answers')
-  const submitted = new Map()
+  const submitted = new Map<string, Answer>()
   for (const answer of answers) {
     assert.ok(pool.some(item => item.id === answer?.id) && !submitted.has(answer.id), 'Unknown or repeated case')
     submitted.set(answer.id, answer)
@@ -155,9 +157,9 @@ export function evaluate (answers, pool = cases) {
   const results = pool.map(({ id, revision, source, cause, test }) => {
     const answer = submitted.get(id)
     const correct = {
-      source: source.includes(answer?.source),
+      source: answer?.source !== undefined && source.includes(answer.source),
       cause: cause === answer?.cause,
-      test: test.includes(answer?.test)
+      test: answer?.test !== undefined && test.includes(answer.test)
     }
     return { id, revision, answered: !!answer, correct, passed: Object.values(correct).every(Boolean) }
   })

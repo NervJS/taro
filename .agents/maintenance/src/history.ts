@@ -1,14 +1,15 @@
 import assert from 'node:assert/strict'
 import { execFileSync } from 'node:child_process'
 
-import { testFile } from './benchmark.ts'
 import { replayCases } from './evaluation.ts'
 import { annotateProps, consumerCalls, outputImports } from './test-consumers.ts'
 import { annotateCalls, annotateExportChecks, dependencyEvidence, importPattern, independentFixes, templateTest } from './test-dependencies.ts'
 import { entryCalls, installedCalls } from './test-entrypoints.ts'
+import { testFile } from './test-files.ts'
 import { appendHint, completeImports, directImports, exportedNames, jointTests, methodTest, owner, packageTests, rankRecommendations, retainCompanions } from './test-ranking.ts'
 import { annotateFailures, apiTests, coldEvidence, pxTransformTest, setupImports, workspaceLinks } from './test-workspace.ts'
 
+import type { Grep } from './test-files.ts'
 import type { HistoricalTest, TestRecommendation } from './test-ranking.ts'
 
 export type HistoryQuery = { files: string[], symbols?: string[], limit?: number }
@@ -38,7 +39,7 @@ type EvidenceContext = {
   declarations: string
   affected: string[]
   current: Set<string>
-  grep: (paths: string[], ...patterns: string[]) => string
+  grep: Grep
   paths: Map<string, string[][]>
   evidence: Map<string, string>
 }
@@ -119,7 +120,7 @@ function relatedTests (candidates: Candidate[], base: string, files: string[] | 
       return git('grep', '--no-textconv', '-I', '-z', ...patterns,
         base === 'HEAD' ? '--cached' : base, '--', ...paths)
     } catch (error) {
-      if (error.status === 1) return ''
+      if (error instanceof Error && 'status' in error && error.status === 1) return ''
       throw error
     }
   }
@@ -156,7 +157,7 @@ function relatedTests (candidates: Candidate[], base: string, files: string[] | 
       '--no-show-signature', '--full-diff', '--diff-filter=AM', '--format=%x00%H %s', '--name-status', '-z', base, '--', ...affected)
   }
   const packages = new Set(affected.map(owner))
-  let evidence = new Map()
+  let evidence = new Map<string, string>()
   if (packages.size > 1) {
     evidence = jointTests(recentPatches(10), new Set(affected), current, history, imports)
   } else if (local.length && affected.length === 1 && !history.length && !imports.size) {
@@ -165,7 +166,7 @@ function relatedTests (candidates: Candidate[], base: string, files: string[] | 
     if (match) evidence.set(match, 'method-calls')
   }
   const { paths, shared, titled, members, named, constructors, helperTests, optionTest } = dependencyEvidence(lines, affected, current, grep)
-  for (const [group, reason] of [[members, 'index-member'], [titled, 'case-title'], [constructors, 'static-call']]) {
+  for (const [group, reason] of [[members, 'index-member'], [titled, 'case-title'], [constructors, 'static-call']] as const) {
     for (const test of group) {
       if (!evidence.has(test)) evidence.set(test, reason)
     }

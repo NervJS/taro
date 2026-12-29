@@ -3,17 +3,30 @@ import { execFileSync } from 'node:child_process'
 
 import { replayCases } from './evaluation.ts'
 import { contentId } from './instructions.ts'
+import { testFile } from './test-files.ts'
+
+export { testFile }
+
+type ReplayCase = typeof replayCases[number]
+type Patch = { patchId: string }
+type Family = { family: string, split: 'development' | 'holdout' }
+type CaseGroup = Patch & Family & {
+  id: string
+  domain: ReturnType<typeof domain>
+  existing: string[]
+  added: string[]
+  origins: { id: string, revision: string, base: string }[]
+}
 
 const root = new URL('../../../', import.meta.url)
-const clean = value => value.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ')
-const text = value => typeof value === 'string' && value.trim().length > 0 && value.length <= 4096
+const clean = (value: string) => value.normalize('NFKC').toLowerCase().trim().replace(/\s+/g, ' ')
+const text = (value: unknown) => typeof value === 'string' && value.trim().length > 0 && value.length <= 4096
 const path = /^(packages|tests|crates)\/[\w./-]+\.(?:[cm]?[jt]sx?|rs)$/
-export const testFile = /(?:\.spec|[.-]test)\.[cm]?[jt]sx?$|\/tests\/.*\.rs$|^packages\/taro-components\/__tests__\/[^/]+\.e2e\.ts$/
 
 // Keep the pilot families fixed. New families enter development until explicitly reserved.
 const reserved = new Set(['windows-component', 'vite-filter', 'alipay-text', 'node-contains', 'calendar-time', 'video-context'])
 
-function git (args, input?: any) {
+function git (args: string[], input?: string) {
   return execFileSync('git', ['--no-replace-objects', ...args], {
     cwd: root,
     input,
@@ -25,20 +38,28 @@ function git (args, input?: any) {
   })
 }
 
-function missingObject (error) {
-  if (error?.status !== 128) return false
-  return /unknown revision|bad (?:object|tree object|revision)|invalid object name|not a valid object/i.test(error.stderr) ||
-    /(?:unable to|could not|cannot|failed to) (?:read|fetch|parse) (?:[a-f0-9]{6,}|(?:blob|tree|object|commit)\b)|missing (?:blob|tree|commit)/i.test(error.stderr)
+function missingObject (error: unknown) {
+  if (!error || typeof error !== 'object' || !('status' in error) || error.status !== 128 || !('stderr' in error)) return false
+  const stderr = error.stderr
+  if (typeof stderr !== 'string' && !Buffer.isBuffer(stderr)) return false
+  const message = stderr.toString()
+  return /unknown revision|bad (?:object|tree object|revision)|invalid object name|not a valid object/i.test(message) ||
+    /(?:unable to|could not|cannot|failed to) (?:read|fetch|parse) (?:[a-f0-9]{6,}|(?:blob|tree|object|commit)\b)|missing (?:blob|tree|commit)/i.test(message)
 }
 
-function validate (item) {
+function isRecord (value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === 'object' && !Array.isArray(value)
+}
+
+function validate (item: unknown): asserts item is ReplayCase {
+  assert.ok(isRecord(item), 'Supply a case object')
   assert.ok(typeof item.id === 'string' && /^[a-z][a-z0-9-]{0,79}$/.test(item.id), 'Invalid case ID')
   assert.ok(typeof item.revision === 'string' && /^[0-9a-f]{10,64}$/.test(item.revision), 'Supply a local commit ID')
-  assert.ok(item.issue === undefined || (Number.isSafeInteger(item.issue) && item.issue > 0), 'Invalid issue')
+  assert.ok(item.issue === undefined || (typeof item.issue === 'number' && Number.isSafeInteger(item.issue) && item.issue > 0), 'Invalid issue')
   assert.ok(text(item.symptom) && Array.isArray(item.causes) && item.causes.length === 3 &&
     item.causes.every(text) && new Set(item.causes.map(clean)).size === 3, 'Supply a symptom and three distinct causes')
-  assert.ok(Number.isInteger(item.cause) && item.cause >= 1 && item.cause <= 3, 'Select the correct cause')
-  for (const field of ['source', 'test']) {
+  assert.ok(typeof item.cause === 'number' && Number.isInteger(item.cause) && item.cause >= 1 && item.cause <= 3, 'Select the correct cause')
+  for (const field of ['source', 'test'] as const) {
     const files = item[field]
     assert.ok(Array.isArray(files) && files.length && files.length <= 30 && files.length === new Set(files).size &&
       files.every(file => text(file) && path.test(file) && !file.split('/').includes('..') &&
@@ -47,13 +68,13 @@ function validate (item) {
   }
 }
 
-function inspectFix (item) {
+function inspectFix (item: ReplayCase) {
   const parents = git(['rev-list', '--parents', '-n', '1', item.revision + '^{commit}']).trim().split(' ')
   const [revision, base] = parents
   if (!base) return null
   assert.equal(parents.length, 2, 'Use a non-merge fix')
   const diff = git(['diff-tree', '--no-commit-id', '--no-renames', '--name-status', '--diff-filter=AM', '-r', '-z', base, revision]).split('\0')
-  const changed = new Map()
+  const changed = new Map<string, string>()
   for (let i = 0; i < diff.length - 1; i += 2) changed.set(diff[i + 1], diff[i])
   assert.ok([...item.source, ...item.test].every(file => changed.has(file)), 'Reference outside the fix')
   const patchId = stablePatch(base, revision)
@@ -62,7 +83,7 @@ function inspectFix (item) {
   return { revision, base, patchId, existing, added }
 }
 
-function stablePatch (base, revision) {
+function stablePatch (base: string, revision: string) {
   const patch = git(['diff', '--no-color', '--no-ext-diff', '--no-textconv', '--no-renames', '--diff-algorithm=myers',
     '--unified=3', '--src-prefix=a/', '--dst-prefix=b/', base, revision, '--'])
   const patchId = git(['patch-id', '--stable'], patch).split(' ')[0]
@@ -72,7 +93,7 @@ function stablePatch (base, revision) {
 
 // A second cohort independent of the curated fix IDs. Select cases by change
 // shape alone, before inspecting any recommendation or test filename match.
-function fixLog (missing, range, revision) {
+function fixLog (missing: Map<string, string[]>, range: string, revision: string) {
   if (missing.has(revision)) return ''
   try {
     return git(['log', '--no-merges', '--min-parents=1', '--no-show-signature', '--no-renames',
@@ -85,7 +106,7 @@ function fixLog (missing, range, revision) {
   }
 }
 
-export function recentCases (cases, patches, missing = new Map<string, string[]>()) {
+export function recentCases (cases: Patch[], patches?: Set<string>, missing = new Map<string, string[]>()) {
   return selectRecentCases(fixLog(missing, '-500', 'HEAD'), cases, stablePatch, patches, missing)
 }
 
@@ -136,7 +157,7 @@ const validation = [
   '4dfb3a51fac4973de314d2e2357c5519975b6609'
 ]
 
-export function holdoutCases (cases, sample: any = 'holdout', missing = new Map<string, string[]>()) {
+export function holdoutCases (cases: Patch[], sample: unknown = 'holdout', missing = new Map<string, string[]>()) {
   assert.ok(sample === 'holdout' || sample === 'validation')
   const patches = new Set(cases.map(row => row.patchId))
   const recent = recentCases(cases, patches, missing)
@@ -149,7 +170,7 @@ export function holdoutCases (cases, sample: any = 'holdout', missing = new Map<
   return frozenCases(validation, patches, sources, missing)
 }
 
-function frozenCases (revisions, patches, sources, missing) {
+function frozenCases (revisions: string[], patches: Set<string>, sources: Set<string>, missing: Map<string, string[]>) {
   // A partial clone may still reveal the source paths of an unreadable patch.
   for (const files of missing.values()) {
     for (const file of files) sources.add(file)
@@ -171,7 +192,10 @@ function frozenCases (revisions, patches, sources, missing) {
   return { rows, unavailable, excluded }
 }
 
-export function selectRecentCases (log, cases, identify, seen = new Set(cases.map(row => row.patchId)), missing = new Map<string, string[]>()) {
+export function selectRecentCases (
+  log: string, cases: Patch[], identify: typeof stablePatch,
+  seen = new Set(cases.map(row => row.patchId)), missing = new Map<string, string[]>()
+) {
   const rows = []
   for (const block of log.split('\0\0')) {
     const [header, ...changes] = block.replace(/^\0/, '').split('\0')
@@ -179,8 +203,8 @@ export function selectRecentCases (log, cases, identify, seen = new Set(cases.ma
     if (!match || Math.floor(changes.length / 2) > 30) continue
     const [, revision, base] = match
     const source = []
-    const existing = []
-    const added = []
+    const existing: string[] = []
+    const added: string[] = []
     for (let i = 0; i + 1 < changes.length; i += 2) {
       const file = changes[i + 1]
       const status = changes[i].trim()
@@ -206,29 +230,31 @@ export function selectRecentCases (log, cases, identify, seen = new Set(cases.ma
   return rows
 }
 
-function domain (file) {
+function domain (file: string) {
   if (/runner|webpack|vite|rspack/.test(file)) return 'compiler'
   return /\/api\/|taro-h5|taro-platform/.test(file) ? 'api' : 'runtime'
 }
 
-function origins (item) {
+function origins (item: ReplayCase) {
   return [...item.source, ...(item.issue ? ['issue-' + item.issue] : [])]
 }
 
 // Group by patch before splitting. A backport retains its provenance but gets no extra vote.
-export function caseCheck (input, inspect = inspectFix) {
+export function caseCheck (input: { drafts?: unknown[] }, inspect = inspectFix) {
   const { drafts = [], ...extra } = input
   assert.ok(typeof input === 'object' && !Array.isArray(input) && !Object.keys(extra).length, 'Supply drafts only')
   assert.ok(Array.isArray(drafts) && drafts.length <= 30, 'Supply up to 30 drafts')
-  const groups = new Map()
-  const ids = new Set()
+  const groups = new Map<string, CaseGroup>()
+  const ids = new Set<string>()
   const unavailable = []
-  const families = new Map()
+  const families = new Map<string, Family>()
   for (const item of replayCases.filter(row => reserved.has(row.id))) {
     for (const key of origins(item)) families.set(key, { family: contentId('source-family', item.source[0]), split: 'holdout' })
   }
-  const pool = [...replayCases, ...drafts]
-  pool.forEach(validate)
+  const pool = [...replayCases, ...drafts].map((item: unknown) => {
+    validate(item)
+    return item
+  })
   for (const item of pool) {
     assert.ok(!ids.has(item.id), 'Repeated case ID')
     ids.add(item.id)
@@ -247,7 +273,7 @@ export function caseCheck (input, inspect = inspectFix) {
     const { revision, base, patchId, existing, added } = fix
     const origin = { id: item.id, revision, base }
     const duplicate = groups.get(patchId)
-    const related = origins(item).map(key => families.get(key)).filter(Boolean)
+    const related = origins(item).map(key => families.get(key)).filter((row): row is Family => row !== undefined)
     const { family, split } = duplicate ?? related[0] ?? { family: contentId('source-family', item.source[0]), split: 'development' }
     assert.ok(related.every(row => row.family === family), 'Case bridges existing families, review before admission')
     for (const key of origins(item)) families.set(key, { family, split })
@@ -270,18 +296,18 @@ export function caseCheck (input, inspect = inspectFix) {
 }
 
 // Emit only coordinates and categories, including for material containing private text.
-export function blindCheck ({ id, materials }: any) {
+export function blindCheck ({ id, materials }: { id: string, materials: string[] }) {
   const item = replayCases.find(row => row.id === id)
   assert.ok(item && Array.isArray(materials) && materials.length && materials.every(value => typeof value === 'string'), 'Invalid blind materials')
   const cause = clean(item.causes[item.cause - 1])
   const words = cause.split(' ')
   const excerpts = words.length < 4 ? [cause] : words.slice(3).map((_, i) => words.slice(i, i + 4).join(' '))
-  const findings = []
+  const findings: { index: number, line: number, kind: string }[] = []
   for (const [index, material] of materials.entries()) {
     let previous = ''
     for (const [line, raw] of material.split(/\r?\n/).entries()) {
       const value = clean(raw).replaceAll('\\', '/')
-      const flag = kind => findings.push({ index, line: line + 1, kind })
+      const flag = (kind: string) => findings.push({ index, line: line + 1, kind })
       if (value.includes(item.revision.slice(0, 7))) flag('fix-revision')
       if (new RegExp('(?:answer|cause|答案|正确选项)["\\s]*[:=：]\\s*' + item.cause + '(?![0-9])').test(value)) flag('answer-index')
       if ([...item.source, ...item.test].some(file => value.includes(clean(file)))) flag('answer-path')

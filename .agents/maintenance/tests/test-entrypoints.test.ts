@@ -6,7 +6,7 @@ import { directImports, firstPass, rankRecommendations } from '../src/test-ranki
 
 const root = 'packages/example/src/'
 const entry = root + 'index.ts'
-const suite = name => root + '__tests__/' + name + '.test.ts'
+const suite = (name: string) => root + '__tests__/' + name + '.test.ts'
 
 test('bare relative directories and trailing slashes resolve only to index files', () => {
   const dir = root + '__tests__/index.ts'
@@ -22,7 +22,7 @@ test('an installer keeps distinct calls on its receiver and prioritizes explicit
   const tests = ['alpha', 'beta', 'copy', 'negative', 'request'].map(suite)
   const symbols = new Map(tests.map(path => [path, new Set(['install'])]))
   const code = ['api.alpha()', 'await api.beta()', 'api.alpha()', '// api.skip()\nother.beta()', 'api.request()']
-  const grep = paths => paths.includes(entry) ? entry + '\0target.request = request' : tests.flatMap((path, i) =>
+  const grep = (paths: string[]) => paths.includes(entry) ? entry + '\0target.request = request' : tests.flatMap((path, i) =>
     ['api.install(api)', ...code[i].split('\n')].map(line => path + '\0' + line)).join('\n')
   const clients = installedCalls(entry + '\0export function install (target) {', symbols, grep)
   assert.equal(clients.has(suite('negative')), false)
@@ -38,7 +38,7 @@ test('default entry calls trace an intermediate module and distinguish destructu
   const adapter = root + 'component.ts'
   const tests = [suite('alpha'), suite('beta'), suite('copy'), suite('ignored')]
   const lines = tests.map(test => test + "\0import compile from '../index'").join('\n')
-  const grep = paths => {
+  const grep = (paths: string[]) => {
     if (paths.includes(entry)) return entry + "\0import { Component } from './component'"
     if (paths.includes(adapter)) return adapter + "\0import { render } from './render'"
     return [
@@ -51,9 +51,11 @@ test('default entry calls trace an intermediate module and distinguish destructu
     ].join('\n')
   }
   const usage = entryCalls(lines, [source], new Set([entry, adapter, source]), grep)
-  assert.deepEqual(usage.get(tests[0]).via, [entry, adapter, source])
-  assert.deepEqual(usage.get(tests[0]).calls, usage.get(tests[2]).calls)
-  assert.notDeepEqual(usage.get(tests[0]).calls, usage.get(tests[1]).calls)
+  const [first, second, copy] = tests.map(test => usage.get(test))
+  assert.ok(first && second && copy)
+  assert.deepEqual(first.via, [entry, adapter, source])
+  assert.deepEqual(first.calls, copy.calls)
+  assert.notDeepEqual(first.calls, second.calls)
   assert.equal(usage.has(tests[3]), false)
   assert.equal(entryCalls(lines, [source], new Set([entry, source]), grep).size, 0)
 })
@@ -88,12 +90,12 @@ test('multiple changes in one package use the nearest reachable entry dependency
   const unrelated = root + 'other.ts'
   const test = suite('render')
   const lines = test + "\0import compile from '../index'"
-  const grep = paths => paths.includes(entry)
+  const grep = (paths: string[]) => paths.includes(entry)
     ? entry + "\0import { render } from './render'"
     : test + '\0const { code } = compile(input)'
   const tracked = new Set([test, entry, unrelated, linked])
   const usage = entryCalls(lines, [unrelated, linked], tracked, grep)
-  assert.deepEqual(usage.get(test).via, [entry, linked])
+  assert.deepEqual(usage.get(test)?.via, [entry, linked])
   assert.equal(entryCalls(lines, [unrelated], tracked, grep).size, 0)
 })
 
@@ -108,7 +110,7 @@ test('a result-specific suite can complement an identical entry call inside the 
 })
 
 test('an entry suite checking several field combinations survives a lower ranked specialist', () => {
-  const client = (name, ...shapes) => ({
+  const client = (name: string, ...shapes: string[]) => ({
     path: suite(name),
     imports: [entry],
     reasons: ['entry-call'],
@@ -145,11 +147,11 @@ test('mixed patches recover only a unique repeat caller in each package', () => 
   const tracked = new Set([entry, source, other])
   const lines = [caller, second].map(test => test + "\0import convert from '../index'")
   const content = [entry + "\0import impl from './convert'", caller + '\0convert(a)', caller + '\0// convert(b)']
-  const grep = paths => content.filter(line => paths.includes(line.split('\0')[0])).join('\n')
+  const grep = (paths: string[]) => content.filter(line => paths.includes(line.split('\0')[0])).join('\n')
   const scan = () => entryCalls(lines.join('\n'), [other, source], tracked, grep)
   assert.equal(scan().size, 0)
   content.push(caller + '\0expect(convert(b)).toBe(2)')
-  assert.deepEqual(scan().get(caller).via, [entry, source])
+  assert.deepEqual(scan().get(caller)?.via, [entry, source])
   content.push(second + '\0convert(c)')
   assert.equal(scan().size, 0)
 })
@@ -167,11 +169,11 @@ test('crowded installer ties favor distinct operations and returned tasks only i
     'api.onData()\napi.offData()',
     'api.send()\napi.receive()'
   ]
-  const grep = paths => paths.includes(entry) ? '' : tests.flatMap((path, i) =>
+  const grep = (paths: string[]) => paths.includes(entry) ? '' : tests.flatMap((path, i) =>
     ['api.install(api)', ...code[i].split('\n')].map(line => path + '\0' + line)).join('\n')
   const usage = installedCalls(entry + '\0export function install (target) {', symbols, grep)
   const signals = new Map([...usage].map(([path, client]) => [path, client.reason]))
-  const rank = paths => rankRecommendations([entry], paths, new Map(), [], symbols, signals, new Map(), new Map(), usage)
+  const rank = (paths: string[]) => rankRecommendations([entry], paths, new Map(), [], symbols, signals, new Map(), new Map(), usage)
     .map(row => row.path)
   assert.deepEqual(rank(tests), [...tests.slice(2, 7), tests[0], tests[1], tests[7]])
   signals.set(tests[1], 'assigned-call')
@@ -181,11 +183,11 @@ test('crowded installer ties favor distinct operations and returned tasks only i
 test('default calls follow value re-exports only', () => {
   const test = suite('client')
   const source = root + 'impl.ts'
-  const route = declaration => entryCalls(test + "\0import run from '..'", [source], new Set([source, entry]),
+  const route = (declaration: string) => entryCalls(test + "\0import run from '..'", [source], new Set([source, entry]),
     files => files.includes(entry) ? entry + '\0' + declaration + " from './impl'" : test + '\0run()')
-  assert.deepEqual(route('export { default }').get(test).via, [entry, source])
+  assert.deepEqual(route('export { default }').get(test)?.via, [entry, source])
   assert.equal(route('export type { Options }').size, 0)
   assert.equal(route('export { type Options }').size, 0)
   assert.equal(route('export { /* doc */ type Options }').size, 0)
-  assert.deepEqual(route('export { /* doc */ type Options, default }').get(test).via, [entry, source])
+  assert.deepEqual(route('export { /* doc */ type Options, default }').get(test)?.via, [entry, source])
 })

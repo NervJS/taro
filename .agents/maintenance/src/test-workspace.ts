@@ -1,33 +1,43 @@
 import { posix } from 'node:path'
 
-import { testFile } from './benchmark.ts'
 import { entryRoute } from './test-entrypoints.ts'
+import { getOrCreate, grepRecords, testFile } from './test-files.ts'
 import { directImports, owner, runtimeLine } from './test-ranking.ts'
 import { loadTypeScript } from './workspace-deps.ts'
 
+import type { CompilerHost, ImportSpecifier, Node } from 'typescript'
+import type { Grep } from './test-files.ts'
+import type { TestRecommendation, WorkspaceLink } from './test-ranking.ts'
+
+type Links = Map<string, WorkspaceLink>
+type Lines = Map<string, string[]>
+type Helper = { source: string, helper: string, bindings: string[] }
+type Target = { source: string } | Helper
+type HelperRoute = Helper & { path: string }
+
 // All searches use the caller's index or historical tree. Do not load
 // manifests, package exports, test code or the current workspace graph.
-function * records (lines, trim = true) {
-  for (const line of lines.split('\n')) {
-    const [path, code] = line.split('\0')
-    if (code) yield [path.replace(/^[a-f0-9]{40,64}:/, ''), trim ? code.trim() : code]
-  }
+function * records (lines: string): Generator<[string, string]> {
+  for (const [path, code] of grepRecords(lines)) yield [path, code.trim()]
 }
 
-const stem = path => path.replace(/\.[cm]?[jt]sx?$/, '')
-const literals = values => values.flatMap(value => ['-e', value])
+const stem = (path: string) => path.replace(/\.[cm]?[jt]sx?$/, '')
+const literals = (values: string[]) => values.flatMap(value => ['-e', value])
 
-function subpaths (sources, tracked, grep) {
+function subpaths (sources: string[], tracked: Set<string>, grep: Grep) {
+  const names = new Map<string, string>()
+  const modules = new Map<string, Target>()
+  if (!sources.length) return { modules, names }
   const packages = new Set(sources.map(owner))
   const manifests = [...packages].map(pkg => pkg + 'package.json').filter(path => tracked.has(path))
-  const names = new Map()
   for (const [path, code] of records(grep(manifests, '-E', '-e', '^[[:space:]]*"name"[[:space:]]*:'))) {
     const match = /^"name"\s*:\s*"((?:@[\w.-]+\/)?[\w.-]+)"/.exec(code)
-    if (match && !names.has(owner(path))) names.set(owner(path), match[1])
+    const pkg = owner(path)
+    if (match && pkg && !names.has(pkg)) names.set(pkg, match[1])
   }
-  const modules = new Map()
-  function register (file, target) {
+  function register (file: string, target: Target) {
     const prefix = owner(file)
+    if (!prefix) return
     const name = names.get(prefix)
     const path = stem(file.slice((prefix + 'src/').length))
     if (!name || !path || path === 'index') return
@@ -57,7 +67,7 @@ function subpaths (sources, tracked, grep) {
 
 // A second route to the same module is redundant. A test that combines
 // different changed modules adds coverage beyond either one in isolation.
-function recordLink (links, test, reason, via) {
+function recordLink (links: Links, test: string, reason: string, via: string[]) {
   const link = links.get(test)
   if (!link) {
     links.set(test, { reason, via })
@@ -70,29 +80,29 @@ function recordLink (links, test, reason, via) {
 
 // Some runner fixtures load a sibling's built entry directly. Resolve the
 // literal path from the test, then follow imports in the source tree only.
-function relativeLinks (sources, tests, tracked, grep, links) {
+function relativeLinks (sources: string[], tests: string[], tracked: Set<string>, grep: Grep, links: Links) {
   const packages = new Set(sources.map(owner))
   const entries = [...tracked].filter(file => packages.has(owner(file)) &&
     /^packages\/[^/]+\/src\/index\.[cm]?[jt]s$/.test(file))
   const platforms = entries.filter(file => /^packages\/taro-platform-[\w-]+\//.test(file))
-  const modules = new Map()
+  const modules = new Map<string, string>()
   for (const path of [...sources, ...platforms]) {
     modules.set(path, path)
     modules.set(path.replace('/src/', '/dist/'), path)
   }
-  const prefixes = [...packages].flatMap((pkg: any) => ['/src', '/dist'].map(dir => '/' + pkg.split('/')[1] + dir))
+  const prefixes = [...packages].flatMap(pkg => pkg ? ['/src', '/dist'].map(dir => '/' + pkg.split('/')[1] + dir) : [])
   const lines = grep(tests, '-F', ...literals(prefixes))
   const runtime = [...records(lines)].filter(([, code]) => runtimeLine(code) &&
     /^(?:import\b|(?:const|let|var)\b.*=\s*require\s*\(|require\s*\()/.test(code))
   subclassLinks(runtime, entries, sources, tracked, grep, links)
   const imports = directImports(runtime.map(([file, code]) => file + '\0' + code).join('\n'), [...modules.keys()])
-  const routes = new Map(sources.map(path => [path, [path]]))
+  const routes = new Map<string, string[] | undefined>(sources.map(path => [path, [path]]))
   for (const [test, paths] of imports) {
     for (const path of paths) {
       const source = modules.get(path)
-      if (owner(test) === owner(source)) continue
+      if (!source || owner(test) === owner(source)) continue
       if (!routes.has(source)) routes.set(source, entryRoute(source, sources, tracked, grep))
-      const via: any = routes.get(source)
+      const via = routes.get(source)
       if (via) recordLink(links, test, via.length === 1 ? 'workspace-relative' : 'workspace-entry', via)
     }
   }
@@ -100,7 +110,7 @@ function relativeLinks (sources, tests, tracked, grep, links) {
 
 // Resolve a named class through the package index and optionally one
 // directory index. Only follow exports that preserve the original name.
-function forwardsClass (file, target, name, lines) {
+function forwardsClass (file: string, target: string, name: string, lines: Lines) {
   let imported = false
   let exported = false
   for (const code of lines.get(file) ?? []) {
@@ -116,7 +126,7 @@ function forwardsClass (file, target, name, lines) {
   return imported && exported
 }
 
-function subclassLinks (runtime, entries, sources, tracked, grep, links) {
+function subclassLinks (runtime: [string, string][], entries: string[], sources: string[], tracked: Set<string>, grep: Grep, links: Links) {
   const clients = []
   for (const [test, code] of runtime) {
     const match = /^import\s*\{([^}]+)\}\s*from\s*['"]\.\.?\//.exec(code)
@@ -129,11 +139,10 @@ function subclassLinks (runtime, entries, sources, tracked, grep, links) {
   const targets = sources.filter(path => packages.has(owner(path)))
   const dirs = new Set(targets.map(posix.dirname))
   const indexes = [...tracked].filter(path => /\/index\.[cm]?[jt]s$/.test(path) && dirs.has(posix.dirname(path)))
-  const lines = new Map()
+  const lines: Lines = new Map()
   const files = [...new Set([...clients.flatMap(({ test, entry }) => [test, entry]), ...targets, ...indexes])]
   for (const [file, code] of records(grep(files, '-E', '-e', '^(import|export)|class[[:space:]]'))) {
-    if (!lines.has(file)) lines.set(file, [])
-    lines.get(file).push(code)
+    getOrCreate(lines, file, () => []).push(code)
   }
   for (const source of targets) {
     for (const code of lines.get(source) ?? []) {
@@ -156,8 +165,8 @@ function subclassLinks (runtime, entries, sources, tracked, grep, links) {
 
 // A platform may have a different suite name (e.g. tt and bytedance).
 // Only consider runner tests with a build call and a literal adapter.
-function adapterLinks (sources, tests, grep, links) {
-  const targets = new Map()
+function adapterLinks (sources: string[], tests: string[], grep: Grep, links: Links) {
+  const targets = new Map<string, string>()
   for (const path of sources) {
     const match = /^packages\/taro-cli\/src\/presets\/platforms\/([\w-]+)$/.exec(stem(path)) ??
       /^packages\/taro-platform-([\w-]+)\/src\/(?:index|program|template)$/.exec(stem(path))
@@ -167,26 +176,25 @@ function adapterLinks (sources, tests, grep, links) {
   const runners = tests.filter(path => /^packages\/taro-[\w-]+-runner\//.test(path))
   if (!runners.length) return
   const content = grep(runners, '-E', '-e', 'buildAdapter|compile[[:alnum:]_]*[[:space:]]*[(]|withBuildEnvironment[[:space:]]*[(]')
-  const builds = new Set()
-  const matches = new Map()
+  const builds = new Set<string>()
+  const matches = new Map<string, Set<string>>()
   for (const [test, code] of records(content)) {
     if (!runtimeLine(code)) continue
     if (!/^(?:async\s+)?function\b/.test(code) && /\b(?:compile\w*|withBuildEnvironment)\s*\(/.test(code)) builds.add(test)
     const adapter = /\bbuildAdapter\s*:\s*['"]([\w-]+)['"]/.exec(code)?.[1]
-    if (!targets.has(adapter)) continue
-    if (!matches.has(adapter)) matches.set(adapter, new Set())
-    matches.get(adapter).add(test)
+    if (adapter && targets.has(adapter)) getOrCreate(matches, adapter, () => new Set<string>()).add(test)
   }
   for (const [adapter, paths] of matches) {
     const candidates = [...paths].filter(path => builds.has(path))
     const named = candidates.filter(path => stem(path).replace(/(?:\.spec|[.-]test)$/, '').endsWith('/' + adapter))
     const best = named.length ? named : candidates
-    if (best.length === 1) recordLink(links, best[0], 'workspace-adapter', [targets.get(adapter)])
+    const target = targets.get(adapter)
+    if (target && best.length === 1) recordLink(links, best[0], 'workspace-adapter', [target])
   }
 }
 
-function aliases (list) {
-  const names = new Map()
+function aliases (list: string) {
+  const names = new Map<string, string>()
   for (const part of list.split(',')) {
     const match = /^(\w+)(?:\s+as\s+(\w+))?$/.exec(part.trim())
     if (match) names.set(match[1], match[2] ?? match[1])
@@ -195,7 +203,7 @@ function aliases (list) {
 }
 
 // Check calls on the imported binding, excluding method calls and declarations.
-function called (code, names) {
+function called (code: string, names: Set<string>) {
   if (!runtimeLine(code)) return false
   for (const match of code.matchAll(/(?<![.\w$])(\w+)\s*\(/g)) {
     if (names.has(match[1]) && !/\bfunction\s+$/.test(code.slice(0, match.index))) return true
@@ -205,11 +213,11 @@ function called (code, names) {
 
 // Bind only this file from the selected Git tree. A call must resolve to a
 // named import, even when a parameter or nested declaration shadows it.
-function importedCalls (file, code, targets, entry?: { member?: string }) {
+function importedCalls (file: string, code: string, targets: string[], entry?: { member?: string }) {
   const ts = loadTypeScript()
   const tree = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true)
   const options = { noLib: true, noResolve: true, types: [], allowJs: true }
-  const host = {
+  const host: CompilerHost = {
     ...ts.createCompilerHost(options),
     getCurrentDirectory: () => '',
     fileExists: path => path === file,
@@ -219,8 +227,8 @@ function importedCalls (file, code, targets, entry?: { member?: string }) {
     realpath: path => path
   }
   const checker = ts.createProgram([file], options, host).getTypeChecker()
-  const bindings = new Set<import('typescript').ImportSpecifier>()
-  function visit (node) {
+  const bindings = new Set<ImportSpecifier>()
+  function visit (node: Node) {
     if (entry && ts.isFunctionLike(node)) return
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
       const binding = checker.getSymbolAtLocation(node.expression)?.declarations?.[0]
@@ -242,19 +250,18 @@ function importedCalls (file, code, targets, entry?: { member?: string }) {
     if (!ts.isStringLiteral(ref)) continue
     const [path] = directImports(file + '\0from ' + ref.getText(), targets).get(file) ?? []
     if (!path) continue
-    if (!calls.has(path)) calls.set(path, new Set())
-    calls.get(path).add((binding.propertyName ?? binding.name).text)
+    getOrCreate(calls, path, () => new Set<string>()).add((binding.propertyName ?? binding.name).text)
   }
   return calls
 }
 
 // Follow one explicit re-export, or a callable entry using a named import.
 // Older packages sometimes expose a named function via a CommonJS shim.
-function publicNames (entry, source, tracked, grep) {
+function publicNames (entry: string, source: string, tracked: Set<string>, grep: Grep) {
   const shim = owner(entry) + 'index.js'
   const files = tracked.has(shim) ? [entry, shim] : [entry]
-  const lines = [...records(grep(files, '-E', '-e', '^'), false)]
-  const names = new Set()
+  const lines = [...grepRecords(grep(files, '-E', '-e', '^'))]
+  const names = new Set<string>()
   let importsSource = false
   const body = lines.filter(([path]) => path === entry).map(([, code]) => code)
   const code = body.join('\n')
@@ -265,27 +272,27 @@ function publicNames (entry, source, tracked, grep) {
   }
   if (!importsSource) return names
   const wrapper = lines.find(([file, line]) => file === shim && line.startsWith('module.exports'))
-  const member = /^module\.exports\s*=\s*require\(['"]\.\/(?:lib|dist)\/(?:src\/)?index(?:\.js)?['"]\)\.(\w+)\s*;?$/.exec(wrapper?.[1])?.[1]
+  const member = /^module\.exports\s*=\s*require\(['"]\.\/(?:lib|dist)\/(?:src\/)?index(?:\.js)?['"]\)\.(\w+)\s*;?$/.exec(wrapper?.[1] ?? '')?.[1]
   if (importedCalls(entry, code, [source], { member }).has(source)) names.add('default')
   return names
 }
 
-function rootCalls (source, name, lines, tracked, grep, links) {
+function rootCalls (source: string, name: string, lines: string, tracked: Set<string>, grep: Grep, links: Links) {
   const pkg = owner(source)
   const entries = [...tracked].filter(file => owner(file) === pkg && /^packages\/[^/]+\/src\/index\.[cm]?[jt]sx?$/.test(file))
   if (entries.length !== 1 || entries[0] === source) return
-  const bindings = new Map()
+  const bindings = new Map<string, Map<string, string>>()
   for (const [test, code] of records(lines)) {
     if (!testFile.test(test) || owner(test) === pkg) continue
     const match = /^import\s+(?:(?:\*\s+as\s+)?(\w+)|\{([^}]+)\})\s+from\s+['"]([^'"]+)['"]/.exec(code)
     if (!match || match[3] !== name) continue
-    if (!bindings.has(test)) bindings.set(test, new Map())
+    const imports = getOrCreate(bindings, test, () => new Map<string, string>())
     const locals = match[1] ? [['default', match[1]]] : aliases(match[2])
-    for (const [id, local] of locals) bindings.get(test).set(id, local)
+    for (const [id, local] of locals) imports.set(id, local)
   }
   if (!bindings.size || bindings.size > 32) return
   const names = publicNames(entries[0], source, tracked, grep)
-  const clients = new Map()
+  const clients = new Map<string, Set<string>>()
   for (const [test, imports] of bindings) {
     const locals = [...imports].filter(([id]) => names.has(id)).map(([, alias]) => alias)
     if (locals.length) clients.set(test, new Set(locals))
@@ -294,11 +301,12 @@ function rootCalls (source, name, lines, tracked, grep, links) {
   const calls = grep([...clients.keys()], '-E', '-e', '[[:alnum:]_][[:space:]]*[(]')
   // Prefer the busiest caller in each consumer so duplicate root calls
   // cannot force distinct local checks out of the rank window.
-  const counts = new Map()
+  const counts = new Map<string, number>()
   for (const [test, line] of records(calls)) {
-    if (called(line, clients.get(test))) counts.set(test, (counts.get(test) ?? 0) + 1)
+    const names = clients.get(test)
+    if (names && called(line, names)) counts.set(test, (counts.get(test) ?? 0) + 1)
   }
-  const seen = new Set()
+  const seen = new Set<string | undefined>()
   for (const [test] of [...counts].sort((a, b) => b[1] - a[1])) {
     if (seen.has(owner(test))) continue
     seen.add(owner(test))
@@ -308,7 +316,7 @@ function rootCalls (source, name, lines, tracked, grep, links) {
 
 // Runtime and generated styles must agree on the conversion ratio even
 // though the runtime never imports the build-time PostCSS plugin.
-export function pxTransformTest (files, tracked, grep, count) {
+export function pxTransformTest (files: string[], tracked: Set<string>, grep: Grep, count: number) {
   const suite = 'packages/postcss-pxtransform/__tests__/index.test.js'
   if (!tracked.has(suite)) return
   const sources = files.filter(path => /^packages\/taro-[\w-]+\/src\//.test(path) && !path.endsWith('.d.ts'))
@@ -323,8 +331,8 @@ export function pxTransformTest (files, tracked, grep, count) {
 }
 
 // Match the import and the exported rule table, not just a rule directory.
-function * registeredRules (registry, lines, tracked) {
-  const bindings = new Map()
+function * registeredRules (registry: string, lines: string[], tracked: Set<string>): Generator<[string, string]> {
+  const bindings = new Map<string, string>()
   for (const code of lines) {
     const pair = /^['"]([\w-]+)['"]\s*:\s*(\w+)\s*,?$/.exec(code)
     if (pair) bindings.set(pair[1], pair[2])
@@ -337,16 +345,17 @@ function * registeredRules (registry, lines, tracked) {
   }
 }
 
-function stylelintConfigs (tests, lines) {
+function stylelintConfigs (tests: string[], lines: Lines) {
   const configs = []
   for (const test of tests) {
     const config = owner(test) + 'index.js'
     const body = lines.get(test) ?? []
-    if (!lines.has(config) || !body.some(line => /^extends:\s*['"]\.\/index(?:\.js)?['"]/.test(line)) ||
+    const settings = lines.get(config)
+    if (!settings || !body.some(line => /^extends:\s*['"]\.\/index(?:\.js)?['"]/.test(line)) ||
       !/\bstylelint\s*\.lint\s*\(/.test(body.join(' '))) continue
-    const options = lines.get(config).join('\n')
+    const options = settings.join('\n')
     const plugin = /^plugins:\s*\[\s*['"]([^'"]+)['"]\s*\]/m.exec(options)?.[1]
-    const enabled = new Set()
+    const enabled = new Set<string>()
     for (const [, key] of options.matchAll(/^['"]([^'"\n]+)['"]:\s*(?:\[\s*)?true\b/gm)) enabled.add(key)
     configs.push({ test, config, plugin, enabled })
   }
@@ -355,18 +364,17 @@ function stylelintConfigs (tests, lines) {
 
 // Stylelint loads the plugin by name and dispatches through its rule
 // registry. Neither the config tests nor testRule import that registry.
-function stylelintLinks (files, tracked, grep, names, links) {
+function stylelintLinks (files: string[], tracked: Set<string>, grep: Grep, names: Map<string, string>, links: Links) {
   const changed = new Set(files.filter(file => /^packages\/stylelint-[\w-]+\/(?:src\/(?:rules\/(?:[\w-]+\/)?)?)?index\.[jt]s$/.test(file)))
   if (!changed.size) return
   const packages = new Set([...changed].map(owner))
   const inputs = [...tracked].filter(file => (packages.has(owner(file)) || file.startsWith('packages/stylelint-config-')) &&
     (testFile.test(file) || /^packages\/[^/]+\/(?:src\/(?:rules\/)?)?index\.[jt]s$/.test(file)))
-  const lines = new Map()
+  const lines: Lines = new Map()
   const pattern = "import|stylelint|testRule|createPlugin|extends:|[.]lint|plugins:|['\"].*:|^[[:space:]]*true"
   for (const [file, code] of records(grep(inputs, '-E', '-e', pattern))) {
     if (!runtimeLine(code)) continue
-    if (!lines.has(file)) lines.set(file, [])
-    lines.get(file).push(code)
+    getOrCreate(lines, file, () => []).push(code)
   }
   const tests = inputs.filter(file => testFile.test(file))
   const configs = stylelintConfigs(tests, lines)
@@ -374,13 +382,15 @@ function stylelintLinks (files, tracked, grep, names, links) {
     if (changed.has(config)) recordLink(links, test, 'workspace-stylelint', [config])
   }
   for (const pkg of packages) {
+    if (!pkg) continue
     const entry = inputs.find(file => stem(file) === pkg + 'src/index')
     const registry = inputs.find(file => stem(file) === pkg + 'src/rules/index')
+    if (!entry || !registry) continue
     const body = lines.get(entry) ?? []
-    if (!registry || !body.some(line => /\bcreatePlugin\(/.test(line)) ||
+    if (!body.some(line => /\bcreatePlugin\(/.test(line)) ||
       !body.some(line => /^import /.test(line) && directImports(entry + '\0' + line, [registry]).has(entry))) continue
 
-    const rules = new Map<any, any>(registeredRules(registry, lines.get(registry) ?? [], tracked) as any)
+    const rules = new Map(registeredRules(registry, lines.get(registry) ?? [], tracked))
     if (changed.has(registry) || changed.has(entry)) {
       for (const test of tests) {
         if (owner(test) !== pkg) continue
@@ -404,28 +414,29 @@ function stylelintLinks (files, tracked, grep, names, links) {
   }
 }
 
-export function workspaceLinks (files, tracked, grep) {
-  const links = new Map()
+export function workspaceLinks (files: string[], tracked: Set<string>, grep: Grep) {
+  const links: Links = new Map()
   const sources = files.filter(path => /^packages\/[^/]+\/src\/[\w./-]+\.[cm]?[jt]sx?$/.test(path) && !path.endsWith('.d.ts'))
-  const { modules, names }: any = sources.length ? subpaths(sources, tracked, grep) : { names: new Map() }
+  const { modules, names } = subpaths(sources, tracked, grep)
   stylelintLinks(files, tracked, grep, names, links)
   if (!sources.length) return links
   const candidates = [...tracked].filter(path => testFile.test(path) && !path.endsWith('.rs'))
   relativeLinks(sources, candidates, tracked, grep, links)
   adapterLinks(sources, candidates, grep, links)
   if (!modules.size) return links
-  const wrappers = new Map()
+  const wrappers = new Map<string, Set<Target>>()
   const manifests = [...tracked].filter(path => /^packages\/[^/]+\/package\.json$/.test(path))
   const packages = new Set(names.values())
   const dependencies = grep(manifests, '-F', ...literals([...packages].map(name => '"' + name + '"')))
-  const consumers = new Set()
+  const consumers = new Set<string>()
   for (const [path, code] of records(dependencies)) {
     const dependency = /^"([^"]+)"\s*:/.exec(code)
     if (dependency && packages.has(dependency[1])) consumers.add(owner(path) + 'src')
   }
   // Only tests can supply a root call. Avoid parsing every consumer of the
   // package when looking for an import of one specific subpath.
-  const root = sources.length === 1 && names.get(owner(sources[0]))
+  const pkg = sources.length === 1 && owner(sources[0])
+  const root = pkg && names.get(pkg)
   if (root) {
     const tests = candidates.filter(path => owner(path) !== owner(sources[0]))
     const imports = grep(tests, '-F', '-e', "from '" + root + "'", '-e', 'from "' + root + '"')
@@ -441,11 +452,10 @@ export function workspaceLinks (files, tracked, grep) {
     if (!match || /['"`]\s*(?:import|export)\b/.test(code.slice(0, match.index))) continue
     const target = modules.get(stem(match[1]))
     if (!target || owner(path) === owner(target.source)) continue
-    if (testFile.test(path) && !target.helper) {
+    if (testFile.test(path) && !('helper' in target)) {
       recordLink(links, path, 'workspace-import', [target.source])
     } else if (/^export\s*(?:\*|\{)/.test(code) && path.includes('/src/') && !testFile.test(path)) {
-      if (!wrappers.has(path)) wrappers.set(path, new Set())
-      wrappers.get(path).add(target)
+      getOrCreate(wrappers, path, () => new Set<Target>()).add(target)
     }
   }
   if (!wrappers.size) return links
@@ -454,27 +464,28 @@ export function workspaceLinks (files, tracked, grep) {
   const relative = grep(tests, '-E', '-e', "(from|require|import)[[:space:](]*['\"]\\.")
   const runtime = [...records(relative)].filter(([, code]) => runtimeLine(code)).map(([file, code]) => file + '\0' + code)
   const routes = directImports(runtime.join('\n'), [...wrappers.keys()])
-  const helpers = new Map()
+  const helpers = new Map<string, HelperRoute[]>()
   for (const [test, paths] of routes) {
     for (const path of paths) {
-      for (const target of wrappers.get(path)) {
-        if (target.helper) {
-          if (!helpers.has(test)) helpers.set(test, [])
-          helpers.get(test).push({ path, ...target })
+      for (const target of wrappers.get(path) ?? []) {
+        if ('helper' in target) {
+          getOrCreate(helpers, test, () => []).push({ path, ...target })
         } else recordLink(links, test, 'workspace-reexport', [path, target.source])
       }
     }
   }
   const clients = [...helpers.keys()].filter(test => !links.has(test))
   for (let i = 0; i < clients.length; i += 16) {
-    const bodies = new Map()
-    for (const [test, line] of records(grep(clients.slice(i, i + 16), '-E', '-e', '^'), false)) {
-      if (!bodies.has(test)) bodies.set(test, [])
-      bodies.get(test).push(line)
+    const bodies: Lines = new Map()
+    for (const [test, line] of grepRecords(grep(clients.slice(i, i + 16), '-E', '-e', '^'))) {
+      getOrCreate(bodies, test, () => []).push(line)
     }
     for (const [test, body] of bodies) {
-      const calls = importedCalls(test, body.join('\n'), [...routes.get(test)])
-      for (const { path, bindings, helper, source } of helpers.get(test)) {
+      const paths = routes.get(test)
+      const targets = helpers.get(test)
+      if (!paths || !targets) continue
+      const calls = importedCalls(test, body.join('\n'), [...paths])
+      for (const { path, bindings, helper, source } of targets) {
         const names = calls.get(path)
         if (!names || bindings.filter(name => names.has(name)).length < 2) continue
         recordLink(links, test, 'workspace-helper', [path, helper, source])
@@ -486,7 +497,7 @@ export function workspaceLinks (files, tracked, grep) {
 
 // Distinguish a direct negative assertion from ordinary uses of the same
 // public export. Only use a method key when the source is unambiguous.
-export function annotateFailures (ranked, grep) {
+export function annotateFailures (ranked: TestRecommendation[], grep: Grep) {
   const callers = ranked.filter(row => row.imports.length === 1 && row.references.length)
     .filter((row, _, rows) => rows.some(other => other !== row && row.imports[0] === other.imports[0] &&
       row.references.some(name => other.references.includes(name))))
@@ -494,7 +505,7 @@ export function annotateFailures (ranked, grep) {
   if (clients.size < 2) return
   const lines = grep([...clients.keys()], '-E', '-e', 'expect[[:space:]]*[(].*[.](rejects|toThrow)')
   for (const [path, code] of records(lines)) {
-    const row: any = clients.get(path)
+    const row = clients.get(path)
     if (!row || !runtimeLine(code)) continue
     const match = /\bexpect\s*\(\s*(?:\(\s*\)\s*=>\s*)?(\w+)\s*\(.*\)\s*\)\.(?:rejects\b|toThrow\b)/.exec(code)
     if (!match || !row.references.includes(match[1])) continue
@@ -505,26 +516,26 @@ export function annotateFailures (ranked, grep) {
   }
 }
 
-function suiteName (file) {
-  return stem(file.split('/').at(-1)).replace(/(?:\.spec|[.-]test)$/, '')
+function suiteName (file: string) {
+  return stem(file.split('/').at(-1) ?? '').replace(/(?:\.spec|[.-]test)$/, '')
 }
 
-function localMock (code) {
+function localMock (code: string) {
   return /\b(?:jest|vi)\.requireActual\(['"]\.\.?\/[^'"]*\/mock([A-Z]\w*)['"]\)/.exec(code)?.[1].toLowerCase()
 }
 
 // In a mixed patch, a test in another package can hide an uncovered setup.
 // Require a unique local importer per external dependency. A legacy mock
 // name also needs a matching test stem and imported package leaf.
-export function setupImports (sources, tests, grep, ranked) {
+export function setupImports (sources: string[], tests: string[], grep: Grep, ranked: { path: string }[]) {
   const covered = new Set(ranked.map(row => owner(row.path)))
   const setups = sources.filter(file => !covered.has(owner(file)) && /\/(?:(?:jest|vitest)\.)?setup\.[cm]?[jt]s$/.test(file))
   if (!setups.length) return []
   const packages = new Set(setups.map(owner))
   const local = tests.filter(test => packages.has(owner(test)))
   if (!local.length) return []
-  const mocks = new Set()
-  const legacy = new Set()
+  const mocks = new Set<string>()
+  const legacy = new Set<string>()
   const lines = grep(setups, '-E', '-e', '(jest|vi)[.](doMock|mock|requireActual)')
   for (const [file, code] of records(lines)) {
     if (!runtimeLine(code)) continue
@@ -534,7 +545,7 @@ export function setupImports (sources, tests, grep, ranked) {
     if (name) legacy.add(owner(file) + name)
   }
   if (!mocks.size && !legacy.size) return []
-  const users = new Map()
+  const users = new Map<string, string | null>()
   const imports = grep(local, '-E', '-e', '^[[:space:]]*import[[:space:]]')
   for (const [file, code] of records(imports)) {
     const match = /^import\s+(?!type\b)(?:([^'"]+?)\s+from\s+)?['"]([@\w][\w./-]*)['"]/.exec(code)
@@ -547,15 +558,15 @@ export function setupImports (sources, tests, grep, ranked) {
     if (!users.has(key)) users.set(key, file)
     else if (users.get(key) !== file) users.set(key, null)
   }
-  const hits = new Map()
+  const hits = new Map<string, number>()
   for (const test of users.values()) {
     if (test) hits.set(test, (hits.get(test) ?? 0) + 1)
   }
   const result = []
   for (const pkg of packages) {
-    const candidates = [...hits.keys()].filter(test => owner(test) === pkg)
-    const best = Math.max(...candidates.map(test => hits.get(test)))
-    const matches = candidates.filter(test => hits.get(test) === best)
+    const candidates = [...hits].filter(([test]) => owner(test) === pkg)
+    const best = Math.max(...candidates.map(([, count]) => count))
+    const matches = candidates.filter(([, count]) => count === best).map(([test]) => test)
     if (matches.length <= 2) result.push(...matches)
   }
   return result
@@ -563,28 +574,28 @@ export function setupImports (sources, tests, grep, ranked) {
 
 // Only used with no candidates or one same-name test. Ambiguous names
 // and repeated suite titles cannot identify a specific test file.
-export function coldEvidence (sources, tests, grep, covered?: any) {
-  const result = new Map()
-  const names = new Set()
-  const setups = new Set()
-  const unique = new Map()
-  function record (key, file, reason) {
+export function coldEvidence (sources: string[], tests: string[], grep: Grep, covered?: string) {
+  const result = new Map<string, string>()
+  const names = new Set<string>()
+  const setups = new Set<string>()
+  const unique = new Map<string, { file: string, reason: string } | null>()
+  function record (key: string, file: string, reason: string) {
     if (!unique.has(key)) unique.set(key, { file, reason })
     else if (unique.get(key)?.file !== file) unique.set(key, null)
   }
   for (const path of sources) {
-    const name = stem(path.split('/').at(-1)).toLowerCase()
+    const name = stem(path.split('/').at(-1) ?? '').toLowerCase()
     if (name === 'setup') setups.add(path)
     else if (/^[a-z][\w-]{3,}$/.test(name) && !['index', 'main', 'utils', 'types'].includes(name)) {
       names.add(owner(path) + name)
     }
   }
   const suites = new Set(names.size ? tests : [])
-  suites.delete(covered)
+  if (covered !== undefined) suites.delete(covered)
   const paths = [...setups, ...suites]
   if (!paths.length) return result
   const lines = grep(paths, '-E', '-e', 'describe[[:space:]]*[(]|requireActual[[:space:]]*[(]')
-  const mocks = new Set()
+  const mocks = new Set<string>()
   for (const [file, code] of records(lines)) {
     if (setups.has(file)) {
       const mock = localMock(code)
@@ -592,7 +603,7 @@ export function coldEvidence (sources, tests, grep, covered?: any) {
     } else if (suites.has(file)) {
       const title = /^describe\s*\(\s*['"]([\w-]+)['"]\s*,/.exec(code)
       const key = title && owner(file) + title[1].toLowerCase()
-      if (names.has(key)) record(key, file, 'suite-title')
+      if (key && names.has(key)) record(key, file, 'suite-title')
     }
   }
   for (const path of tests) {
@@ -607,12 +618,12 @@ export function coldEvidence (sources, tests, grep, covered?: any) {
 
 // A public method may be constructed by getFooBar in one implementation
 // and defined as fooBar in another. Require a named suite and a call in it.
-export function apiTests (sources, tests, grep, ranked: { reasons: string[] }[] = []) {
+export function apiTests (sources: string[], tests: string[], grep: Grep, ranked: { reasons: string[] }[] = []) {
   // A broad patch can fill the list with unrelated suites. Give an actual
   // caller a remaining slot when co-change is the only evidence.
   if (ranked.length > 1 && (ranked.length >= 5 ||
     !ranked.every(row => row.reasons.length === 1 && row.reasons[0] === 'prior-fix'))) return []
-  const suites = new Map()
+  const suites = new Map<string, string | null>()
   for (const path of tests) {
     const name = suiteName(path)
     if (!/^[a-z][a-z0-9]+[A-Z]\w{2,59}$/.test(name)) continue
@@ -620,7 +631,7 @@ export function apiTests (sources, tests, grep, ranked: { reasons: string[] }[] 
     suites.set(key, suites.has(key) ? null : path)
   }
   if (!suites.size) return []
-  const candidates = new Map()
+  const candidates = new Map<string, string>()
   const lines = grep(sources, '-E', '-e', '^(export[[:space:]]+)?(async[[:space:]]+)?(function|const)[[:space:]]')
   for (const [path, code] of records(lines)) {
     const match = /^(?:export\s+)?(?:(?:async\s+)?function\s+(\w+)\s*\(|const\s+(\w+)\s*=\s*(?:async\s+)?(?:function\b|\([^)]*\)\s*=>))/.exec(code)

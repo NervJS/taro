@@ -8,12 +8,12 @@ import { completeImports, firstPass, rankRecommendations } from '../src/test-ran
 const pkg = 'packages/demo/'
 const source = pkg + 'src/api/tools/index.ts'
 const client = pkg + 'src/api/geo/index.ts'
-const testPath = name => pkg + 'tests/' + name + '.spec.ts'
+const testPath = (name: string) => pkg + 'tests/' + name + '.spec.ts'
 const entry = testPath('geo')
 const other = testPath('other')
 const named = testPath('style')
 
-function fixture (entries, target = source, companions = []) {
+function fixture (entries: Record<string, string>, target = source, companions: string[] = []) {
   const files = {
     [pkg + 'package.json']: '  "name": "@scope/demo",',
     [pkg + 'src/api/index.ts']: "export * from './geo'",
@@ -21,11 +21,11 @@ function fixture (entries, target = source, companions = []) {
     [client]: "import { normalize } from '../tools'\nexport const getLocation = normalize('getLocation')",
     ...entries
   }
-  const read = paths => Object.entries(files).filter(([file]) => paths.some(p => file === p || file.startsWith(p + '/')))
-    .flatMap(([file, code]: [string, string]) => code.split('\n').map(line => 'a'.repeat(40) + ':' + file + '\0' + line)).join('\n')
-  const grep = (paths, _flag, _option, pattern) => {
+  const read = (paths: string[]) => Object.entries(files).filter(([file]) => paths.some(p => file === p || file.startsWith(p + '/')))
+    .flatMap(([file, code]) => code.split('\n').map(line => 'a'.repeat(40) + ':' + file + '\0' + line)).join('\n')
+  const grep = (paths: string[], ...patterns: string[]) => {
     const lines = read(paths)
-    if (!pattern.startsWith('^[[:space:]]*import')) return lines
+    if (!patterns[2]?.startsWith('^[[:space:]]*import')) return lines
     const matches = lines.split('\n').filter(line => /\0\s*import\s+[*{]/.test(line))
     return completeImports(matches.join('\n'), read)
   }
@@ -61,7 +61,7 @@ test('a compiled relative path maps to a source but never counts as a direct imp
 test('a filename alone cannot replace a concrete indirect consumer', () => {
   const style = pkg + 'src/inner-html/style.ts'
   const via = new Map([[entry, [[client, style]]], [other, [[client, style]]]])
-  const choose = imports => firstPass([style], rankRecommendations([style], [entry, other, named], imports, [], new Map(), new Map(), via)).map(r => r.path)
+  const choose = (imports: Map<string, string[]>) => firstPass([style], rankRecommendations([style], [entry, other, named], imports, [], new Map(), new Map(), via)).map(r => r.path)
   assert.deepEqual(choose(new Map()), [named, entry])
   assert.deepEqual(choose(new Map([[named, [style]]])), [named])
 })
@@ -72,7 +72,7 @@ test('a named API call must use an imported export and a factory must be bound t
     [other]: "import { other } from '../src/api'\ngetLocation()",
     [client]: "import { validate } from '../tools'\nexport const getLocation = normalize('getLocation')"
   })
-  assert.equal(result.get(entry).reason, 'consumer-call')
+  assert.equal(result.get(entry)?.reason, 'consumer-call')
   assert.ok(!result.has(other))
 })
 
@@ -85,7 +85,7 @@ test('a busy importer needs a matching test title, not a substring or a comment'
   ]
   const tests = [entry, other, named]
   const titles = [entry + "\0it('nested sass import', () => {})", other + "\0it('sassify', () => {})", named + "\0// it('sass')"]
-  const grep = paths => paths.includes(barrel) ? code.join('\n') : titles.join('\n')
+  const grep = (paths: string[]) => paths.includes(barrel) ? code.join('\n') : titles.join('\n')
   const lines = tests.map(file => file + "\0import transform from '../src/formats'").join('\n')
   const { paths, titled } = dependencyEvidence(lines, [source], new Set([source, barrel, ...tests]), grep)
   assert.deepEqual([...titled], [entry])
@@ -103,7 +103,7 @@ test('JSX rendering with props preserves another consumer but ignores plain ment
     button + '\0<Button size="large"/>'
   ].join('\n'))
   assert.deepEqual(firstPass([source], ranked).map(row => row.path), [button, entry])
-  assert.deepEqual(ranked.find(row => row.path === entry).calls, [pkg + 'Button#formType'])
+  assert.deepEqual(ranked.find(row => row.path === entry)?.calls, [pkg + 'Button#formType'])
 })
 
 test('without stronger evidence the first pass keeps one test per API implementation', () => {
@@ -122,7 +122,7 @@ test('named handler calls require a matching export and a changed consumer', () 
     [client]: "import { Handler } from '../tools/handler'\nexport function getLocation () {\n  return new Handler({ name: 'getLocation' })\n}",
     [entry]: "import * as API from '@scope/demo'\nAPI.getLocation()"
   }
-  assert.equal(fixture(entries, handler, [client]).get(entry).reason, 'handler-call')
+  assert.equal(fixture(entries, handler, [client]).get(entry)?.reason, 'handler-call')
   assert.equal(fixture(entries, handler, [source]).size, 0)
   entries[client] = entries[client].replace("'getLocation'", "'notTheExport'")
   assert.equal(fixture(entries, handler, [client]).size, 0)
@@ -132,7 +132,7 @@ test('a compiled intermediary needs the same title check even for a small entry'
   const source = pkg + 'src/formats/sass.ts'
   const barrel = pkg + 'src/formats/index.ts'
   const tests = [entry, other]
-  const grep = paths => paths.includes(barrel)
+  const grep = (paths: string[]) => paths.includes(barrel)
     ? barrel + "\0import transform from './sass'"
     : entry + "\0it('nested sass import', () => {})"
   const lines = tests.map(file => file + "\0import transform from '../dist/formats'").join('\n')
@@ -147,7 +147,7 @@ test('a named member test needs a common import with the changed directory index
   const tests = ['doctor-config', 'doctor-missing', 'other-config'].map(testPath)
   const lines = tests.map(path => path + "\0import check from '../src/doctor/configValidator'").join('\n')
   const tracked = new Set([index, member, ...tests])
-  const grep = paths => paths.includes(index) ? index + "\0import check from './configValidator'" : ''
+  const grep = (paths: string[]) => paths.includes(index) ? index + "\0import check from './configValidator'" : ''
   const result = dependencyEvidence(lines, [index], tracked, grep)
   assert.deepEqual([...result.members], [tests[0]])
   assert.deepEqual(result.paths.get(tests[0]), [[member, index]])
@@ -158,7 +158,7 @@ test('case titles can confirm a second changed dependency under a source or comp
   const index = pkg + 'src/formats/index.ts'
   const sass = pkg + 'src/formats/sass.ts'
   const lines = [entry + "\0import format from '../src/formats'", other + "\0import format from '../dist/formats'"].join('\n')
-  const grep = paths => paths.includes(index)
+  const grep = (paths: string[]) => paths.includes(index)
     ? index + "\0import format from './sass'"
     : [entry, other].map(path => path + "\0it('sass import', () => {})").join('\n')
   const tracked = new Set([entry, other, sass, index])
@@ -201,7 +201,7 @@ test('a top-level instance affects consumers of sibling exports in the same entr
     [entry]: "import * as Geo from '@scope/demo'\nGeo.getLocation()",
     [other]: "import { setLocation } from '@scope/demo'\nsetLocation(value)"
   }
-  const use = init => fixture({
+  const use = (init: string) => fixture({
     ...callers,
     [client]: "import Cache from './cache'\n" + init + '\nexport { getLocation, setLocation }'
   }, model)
@@ -223,14 +223,14 @@ test('typed handlers favor callers checking both callbacks for the matching fail
     'expect(fail.mock.calls[0]).toEqual(message)',
     'expect(complete).toHaveBeenCalledWith(message)'
   ].join('\n')
-  const scan = (code, implementation = api) => fixture({
+  const scan = (code: string, implementation = api) => fixture({
     [handler]: 'export class Handler {}',
     [client]: implementation,
     [entry]: code
   }, handler, [client]).get(entry)
   assert.deepEqual(scan(check), { reason: 'callback-case', via: [client, handler] })
-  assert.equal(scan(check.replace('getLocation:fail', 'setLocation:fail')).reason, 'handler-call')
-  assert.equal(scan(check.replace('expect(complete)', '// expect(complete)')).reason, 'handler-call')
+  assert.equal(scan(check.replace('getLocation:fail', 'setLocation:fail'))?.reason, 'handler-call')
+  assert.equal(scan(check.replace('expect(complete)', '// expect(complete)'))?.reason, 'handler-call')
   assert.equal(scan(check.replace('API.getLocation', 'other.getLocation')), undefined)
   assert.equal(scan(check, api.replace('import {', 'import type {')), undefined)
 })
@@ -247,7 +247,7 @@ test('multiple changed consumers of a utility can reveal a sibling callback suit
   assert.equal(fixture(entries, source, [client]).size, 0)
   const result = fixture(entries, source, [client, network])
   assert.deepEqual([...result], [[entry, { reason: 'shared-callback', via: [storage, source] }]])
-  assert.equal(fixture(entries, source, [storage]).get(entry).reason, 'callback-case')
+  assert.equal(fixture(entries, source, [storage]).get(entry)?.reason, 'callback-case')
 })
 
 test('named consumers call the local alias and resolve the original export', () => {

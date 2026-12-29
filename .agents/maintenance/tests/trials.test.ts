@@ -14,10 +14,16 @@ function report (report, input) {
   return JSON.parse(result).result
 }
 
-const windows = replayCases.find(row => row.id === 'windows-component')
-const toast = replayCases.find(row => row.id === 'toast-layer')
-const calendar = replayCases.find(row => row.id === 'calendar-time')
-const mockFix = item => ({
+function replayFixture (id: string) {
+  const item = replayCases.find(row => row.id === id)
+  assert.ok(item, id)
+  return item
+}
+
+const windows = replayFixture('windows-component')
+const toast = replayFixture('toast-layer')
+const calendar = replayFixture('calendar-time')
+const mockFix = (item: typeof replayCases[number]) => ({
   base: 'a'.repeat(40),
   revision: item.revision,
   patchId: item.id === 'backport' ? windows.revision : item.revision,
@@ -44,8 +50,10 @@ test('stable patches keep both origins and new cases cannot move existing famili
   const another = { ...windows, id: 'related', revision: 'e'.repeat(40) }
   const { cases } = caseCheck({ drafts: [backport, another] }, mockFix)
   assert.equal(cases.length, registry.cases.length + 1)
-  assert.deepEqual(cases.find(row => row.id === windows.id).origins.map(row => row.revision), [windows.revision, backport.revision])
-  assert.equal(cases.find(row => row.id === windows.id).family, cases.at(-1).family)
+  const original = cases.find(row => row.id === windows.id)
+  assert.ok(original)
+  assert.deepEqual(original.origins.map(row => row.revision), [windows.revision, backport.revision])
+  assert.equal(original.family, cases.at(-1)?.family)
   assert.deepEqual(cases.slice(0, -1).map(row => row.split), caseCheck({}, mockFix).cases.map(row => row.split))
 })
 
