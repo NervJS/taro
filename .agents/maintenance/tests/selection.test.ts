@@ -10,6 +10,7 @@ import { caseCheck, holdoutCases, recentCases } from '../src/benchmark.ts'
 import { apiKnowledge, scheduleChecks, selectTests } from '../src/coverage.ts'
 import { replayCases } from '../src/evaluation.ts'
 import { deviceEvidence, nativeTrace } from '../src/native-trace.ts'
+import { testSummary } from '../src/results.ts'
 import { matchArtifacts, recall, selectionAudit, stability, testBudget } from '../src/selection.ts'
 
 test('every consumer suite including deferred checks has a finite path from a changed package', () => {
@@ -67,6 +68,46 @@ test('budget alternatives skip unknown durations and keep the first equally chea
   const plan = scheduleChecks(checks, files, rows, 'focused', 4, { seconds: 0, durations })
   assert.deepEqual(plan.selected, [checks[2]])
   assert.deepEqual(plan.timing?.alternatives, [{ original: paths[0], alternative: paths[2], sources: files, seconds: 0 }])
+})
+
+test('alternative importers share the original decimal budget with required checks', () => {
+  const files = ['packages/app/src/navigation.ts']
+  const paths = ['other', 'slow', 'fast'].map(name => 'packages/app/tests/' + name + '.spec.ts')
+  const rows = paths.slice(1).map(path => ({ path, imports: files, reasons: ['direct-import'], fixes: 0 }))
+  const checks = paths.map((value, i) => ({ kind: 'file' as const, value, reasons: [i ? 'direct-import' : 'changed-test'] }))
+  const durations = { [paths[0]]: 1.12, [paths[1]]: 2, [paths[2]]: 0.01 }
+  const plan = (seconds: number) => scheduleChecks(checks, files, rows, 'focused', 3, { seconds, durations })
+  assert.deepEqual(plan(1.1299).selected, [checks[0]])
+  const exact = plan(1.13)
+  assert.deepEqual(exact.selected, [checks[0], checks[2]])
+  assert.deepEqual(exact.timing?.overflow, [checks[1]])
+  assert.equal(exact.timing?.remaining, 0)
+  assert.equal(exact.timing?.alternatives[0].alternative, paths[2])
+})
+
+test('changed with-weapp JSX suites stay mandatory even when the budget cannot run them', () => {
+  const root = 'packages/taro-with-weapp/__tests__/'
+  const suites = ['lifecycle.jsx', 'props.jsx', 'state.jsx'].map(name => root + name)
+  const files = [...suites, root + 'utils.js', root + 'utils.jsx', 'packages/taro-h5/__tests__/props.jsx']
+  const result = selectTests({ files, limit: 1, budget: { seconds: 0, durations: {} } })
+  assert.deepEqual(result.selected, [])
+  assert.deepEqual(result.requiredGaps.map(row => row.value), suites)
+  assert.ok(result.requiredGaps.every(row => row.reasons.includes('changed-test')))
+})
+
+test('interrupted runs cannot establish a stable failure or intermittent result', () => {
+  const context = { revision: 'abc', test: 'mini', environment: 'local', target: 'weapp' }
+  const { data } = result(1)
+  for (const runner of ['jest', 'vitest'] as const) {
+    const pass = { ...context, runner, exitCode: 0, data }
+    const interrupted = { ...pass, exitCode: 130, data: { ...data, success: false, wasInterrupted: true } }
+    assert.equal(testSummary(interrupted).status, 'failed')
+    assert.equal(stability({ runs: [pass, pass, pass] })[0].status, 'stable-pass')
+    assert.equal(stability({ runs: [interrupted, interrupted, interrupted] })[0].status, 'inconclusive')
+    const [mixed] = stability({ runs: [pass, pass, interrupted] })
+    assert.deepEqual(mixed.statuses, ['passed', 'passed', 'failed'])
+    assert.equal(mixed.status, 'inconclusive')
+  }
 })
 
 test('group comparable repeat runs and expose stale consumer entries', () => {

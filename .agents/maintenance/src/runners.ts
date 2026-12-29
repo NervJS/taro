@@ -76,6 +76,7 @@ export function runnerReport (input: Log | { runs: Run<unknown>[] }) {
   }
   assert.ok('log' in input && typeof input.log === 'string' && !Object.hasOwn(input, 'runs'), 'Supply one comparison log or a run list')
   const { revision, log, environment } = input
+  const results = comparisonCells(log, revision)
   const groups = new Map<string, Run[]>()
   const modules = new Map<string, string>()
   for (const raw of stripVTControlCharacters(log).split(/\r?\n/)) {
@@ -84,9 +85,10 @@ export function runnerReport (input: Log | { runs: Run<unknown>[] }) {
     const [, target, framework, runner, name, ...extra] = line.split(/\s+/)
     const key = [target, framework, runner].join(' ')
     assert.ok(!extra.length && text(name) && /^(?:@[\w.-]+\/)?[\w.-]+$/.test(name) && !modules.has(key), 'Invalid loaded runner')
+    assert.ok(results.has(key), 'Missing comparison result for loaded runner')
     modules.set(key, name)
   }
-  for (const [key, status] of comparisonCells(log, revision)) {
+  for (const [key, status] of results) {
     const [target, framework, runner] = key.split(' ')
     const id = target + ' ' + framework
     const group = groups.get(id) ?? []

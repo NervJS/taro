@@ -8,7 +8,7 @@ import { historyAt } from './history.ts'
 import { consumerSuites, downstreamPlan, validationPlan } from './instructions.ts'
 import { nativeTrace } from './native-trace.ts'
 import { platformReport } from './platform.ts'
-import { testBudget } from './selection.ts'
+import { allocateTests } from './selection.ts'
 import { failures, trackedSources } from './source.ts'
 import { defaultTestLimit, firstPass } from './test-ranking.ts'
 
@@ -62,13 +62,12 @@ function withinBudget (candidates: SelectionCheck[], options: SelectionCheck[], 
   const tests = candidates.map((row, index) => ({
     id: String(index), required: required(row), seconds: duration(row)
   }))
-  const plan = testBudget({ seconds, tests })
+  const plan = allocateTests(seconds, tests)
   const check = (item: { id: string }) => candidates[Number(item.id)]
   const selected = plan.selected.map(check)
   const overflow = plan.overflow.map(check)
   const unknown = plan.unknown.map(check)
   const alternatives: Alternative[] = []
-  let remaining = plan.remaining
 
   // A cheaper importer provides a partial check. Keep the original gap visible
   // and never substitute for an explicit failure, changed test or page.
@@ -85,14 +84,12 @@ function withinBudget (candidates: SelectionCheck[], options: SelectionCheck[], 
       const seconds = duration(check)
       if (seconds != null && (!best || seconds < best.seconds)) best = { check, imports: dependencies, seconds }
     }
-    if (!best) continue
-    const extra = testBudget({ seconds: remaining, tests: [{ id: best.check.value, required: false, seconds: best.seconds }] })
-    if (!extra.selected.length) continue
+    if (!best || !plan.spend(best.seconds)) continue
     selected.push(best.check)
     for (const source of best.imports) covered.add(source)
-    remaining = extra.remaining
     alternatives.push({ original: row.value, alternative: best.check.value, sources, seconds: best.seconds })
   }
+  const { remaining } = plan
   return { selected, timing: { seconds, estimatedSeconds: seconds - remaining, remaining, overflow, unknown, alternatives } }
 }
 

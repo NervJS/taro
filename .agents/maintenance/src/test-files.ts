@@ -1,4 +1,5 @@
-export const testFile = /(?:\.spec|[.-]test)\.[cm]?[jt]sx?$|\/tests\/.*\.rs$|^packages\/taro-components\/__tests__\/[^/]+\.e2e\.ts$/
+// with-weapp runs unsuffixed JSX suites and excludes utils in its Jest config.
+export const testFile = /(?:\.spec|[.-]test)\.[cm]?[jt]sx?$|\/tests\/.*\.rs$|^packages\/taro-components\/__tests__\/[^/]+\.e2e\.ts$|^packages\/taro-with-weapp\/__tests__\/(?![^/]*utils)[^/]+\.jsx$/
 
 export type Grep = (files: string[], ...patterns: string[]) => string
 

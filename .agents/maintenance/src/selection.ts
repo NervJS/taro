@@ -4,7 +4,7 @@ import { artifacts } from './artifacts.ts'
 import { caseCheck, holdoutCases, recentCases } from './benchmark.ts'
 import { replayCases } from './evaluation.ts'
 import { historyAt } from './history.ts'
-import { testSummary } from './results.ts'
+import { inspectTestRun } from './results.ts'
 import { firstPass } from './test-ranking.ts'
 
 import type { ArtifactOutput } from './artifacts.ts'
@@ -157,7 +157,7 @@ export function recall ({ limit = 5, sample = 'cases', strategy = 'focused', rev
   }
 }
 
-export function testBudget ({ seconds, tests }: { seconds: number, tests: BudgetItem[] }) {
+export function allocateTests (seconds: number, tests: BudgetItem[]) {
   assert.ok(Number.isFinite(seconds) && seconds >= 0 && Array.isArray(tests))
   const selected: BudgetItem[] = []
   const overflow: BudgetItem[] = []
@@ -166,46 +166,53 @@ export function testBudget ({ seconds, tests }: { seconds: number, tests: Budget
   const tolerance = Number.EPSILON * seconds
   let spent = 0
   let correction = 0
+  // Keep the same compensated sum when a cheaper alternative is tried in a later pass.
+  function spend (duration: number) {
+    assert.ok(Number.isFinite(duration) && duration >= 0)
+    if (duration === 0) return true
+    const adjusted = duration - correction
+    const next = spent + adjusted
+    if (spent === seconds || next - seconds > tolerance) return false
+    correction = (next - spent) - adjusted
+    spent = Math.min(seconds, next)
+    return true
+  }
   for (const item of tests) {
     assert.ok(text(item.id) && !ids.has(item.id) && typeof item.required === 'boolean')
     ids.add(item.id)
   }
   for (const item of [...tests].sort((a, b) => Number(b.required) - Number(a.required))) {
     if (item.seconds == null) unknown.push(item)
-    else if (item.seconds === 0) selected.push(item)
-    else {
-      assert.ok(Number.isFinite(item.seconds) && item.seconds >= 0)
-      // Compensate for rounding across accepted checks and compare at the original budget's scale.
-      const adjusted = item.seconds - correction
-      const next = spent + adjusted
-      if (spent === seconds || next - seconds > tolerance) overflow.push(item)
-      else {
-        selected.push(item)
-        correction = (next - spent) - adjusted
-        spent = Math.min(seconds, next)
-      }
-    }
+    else if (spend(item.seconds)) selected.push(item)
+    else overflow.push(item)
   }
-  return { selected, remaining: seconds - spent, overflow, unknown, requiredGaps: [...overflow, ...unknown].filter(item => item.required).map(item => item.id) }
+  return { selected, overflow, unknown, spend, get remaining () { return seconds - spent } }
+}
+
+export function testBudget ({ seconds, tests }: { seconds: number, tests: BudgetItem[] }) {
+  const { selected, remaining, overflow, unknown } = allocateTests(seconds, tests)
+  return { selected, remaining, overflow, unknown, requiredGaps: [...overflow, ...unknown].filter(item => item.required).map(item => item.id) }
 }
 
 type RunContext = { revision: string, environment: string, runner: TestRun['runner'], test: string, target: string }
 
 export function stability ({ runs }: { runs: (RunContext & TestRun)[] }) {
   assert.ok(Array.isArray(runs))
-  const groups = new Map<string, RunContext & { statuses: string[] }>()
+  const groups = new Map<string, RunContext & { statuses: string[], complete: boolean }>()
   for (const run of runs) {
     const { revision, environment, runner, test, target } = run
     const context = { revision, environment, runner, test, target }
     assert.ok(Object.values(context).every(text))
     const key = JSON.stringify(context)
-    const group = groups.get(key) ?? { ...context, statuses: [] }
-    group.statuses.push(testSummary(run).status)
+    const group = groups.get(key) ?? { ...context, statuses: [], complete: true }
+    const { summary, complete } = inspectTestRun(run)
+    group.statuses.push(summary.status)
+    group.complete &&= complete
     groups.set(key, group)
   }
-  return [...groups.values()].map(row => {
+  return [...groups.values()].map(({ complete, ...row }) => {
     const observed = new Set(row.statuses)
-    const status = row.statuses.length < 3 || observed.has('inconclusive') ? 'inconclusive'
+    const status = !complete || row.statuses.length < 3 || observed.has('inconclusive') ? 'inconclusive'
       : observed.size > 1 ? 'intermittent' : observed.has('failed') ? 'stable-failure' : 'stable-pass'
     return { ...row, status }
   })

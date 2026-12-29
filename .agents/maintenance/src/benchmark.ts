@@ -300,6 +300,7 @@ export function blindCheck ({ id, materials }: { id: string, materials: string[]
   const item = replayCases.find(row => row.id === id)
   assert.ok(item && Array.isArray(materials) && materials.length && materials.every(value => typeof value === 'string'), 'Invalid blind materials')
   const cause = clean(item.causes[item.cause - 1])
+  const answerIndex = new RegExp(String.raw`(?:answer|cause|答案|正确选项)["'\s]*[:=：]\s*(["']?)${item.cause}(?!\d)\1`)
   const words = cause.split(' ')
   const excerpts = words.length < 4 ? [cause] : words.slice(3).map((_, i) => words.slice(i, i + 4).join(' '))
   const findings: { index: number, line: number, kind: string }[] = []
@@ -309,7 +310,7 @@ export function blindCheck ({ id, materials }: { id: string, materials: string[]
       const value = clean(raw).replaceAll('\\', '/')
       const flag = (kind: string) => findings.push({ index, line: line + 1, kind })
       if (value.includes(item.revision.slice(0, 7))) flag('fix-revision')
-      if (new RegExp('(?:answer|cause|答案|正确选项)["\\s]*[:=：]\\s*' + item.cause + '(?![0-9])').test(value)) flag('answer-index')
+      if (answerIndex.test(value)) flag('answer-index')
       if ([...item.source, ...item.test].some(file => value.includes(clean(file)))) flag('answer-path')
       const window = (previous + ' ' + value).trim()
       if (excerpts.some(part => window.includes(part))) flag('answer-excerpt')

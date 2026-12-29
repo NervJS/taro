@@ -81,6 +81,17 @@ test('colored and indented LOADED lines preserve module changes across passing b
   assert.deepEqual(result.rows[0].changes, [{ runner: 'vite', kind: 'different-module' }])
 })
 
+test('a loaded runner needs a result for the same target, framework and compiler', () => {
+  const log = runs.map(({ runner }) => 'PASS weapp react ' + runner).join('\n')
+  const baseline = { revision: context.revision, environment: context.environment, log }
+  const candidate = { ...baseline, revision: 'b123456' }
+  assert.equal(runnerMatrix({ baseline, candidate }).unchanged, true)
+  candidate.log += '\nLOADED weapp vue3 vite @tarojs/vite-runner'
+  assert.throws(() => runnerMatrix({ baseline, candidate }), /Missing comparison result/)
+  candidate.log += '\nFAIL weapp vue3 vite'
+  assert.equal(runnerReport(candidate)[1].statuses.vite, 'Failed')
+})
+
 test('require named observations for custom checks but accept all six verified build log cells', () => {
   const blank = runs.map(run => ({ ...run, outputs: {} }))
   assert.equal(runnerReport({ runs: blank })[0].result, 'inconclusive')

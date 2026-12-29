@@ -261,6 +261,8 @@ export function trialReview ({ split, seed, rounds, suite, variant, pairs }: Rev
   })
   const groups = Object.fromEntries(Object.keys(skills).map(name => [name, stratum(rows.filter(row => row.domain === name))]))
   const matched = rows.flatMap(row => row.status === 'paired' ? [row] : [])
+  const targetDomain = Object.entries(skills).find(([, name]) => name === variant.name)?.[0]
+  const exposureCases = targetDomain ? matched.filter(row => row.domain === targetDomain) : matched
   const baseline = summarize(matched, 'baseline')
   const candidate = summarize(matched, 'candidate')
   const regressions = matched.filter(row => row.baseline.diagnosed && !row.candidate.diagnosed).length
@@ -271,7 +273,7 @@ export function trialReview ({ split, seed, rounds, suite, variant, pairs }: Rev
   if (mixed) pending.push('mixed-settings')
   if (matched.length !== rows.length) pending.push('incomplete-pairs')
   if (Object.values(groups).some(group => group.families < 2)) pending.push('insufficient-families')
-  if (!baseline.exposures || !candidate.exposures) pending.push('missing-exposure')
+  if (arms.some(arm => !exposureCases.some(row => row[arm].used))) pending.push('missing-exposure')
   if (newFalsePositives || matched.some(row => row.candidate.missed && !row.baseline.missed)) pending.push('check-selection')
   if (regressions || testRegressions) pending.push('check-regressions')
   if (candidate.bytes > baseline.bytes) pending.push('review-cost')

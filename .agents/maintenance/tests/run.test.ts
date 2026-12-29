@@ -112,6 +112,42 @@ test('checkpoint versions advance independently across interleaved runs without 
   assert.throws(() => call('list', {}), /Invalid checkpoint version/)
 })
 
+test('replayed receipts cannot make stale packets look current or allow a second write', t => {
+  const sender = fixture(t)
+  const recipient = fixture(t)
+  const accept = (packet: unknown) => receive(packet, { files, capabilities: [] }, recipient.options)
+  sender.call('start', start)
+  const first = sender.call('packet', { id })
+  assert.equal(accept(first).receipt, 'recorded')
+  sender.finish('triage', { observation })
+  const current = sender.call('packet', { id })
+  assert.equal(accept(current).receipt, 'recorded')
+  assert.throws(() => accept(first), /Stale/)
+  const receipts = join(recipient.options.directory, 'receipts')
+  for (const original of ['1.json', '2.json']) {
+    copyFileSync(join(receipts, original), join(receipts, '3.json'))
+    assert.throws(() => accept(first), /Invalid receipt version/)
+    assert.throws(() => accept(current), /Invalid receipt version/)
+  }
+  assert.equal(existsSync(join(receipts, '4.json')), false)
+})
+
+test('receipts allow interleaved runs and skipped versions without recording retries', t => {
+  const sender = fixture(t)
+  const recipient = fixture(t)
+  const accept = (id: string) => receive(sender.call('packet', { id }), { files, capabilities: [] }, recipient.options)
+  sender.call('start', start)
+  assert.equal(accept(id).receipt, 'recorded')
+  sender.call('start', { ...start, id: 'other', name: 'review' })
+  assert.equal(accept('other').receipt, 'recorded')
+  sender.update('pause', { reason: 'blocked' })
+  sender.update('resume')
+  assert.equal(accept(id).receipt, 'recorded')
+  assert.equal(accept('other').receipt, 'duplicate')
+  assert.equal(accept(id).receipt, 'duplicate')
+  assert.equal(existsSync(join(recipient.options.directory, 'receipts', '4.json')), false)
+})
+
 test('malformed local snapshots and receipts fail before a new version can be published', t => {
   const sender = fixture(t)
   const recipient = fixture(t)

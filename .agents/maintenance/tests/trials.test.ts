@@ -120,6 +120,20 @@ test('blind checks reveal coordinates but no prompt, answer or path', () => {
   assert.ok(!blindCheck({ id: windows.id, materials: [materials[2].replace(' ', '\n')] }).clean)
 })
 
+test('quoted answer indices exclude contaminated pairs without matching different or longer numbers', () => {
+  const { pairs, review } = fixture()
+  const pair = pairs[0]
+  const cause = pair.baseline.answer.cause
+  const materials = [String(cause % 3 + 1), cause + '0', cause * 10].map(value => JSON.stringify({ cause: value }))
+  assert.ok(blindCheck({ id: pair.id, materials }).clean)
+  const text = JSON.stringify({ cause: String(cause) })
+  for (const run of [pair.baseline, pair.candidate]) run.reads.push({ ...material, text })
+  const [row] = review().rows
+  assert.equal(row.status, 'excluded')
+  assert.equal(row.baseline, 'leak')
+  assert.equal(row.candidate, 'leak')
+})
+
 test('record actual brief bytes including repeats, locate the first different material or permission', () => {
   const text = execFileSync(process.execPath, ['.agents/maintenance/src/report.ts', 'brief', '-'], {
     cwd: root, encoding: 'utf8', input: JSON.stringify({ task: 'compiler', files: windows.source, maxBytes: 4000 })
@@ -182,6 +196,31 @@ test('the fixed holdout can clear review but repeated rounds cannot replace an i
   assert.equal(reduced.groups.compiler.families, 1)
   assert.equal(reduced.groups.compiler.interval95, null)
   assert.ok(reduced.pending.includes('insufficient-families'))
+})
+
+test('each arm needs exposure in the target domain even when negative controls trigger the skill', () => {
+  const { pairs, review } = fixture()
+  for (const arm of ['baseline', 'candidate'] as const) {
+    for (const pair of pairs) {
+      if (pair.id === calendar.id) pair[arm].reads.pop()
+      if (pair.id === windows.id) pair[arm].reads.push({ kind: 'skill', source: variant.name, text: variant[arm] })
+    }
+    const result = review()
+    assert.equal(result[arm].exposures, input.rounds)
+    assert.equal(result[arm].falsePositives, input.rounds)
+    assert.ok(result.pending.includes('missing-exposure'))
+  }
+})
+
+test('skills without a designated domain retain the overall exposure check', () => {
+  const { pairs, review } = fixture()
+  const name = 'taro-performance'
+  for (const pair of pairs) {
+    for (const run of [pair.baseline, pair.candidate]) {
+      for (const read of run.reads) if (read.kind === 'skill') read.source = name
+    }
+  }
+  assert.ok(!review({ variant: { ...variant, name } }).pending.includes('missing-exposure'))
 })
 
 test('mixed settings across comparable pairs block scoring without privileging the first pair', () => {

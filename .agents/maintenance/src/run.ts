@@ -370,17 +370,24 @@ export function receive (envelope: unknown, policy: unknown, options: Options) {
   let sequence = 0
   if (existsSync(receipts)) {
     assert.ok(lstatSync(receipts).isDirectory())
-    for (const name of readdirSync(receipts).filter(name => /^\d+\.json$/.test(name)).sort((a, b) => parseInt(b) - parseInt(a))) {
+    const latest = new Map<string, Receipt>()
+    const names = readdirSync(receipts).filter(name => /^\d+\.json$/.test(name))
+    for (const name of names.sort((a, b) => parseInt(a, 10) - parseInt(b, 10))) {
       const path = join(receipts, name)
-      sequence = Math.max(sequence, parseInt(name))
+      sequence++
+      assert.equal(name, sequence + '.json', 'Invalid receipt sequence')
       assert.ok(lstatSync(path).isFile())
-      const last: unknown = JSON.parse(readFileSync(path, 'utf8'))
-      assert.ok(record(last) && label(last.id) && typeof last.version === 'number' && Number.isSafeInteger(last.version) &&
-        last.version > 0 && typeof last.digest === 'string' && /^[a-f0-9]{64}$/.test(last.digest), 'Invalid receipt')
-      if (last.id !== packet.id) continue
+      const entry: unknown = JSON.parse(readFileSync(path, 'utf8'))
+      assert.ok(record(entry) && label(entry.id) && typeof entry.version === 'number' && Number.isSafeInteger(entry.version) &&
+        entry.version > 0 && typeof entry.digest === 'string' && /^[a-f0-9]{64}$/.test(entry.digest), 'Invalid receipt')
+      // A run can skip exports, but each new receipt must advance its version.
+      assert.ok(entry.version > (latest.get(entry.id)?.version ?? 0), 'Invalid receipt version in ' + name)
+      latest.set(entry.id, { id: entry.id, version: entry.version, digest: entry.digest })
+    }
+    const last = latest.get(packet.id)
+    if (last) {
       assert.ok(last.version < packet.version || (last.version === packet.version && last.digest === digest), 'Stale or conflicting packet')
       if (last.version === packet.version) return { ...result, receipt: scopeVerified ? 'duplicate' : 'blocked' }
-      break
     }
   }
   if (!scopeVerified) return { ...result, receipt: 'blocked' }

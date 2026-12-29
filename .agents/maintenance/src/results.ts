@@ -133,7 +133,7 @@ export function inspectTestRun ({ runner, data, exitCode, limit = 3 }: TestRun) 
   const { complete, error, lines, suites, ...summary } = runner === 'rust' ? rust(data, limit) : javascript(runner, data, limit)
   const failed = error || summary.failed > 0 || (exitCode !== undefined && exitCode !== 0)
   const status = failed ? 'failed' : complete && exitCode === 0 && summary.passed > 0 ? 'passed' : 'inconclusive'
-  return { summary: { runner, status, ...summary }, lines, suites }
+  return { summary: { runner, status, ...summary }, complete, lines, suites }
 }
 
 export function testSummary (input: TestRun) {
