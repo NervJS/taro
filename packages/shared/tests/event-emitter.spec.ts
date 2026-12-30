@@ -237,6 +237,61 @@ describe('Events', () => {
     expect(spy).not.toBeCalled()
   })
 
+  test('#once 注册的监听器可以通过 off 传入原回调解绑', () => {
+    const events = new Events()
+    const spy = vi.fn()
+
+    events.once('off-callback', spy)
+    events.off('off-callback', spy)
+    events.trigger('off-callback')
+
+    expect(spy).not.toBeCalled()
+    expect(events).not.toHaveProperty(['callbacks', 'off-callback'])
+  })
+
+  test('#once 注册的监听器可以只传原回调、不传事件名解绑', () => {
+    const events = new Events()
+    const spy = vi.fn()
+
+    events.once('off-all-a,off-all-b', spy)
+    events.off(undefined, spy)
+    events.trigger('off-all-a')
+    events.trigger('off-all-b')
+
+    expect(spy).not.toBeCalled()
+  })
+
+  test('#once 传入 context 时，off 按原回调和 context 解绑', () => {
+    const events = new Events()
+    const context = {}
+    const spy = vi.fn()
+
+    events.once('off-ctx', spy, context)
+    events.off('off-ctx', spy, {})
+    events.trigger('off-ctx')
+    expect(spy).toBeCalledTimes(1)
+
+    events.once('off-ctx', spy, context)
+    events.off('off-ctx', spy, context)
+    events.trigger('off-ctx')
+    expect(spy).toBeCalledTimes(1)
+  })
+
+  test('#once 用原回调 off 时只解绑该回调', () => {
+    const events = new Events()
+    const removed = vi.fn()
+    const kept = vi.fn()
+
+    events.once('off-one', removed)
+    events.once('off-one', kept)
+    events.off('off-one', removed)
+    events.trigger('off-one')
+    events.trigger('off-one')
+
+    expect(removed).not.toBeCalled()
+    expect(kept).toBeCalledTimes(1)
+  })
+
   test('#once 同一个回调注册两次时各自执行一次 (control)', () => {
     const events = new Events()
     const spy = vi.fn()
@@ -259,5 +314,63 @@ describe('Events', () => {
     expect(() => events.trigger('leaked')).toThrow('boom')
 
     expect(events).not.toHaveProperty(['callbacks', 'leaked'])
+  })
+
+  test('#off 用原回调解绑时不会误删带有同名属性的普通监听器', () => {
+    const events = new Events()
+    const handler = vi.fn()
+    const wrapped = Object.assign(vi.fn(), { _callback: handler })
+
+    events.on('save', handler).on('save', wrapped)
+    events.off('save', handler).trigger('save')
+
+    expect(handler).not.toHaveBeenCalled()
+    expect(wrapped).toHaveBeenCalledTimes(1)
+  })
+
+  test('#off 不读取监听器上的属性，getter 报错时也不会丢失监听器', () => {
+    const events = new Events()
+    const removed = vi.fn()
+    const throwing = Object.defineProperty(vi.fn(), '_callback', {
+      get () {
+        throw new Error('getter')
+      }
+    })
+    const after = vi.fn()
+
+    events.on('getter', removed).on('getter', throwing).on('getter', after)
+    expect(() => events.off('getter', removed)).not.toThrow()
+    events.trigger('getter')
+
+    expect(removed).not.toHaveBeenCalled()
+    expect(throwing).toHaveBeenCalledTimes(1)
+    expect(after).toHaveBeenCalledTimes(1)
+  })
+
+  test('#once 回调报错后解绑时，原异常不会被其它监听器的 getter 异常覆盖', () => {
+    const events = new Events()
+    const error = new Error('original')
+    const spy = vi.fn(() => {
+      throw error
+    })
+    const throwing = Object.defineProperty(vi.fn(), '_callback', {
+      get () {
+        throw new Error('getter')
+      }
+    })
+
+    events.once('cleanup', spy)
+    events.on('cleanup', throwing)
+    let caught: unknown
+    try {
+      events.trigger('cleanup')
+    } catch (e) {
+      caught = e
+    }
+
+    expect(caught).toBe(error)
+    events.trigger('cleanup')
+    expect(spy).toBeCalledTimes(1)
+    expect(throwing).toBeCalledTimes(1)
   })
 })
