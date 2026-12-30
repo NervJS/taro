@@ -115,8 +115,21 @@ export class TaroCompilerContext extends CompilerContext<ViteMiniBuildConfig> im
     const list: ViteNativeCompMeta[] = []
     if (!usingComponents) return list
 
+    const registerThirdPartyComponent = (compName: string) => {
+      if (!meta.isNative && !componentConfig.thirdPartyComponents.has(compName)) {
+        componentConfig.thirdPartyComponents.set(compName, new Set())
+      }
+    }
+
     Object.entries(usingComponents).forEach(([compName, value]) => {
       const compPath = value instanceof Array ? value[0] : value
+      // 插件组件由小程序平台提供，只需收集模板标签，无需解析本地文件。
+      if (compPath.startsWith('plugin://')) {
+        usingComponents[compName] = compPath
+        registerThirdPartyComponent(compName)
+        return
+      }
+
       usingComponents[compName] = this.resolvePageImportPath(scriptPath, compPath)
       const compScriptPath = resolveMainFilePath(path.resolve(path.dirname(scriptPath), compPath))
       if (this.nativeComponents.has(compScriptPath)) return
@@ -146,9 +159,7 @@ export class TaroCompilerContext extends CompilerContext<ViteMiniBuildConfig> im
       }
       this.nativeComponents.set(compScriptPath, nativeCompMeta)
       this.configFileList.push(nativeCompMeta.configPath)
-      if (!componentConfig.thirdPartyComponents.has(compName) && !meta.isNative) {
-        componentConfig.thirdPartyComponents.set(compName, new Set())
-      }
+      registerThirdPartyComponent(compName)
 
       list.push(...this.collectNativeComponents(nativeCompMeta), nativeCompMeta)
     })
