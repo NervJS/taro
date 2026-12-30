@@ -109,6 +109,12 @@ function isWordEnd (cursor: number, wordBegin: number, html: string) {
   }
 }
 
+// Whether the cursor is inside an unquoted attribute value, e.g. `href=/foo`
+function isInUnquotedValue (word: string) {
+  const index = word.indexOf('=')
+  return index > -1 && !/^\s*["']/.test(word.slice(index + 1))
+}
+
 export class Scanner {
   private tokens: Token[] = []
 
@@ -263,7 +269,11 @@ export class Scanner {
         continue
       }
 
-      const isTagEnd = char === '/' || char === '>'
+      // A slash in an unquoted value belongs to the value, unless it is part of `/>`
+      const isTagEnd = char === '>' || (
+        char === '/' &&
+        (html.charAt(cursor + 1) === '>' || !isInUnquotedValue(html.slice(wordBegin, cursor)))
+      )
       if (isTagEnd) {
         if (cursor !== wordBegin) {
           words.push(html.slice(wordBegin, cursor))
