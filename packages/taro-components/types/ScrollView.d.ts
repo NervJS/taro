@@ -36,7 +36,8 @@ interface ScrollViewProps extends StandardProps {
    * @supported weapp, alipay, swan, tt, qq, jd, h5, rn, harmony_hybrid, ascf
    */
   scrollLeft?: number
-  /** 值应为某子元素id（id不能以数字开头）。设置哪个方向可滚动，则在哪个方向滚动到该元素
+  /** 值为子元素的 `id`（不能以数字开头），沿可滚动的方向滚动到该元素。
+   * 在微信小程序（WebView）中，`scrollIntoView` 无法跨越 [`CustomWrapper`](/docs/components/viewContainer/custom-wrapper) 的组件边界定位内部节点。
    * @supported weapp, alipay, swan, tt, qq, jd, h5, harmony_hybrid, ascf
    */
   scrollIntoView?: string
