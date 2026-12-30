@@ -36,22 +36,27 @@ export default (ctx: IPluginContext) => {
             console.log(`key: ${key}, value: ${config[key]}`)
           }
           break
-        case 'set':
+        case 'set': {
           if (!key || !value) return console.log('Usage: taro config set <key> <value>')
+
+          const configValue = key === 'useRemoteConfigSchema' && (value === 'true' || value === 'false')
+            ? value === 'true'
+            : value
 
           if (fs.existsSync(configPath)) {
             displayConfigPath(configPath)
             const config = fs.readJSONSync(configPath)
-            config[key] = value
+            config[key] = configValue
             fs.writeJSONSync(configPath, config)
           } else {
             fs.ensureFileSync(configPath)
             fs.writeJSONSync(configPath, {
-              [key]: value
+              [key]: configValue
             })
           }
           console.log(`set key: ${key}, value: ${value}`)
           break
+        }
         case 'delete':
           if (!key) return console.log('Usage: taro config delete <key>')
 
