@@ -113,6 +113,15 @@ describe('pxtransform', () => {
     expect(Taro.pxTransform(12.3456)).toBe('12.35rpx')
   })
 
+  test.each([
+    [12.25, '12rpx'],
+    [12.75, '13rpx'],
+  ])('rounds size %s when unitPrecision is zero', (size, expected) => {
+    Taro.initPxTransform({ unitPrecision: 0 })
+
+    expect(Taro.pxTransform(size)).toBe(expected)
+  })
+
   test('passes the original fractional size to a functional designWidth', () => {
     const designWidth = jest.fn(size => size < 20 ? 375 : 750)
     Taro.initPxTransform({

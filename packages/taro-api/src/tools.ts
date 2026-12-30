@@ -54,7 +54,7 @@ export function getPxTransform (taro, designWid?: number) {
       throw new Error(`deviceRatio 配置中不存在 ${designWidth} 的设置！`)
     }
     const targetUnit = config.targetUnit || defaultTargetUnit
-    const unitPrecision = config.unitPrecision || defaultUnitPrecision
+    const unitPrecision = config.unitPrecision ?? defaultUnitPrecision
     let rootValue = 1 / deviceRatio[designWidth]
     switch (targetUnit) {
       case 'rem':
