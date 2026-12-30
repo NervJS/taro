@@ -61,33 +61,44 @@ function snapToStep (value: number, min: number, max: number, step: number, drag
   if (typeof BigInt === 'undefined') {
     const [start, lo, hi, size] = units.map(Number)
     const range = hi - lo
-    // clientWidth is integral. Double odd strides so every midpoint is integral too.
     const width = drag ? drag.width : 1
-    const fractional = drag && (!Number.isInteger(drag.x) || !Number.isInteger(drag.origin))
-    const factor = fractional && (size * width) % 2 ? 2 : 1
     const [original, lower, upper] = ratio ? ratio.map(Number) : [0, 0, 1]
-    let denom = upper - lower
-    let numer = ratio ? original - lower : start - lo
-    if (ratio && denom > 1) {
-      const g = gcd(Math.abs(numer), denom)
-      numer = numer / g
-      denom = denom / g
+    // Compare in step units when possible. Keep the original size for the final value.
+    const unit = ratio ? gcd(range, size) : 1
+    const span = range / unit
+    const stepSize = size / unit
+    let numerator = start - lo
+    let denominator = 1
+    if (ratio) {
+      const position = original - lower
+      const previousRange = upper - lower
+      const divisor = gcd(Math.abs(position), previousRange)
+      denominator = previousRange / divisor
+      // Cancel before multiplying the old position by the new span.
+      const common = gcd(span, denominator)
+      numerator = (position / divisor) * (span / common)
+      denominator /= common
     }
-    const denominator = denom
-    const numerator = ratio ? numer * range : numer
+    // pixelDelta floors fractional pixels, so midpoints must be integral after reduction.
+    const fractional = drag && (!Number.isInteger(drag.x) || !Number.isInteger(drag.origin))
+    const strideUnits = stepSize * width * denominator
+    const factor = fractional && strideUnits % 2 ? 2 : 1
     const offset = numerator * width * factor
-    const delta = drag ? pixelDelta(drag, range * denominator * factor) : 0
+    const delta = drag ? pixelDelta(drag, span * denominator * factor) : 0
     const distance = Math.max(0, offset + delta)
-    const stride = size * width * factor * denominator
+    const stride = strideUnits * factor
     const exact = [start, lo, hi, size, width, range, offset, delta, distance, stride,
-      original, lower, upper, denominator, numerator]
-    // Integers above 2 ** 53 are not exact as numbers, so fall back to plain float rounding
-    if (!exact.every(Number.isSafeInteger)) {
+      original, lower, upper, denominator, numerator].every(Number.isSafeInteger)
+    // A large pixel product can overflow even if the step grid itself is exact.
+    const safeGrid = ratio && [lo, hi, size, range].every(Number.isSafeInteger)
+    if (!exact && !safeGrid) {
       const index = Math.min(Math.round((value - min) / step), Math.floor((max - min) / step))
       return Number.isSafeInteger(index) ? Math.min(min + step * Math.max(0, index), max) : clamp()
     }
     const rest = distance % stride
-    const nearest = (distance - rest) / stride + Number(rest >= stride - rest)
+    const nearest = exact
+      ? (distance - rest) / stride + Number(rest >= stride - rest)
+      : Math.max(0, Math.round((value - min) / step))
     const last = (range - range % size) / size
     return Number(`${lo + Math.min(nearest, last) * size}e-${scale}`)
   }

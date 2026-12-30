@@ -393,6 +393,25 @@ describe('Slider', () => {
       64800000, 3600000
     )))
 
+  it('rounds long durations in step units without BigInt', () =>
+    withoutBigInt(async () => {
+      const halveMonth = (el: HTMLElement) => el.setAttribute('max', '1296000000')
+      await checkDrag(2592000000, 1166460000, 200, 118, 77, halveMonth, 1082220000, 60000)
+      await checkDrag(2592000000, 2591940000, 200, 228, -98, halveMonth, 660960000, 60000)
+      await checkDrag(604800000, 11000, 200, 28, 60,
+        el => el.setAttribute('max', '302400000'), 90726000, 1000)
+      await checkDrag(31536000000, 39600000, 200, 28, 100,
+        el => el.setAttribute('max', '15768000000'), 7905600000, 3600000)
+    }))
+
+  it('keeps half steps on odd tracks after reduction without BigInt', () =>
+    withoutBigInt(() => checkDrag(200, 0, 101, 28.25, 50.5,
+      el => el.setAttribute('max', '198'), 100, 2)))
+
+  it('cancels the old denominator even with a unit step without BigInt', () =>
+    withoutBigInt(() => checkDrag(86400000, 1, 200, 28, 25,
+      el => el.setAttribute('max', '43200000'), 5400001)))
+
   it('events', async () => {
     const onChange = jest.fn()
     const onChanging = jest.fn()
