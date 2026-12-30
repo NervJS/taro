@@ -59,7 +59,7 @@ export interface XMLHttpRequestEvent extends TaroEvent {
   total: number
 }
 
-function createXMLHttpRequestEvent (event: string, target:XMLHttpRequest, loaded: number): XMLHttpRequestEvent {
+function createXMLHttpRequestEvent (event: string, target:XMLHttpRequest, loaded: number, total = loaded): XMLHttpRequestEvent {
   const e = createEvent(event) as XMLHttpRequestEvent
   try {
     Object.defineProperties(e, {
@@ -75,10 +75,10 @@ function createXMLHttpRequestEvent (event: string, target:XMLHttpRequest, loaded
         enumerable: true,
         value: loaded || 0
       },
-      // 读 Content-Range 字段，目前来说作用不大,先和 loaded 保持一致
+      // 读 Content-Range 字段，目前来说作用不大，默认和 loaded 保持一致
       total: {
         enumerable: true,
-        value: loaded || 0
+        value: total || 0
       }
     })
   } catch (err) {
@@ -296,23 +296,18 @@ export class XMLHttpRequest extends Events {
     }
 
     // 处理返回数据
-    // 空响应体（如 204、HEAD）不会进入 LOADING 阶段，但仍需触发 load 事件
+    // 空响应体（如 204、HEAD）不会进入 LOADING 阶段，load 事件统一在 #requestComplete 中触发
     const hasBody = data !== undefined && data !== null && data !== ''
     if (hasBody) {
       this.#callReadyStateChange(XMLHttpRequest.LOADING)
     }
-    const contentLength = Number(this.getResponseHeader('content-length') || 0)
-    const loadstartEvent = createXMLHttpRequestEvent('loadstart', this, contentLength)
+    const loadstartEvent = createXMLHttpRequestEvent('loadstart', this, 0)
     this.trigger('loadstart', loadstartEvent)
     isFunction(this.onloadstart) && this.onloadstart(loadstartEvent)
 
     const isTextResponse = !this.#responseType || this.#responseType === 'text'
     const emptyResponse = isTextResponse ? '' : null
     this.#response = hasBody ? data : emptyResponse
-
-    const loadEvent = createXMLHttpRequestEvent('load', this, contentLength)
-    this.trigger('load', loadEvent)
-    isFunction(this.onload) && this.onload(loadEvent)
   }
 
   /**
@@ -352,15 +347,24 @@ export class XMLHttpRequest extends Events {
    * 请求完成
    */
   #requestComplete () {
+    // 回调中可能复用当前实例发起新请求，需提前读取本次响应的信息，并先结束本次请求再触发 load
+    const status = this.#status
+    const total = Number(this.getResponseHeader('content-length') || 0)
+    // HEAD、304 的 content-length 不代表实际收到的字节数
+    const loaded = this.#method === 'HEAD' || status === 304 ? 0 : total
+
     this.#requestTask = null
     this.#callReadyStateChange(XMLHttpRequest.DONE)
 
-    if (this.#status) {
-      const contentLength = Number(this.getResponseHeader('content-length') || 0)
-      const loadendEvent = createXMLHttpRequestEvent('loadend', this, contentLength)
-      this.trigger('loadend', loadendEvent)
-      isFunction(this.onloadend) && this.onloadend(loadendEvent)
-    }
+    if (!status) return
+
+    const loadEvent = createXMLHttpRequestEvent('load', this, loaded, total)
+    this.trigger('load', loadEvent)
+    isFunction(this.onload) && this.onload(loadEvent)
+
+    const loadendEvent = createXMLHttpRequestEvent('loadend', this, loaded, total)
+    this.trigger('loadend', loadendEvent)
+    isFunction(this.onloadend) && this.onloadend(loadendEvent)
   }
 
   /**
