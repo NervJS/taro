@@ -350,6 +350,14 @@ describe('unquoted attribute value', () => {
     expect(res[1].textContent).toBe('next')
   })
 
+  test.each(['class', 'style'])('should read a bare %s as empty', (name) => {
+    const res = parser(`<a href=/detail/1 ${name}>Go</a><p>next</p>`, document)
+    expect(res).toHaveLength(2)
+    expect(res[0].getAttribute('href')).toBe('/detail/1')
+    expect(res[0].textContent).toBe('Go')
+    expect(res[1].textContent).toBe('next')
+  })
+
   test('should keep attributes after a value with slashes', () => {
     const [el] = parser('<div data-url=/a/b title=foo>text</div>', document)
     expect(el.getAttribute('data-url')).toBe('/a/b')
