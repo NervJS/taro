@@ -356,6 +356,18 @@ describe('unquoted attribute value', () => {
     expect(res[0].getAttribute('href')).toBe('/detail/1')
     expect(res[0].textContent).toBe('Go')
     expect(res[1].textContent).toBe('next')
+    expect(res[0].className).toBe('h5-a')
+    expect(res[0].style.cssText).toBe('')
+  })
+
+  test('should keep only the tag class for class=""', () => {
+    const [el] = parser('<a class="">Go</a>', document)
+    expect(el.className).toBe('h5-a')
+  })
+
+  test('should append a class to the tag class', () => {
+    const [el] = parser('<a class=link>Go</a>', document)
+    expect(el.className).toBe('h5-a link')
   })
 
   test('should keep attributes after a value with slashes', () => {
