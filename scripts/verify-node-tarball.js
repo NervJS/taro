@@ -12,7 +12,7 @@
  * 2. verify-consumer: 在干净临时目录安装真实 @tarojs/cli tgz，切换多版本真实 Node 进程验证：
  *    - <20 拒绝工作命令/复合参数、放行独立 -v/-h/info、禁绕过环境变量、程序化 CLI/Project 抛错不退出宿主、postinstall 零副作用；
  *    - 过渡版本（如 20.0.0 / 20.18.3）强警告一次并实际执行工作命令，保留原命令退出码（0 与正常非 0）；
- *    - 核心支持版本（如 20.19.0 / 22.12.0 / 24.x）无警告正常运行；
+ *    - 核心支持版本（如 20.19.0 / 22.13.0 / 24.x）无警告正常运行；
  *    - 另在独立空目录对照 npm 默认安装 vs npm --engine-strict（及可选 pnpm 严格安装）差异，记录精确失败包归因。
  * 3. --self-test: 构造正反例 .tgz 归档自测 D06 审计逻辑与安装归因解析；搭配 --with-pnpm 时离线验证未发布版本的传递依赖安装。
  */
@@ -22,7 +22,9 @@ const fs = require('fs')
 const os = require('os')
 const path = require('path')
 
-const DEFAULT_CORE_RANGE = '^20.19.0 || >=22.12.0'
+const { APPROVED_EXCEPTIONS, DEFAULT_CORE_RANGE } = require('./check-node-engines')
+
+const PACKAGE_NODE_RANGES = Object.fromEntries(APPROVED_EXCEPTIONS.map(({ name, expected }) => [name, expected]))
 const MIN_MAJOR_VERSION = 20
 
 function loadSemver (rootDir) {
@@ -316,7 +318,7 @@ function auditSingleTarball (tgzPath, options) {
   const engineCheck = checkEnginesRange(
     manifest.engines && manifest.engines.node,
     opts.coreRange || DEFAULT_CORE_RANGE,
-    opts.exceptionsMap,
+    opts.exceptionsMap || PACKAGE_NODE_RANGES,
     pkgName
   )
   if (!engineCheck.ok) {
@@ -721,7 +723,7 @@ function extractEngineAttribution (combinedOutput) {
 }
 
 function createPnpmProbeManifest (extraTgzs) {
-  const manifest = { name: 'taro-install-probe', private: true }
+  const manifest = { name: 'taro-install-probe', private: true, packageManager: require('../package.json').packageManager }
   if (!extraTgzs.length) return manifest
 
   // pnpm 单独安装各个 tgz 时仍会从 registry 解析传递依赖。仅替换与本地归档版本一致的依赖。
@@ -731,22 +733,22 @@ function createPnpmProbeManifest (extraTgzs) {
     if (!pkg || !pkg.name || !pkg.version) throw new Error(`依赖归档缺少包名或版本: ${tgz}`)
     overrides[`${pkg.name}@${pkg.version}`] = `file:${tgz}`
   }
-  return { ...manifest, packageManager: require('../package.json').packageManager, pnpm: { overrides } }
+  return { ...manifest, pnpm: { overrides } }
 }
 
 function probeInstallModes (nodeInfo, cliTgz, extraTgzs, coreRange, options) {
   const opts = options || {}
   const tier = classifyNodeVersion(nodeInfo.version, coreRange)
   const installTargets = [cliTgz, ...extraTgzs]
-  if (opts.offline) installTargets.unshift('--offline')
+  const installFlags = opts.offline ? ['--offline'] : []
+  if (opts.registry) installFlags.push('--registry', opts.registry)
   const results = []
 
   const runNpmMode = (modeName, extraFlags) => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), `taro-install-${modeName}-`))
     try {
       fs.writeFileSync(path.join(tmpDir, 'package.json'), JSON.stringify({ name: 'taro-install-probe', private: true }, null, 2))
-      const args = ['install', '--no-audit', '--no-fund', ...extraFlags, ...installTargets]
-      if (opts.registry) args.push('--registry', opts.registry)
+      const args = ['install', '--no-audit', '--no-fund', ...extraFlags, ...installFlags, ...installTargets]
       const r = runCmd(nodeInfo.npmBin, args, { cwd: tmpDir, env: buildEnvWithNode(nodeInfo), timeout: 300000 })
       const attr = extractEngineAttribution(`${r.stdout}\n${r.stderr}`)
       let ok
@@ -779,9 +781,13 @@ function probeInstallModes (nodeInfo, cliTgz, extraTgzs, coreRange, options) {
     try {
       const manifest = createPnpmProbeManifest(extraTgzs)
       fs.writeFileSync(path.join(tmpDir, 'package.json'), JSON.stringify(manifest, null, 2))
-      const args = ['add', '--config.engine-strict=true', ...installTargets]
-      if (opts.registry) args.push('--registry', opts.registry)
-      const r = runCmd('pnpm', args, { cwd: tmpDir, env: buildEnvWithNode(nodeInfo), timeout: 300000 })
+      // pnpm 10 直接 add 本地 tgz 时会跳过该包的 engines 校验，按锁文件安装才能验证真实边界。
+      const flags = ['--config.engine-strict=true', ...installFlags]
+      const cmdOptions = { cwd: tmpDir, env: buildEnvWithNode(nodeInfo), timeout: 300000 }
+      const lock = runCmd('pnpm', ['add', '--lockfile-only', ...flags, ...installTargets], cmdOptions)
+      const r = lock.status === 0
+        ? runCmd('pnpm', ['install', '--frozen-lockfile', ...flags], cmdOptions)
+        : lock
       const attr = extractEngineAttribution(`${r.stdout}\n${r.stderr}`)
       const ok = tier === 'supported' ? r.status === 0 : (r.status !== 0 && attr.hasEngineNotice)
       results.push({
@@ -966,12 +972,24 @@ function testUnpublishedDependencies (tmpDir) {
   return { name: 'unpublished-workspace-dependencies', passed: failures.length === 0, failures }
 }
 
+function testLocalTarballEngine (tmpDir) {
+  const nodeInfo = getNodeInfo(process.execPath)
+  const unsupportedRange = `>${process.versions.node}`
+  const tgz = createSyntheticTarball(tmpDir, 'strict-engine', {
+    'package.json': JSON.stringify({ name: '@tarojs-test/strict-engine', version: '1.0.0', engines: { node: unsupportedRange } })
+  })
+  const modes = probeInstallModes(nodeInfo, tgz, [], unsupportedRange, { withPnpm: true, offline: true })
+  const failures = modes.filter(mode => !mode.ok)
+  return { name: 'local-tarball-engine', passed: failures.length === 0, failures }
+}
+
 function runSelfTest (withPnpm = false) {
   const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-tgz-selftest-'))
   try {
     const validFiles = buildValidCliSelfTestFiles()
     const basePkg = JSON.parse(validFiles['package.json'])
     const omitFile = key => Object.fromEntries(Object.entries(validFiles).filter(([k]) => k !== key))
+    const eslintConfig = { name: 'eslint-config-taro', version: basePkg.version }
 
     const cases = [
       {
@@ -1006,6 +1024,21 @@ function runSelfTest (withPnpm = false) {
         opts: { expectedName: '@tarojs/cli', expectCli: true },
         expectOk: false,
         expectFailure: 'unresolved-workspace-dep'
+      },
+      {
+        name: 'eslint-config-node-exception',
+        files: {
+          'package.json': JSON.stringify({ ...eslintConfig, engines: { node: '^20.19.0 || ^22.13.0 || >=24' } })
+        },
+        expectOk: true
+      },
+      {
+        name: 'eslint-config-missing-node-exception',
+        files: {
+          'package.json': JSON.stringify({ ...eslintConfig, engines: { node: DEFAULT_CORE_RANGE } })
+        },
+        expectOk: false,
+        expectFailure: 'engines-mismatch'
       },
       {
         name: 'wrong-engines-range',
@@ -1159,12 +1192,12 @@ function runSelfTest (withPnpm = false) {
     const pnpm10Cli = extractEngineAttribution([
       'ERR_PNPM_UNSUPPORTED_ENGINE  Unsupported environment',
       'Your Node version is incompatible with "@tarojs/cli@4.3.3".',
-      'Expected version: ^20.19.0 || >=22.12.0'
+      `Expected version: ${DEFAULT_CORE_RANGE}`
     ].join('\n'))
     const npmCli = extractEngineAttribution([
       'npm error code EBADENGINE',
       'npm error EBADENGINE package: @tarojs/cli@4.3.3',
-      "npm error EBADENGINE required: { node: '^20.19.0 || >=22.12.0' }"
+      `npm error EBADENGINE required: { node: '${DEFAULT_CORE_RANGE}' }`
     ].join('\n'))
     const attrPassed = pnpm10Sass.failedPackage === 'sass@1.109.0' &&
       pnpm10Sass.requiredNode === '>=20.19.0' &&
@@ -1180,7 +1213,7 @@ function runSelfTest (withPnpm = false) {
       failures: attrPassed ? [] : [JSON.stringify({ pnpm10Sass, pnpm10Cli, npmCli })]
     })
 
-    if (withPnpm) results.push(testUnpublishedDependencies(tmpDir))
+    if (withPnpm) results.push(testUnpublishedDependencies(tmpDir), testLocalTarballEngine(tmpDir))
     const allPassed = results.every(r => r.passed)
     return { ok: allPassed, total: results.length, passed: results.filter(r => r.passed).length, results }
   } finally {
@@ -1287,7 +1320,7 @@ function main () {
       '用法:',
       '  node scripts/verify-node-tarball.js --self-test [--with-pnpm]',
       '  node scripts/verify-node-tarball.js audit-tgz --cli-tgz <path> [--tgz-dir <dir>] [--expected-version <ver>] [--expected-packages <file>] [--report <file>]',
-      '  node scripts/verify-node-tarball.js verify-consumer --cli-tgz <path> [--expected-version <ver>] --node <node18> --node <node20.18> --node <node20.19> --node <node22.12> --node <node24> [--extra-tgz <path>] [--with-pnpm] [--report <file>]'
+      '  node scripts/verify-node-tarball.js verify-consumer --cli-tgz <path> [--expected-version <ver>] --node <node18> --node <node20.18> --node <node20.19> --node <node22.12> --node <node22.13> --node <node24> [--extra-tgz <path>] [--with-pnpm] [--report <file>]'
     ].join('\n'))
     process.exit(0)
   }

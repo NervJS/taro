@@ -4,10 +4,12 @@ Taro ESLint config，只有当 ESLint 规则全部都通过时，Taro 小程序�
 
 ## 安装/设置
 
+使用 Node.js `^20.19.0 || ^22.13.0 || >=24` 和 ESLint `^8.57.0`。TypeScript 项目需使用 `>=4.8.4 <6.1.0`。如果项目直接安装了 `@typescript-eslint/parser` 或 `@typescript-eslint/eslint-plugin`，请同步升级到 `^8.58.0`。
+
 通过 NPM 安装：
 
 ```bash
-$ npm install eslint @babel/eslint-parser eslint-config-taro eslint-plugin-taro eslint-plugin-react eslint-plugin-import --save-dev
+$ npm install "eslint@^8.57.0" "@babel/eslint-parser@^7.24.1" eslint-config-taro eslint-plugin-taro "eslint-plugin-react@^7.33.2" "eslint-plugin-react-hooks@^4.4.0" eslint-plugin-import --save-dev
 ```
 
 在 `.eslintrc` 中设置：

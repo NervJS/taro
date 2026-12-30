@@ -77,7 +77,7 @@
     "'@types/react-reconciler': '0.28.1',"
   ],
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": "^20.19.0 || >=22.13.0"
   },
   "devDependencies": {
     "@babel/cli": "^7.24.1",

@@ -23,19 +23,20 @@
     "jsx"
   ],
   "engines": {
-    "node": "^20.19.0 || >=22.12.0"
+    "node": "^20.19.0 || ^22.13.0 || >=24"
   },
   "dependencies": {
     "@babel/eslint-parser": "^7.24.1",
-    "@typescript-eslint/parser": "^6.2.0",
-    "@typescript-eslint/eslint-plugin": "^6.2.0",
+    "@typescript-eslint/parser": "^8.58.0",
+    "@typescript-eslint/eslint-plugin": "^8.58.0",
     "eslint-plugin-import": "^2.29.1"
   },
   "peerDependencies": {
-    "eslint": "^8",
+    "eslint": "^8.57.0",
     "eslint-plugin-react": "^7.33.2",
     "eslint-plugin-react-hooks": "^4.4.0",
-    "eslint-plugin-vue": "^8.0.0 || ^9.0.0"
+    "eslint-plugin-vue": "^8.0.0 || ^9.0.0",
+    "typescript": ">=4.8.4 <6.1.0"
   },
   "peerDependenciesMeta": {
     "eslint-plugin-react": {
@@ -45,6 +46,9 @@
       "optional": true
     },
     "eslint-plugin-vue": {
+      "optional": true
+    },
+    "typescript": {
       "optional": true
     }
   }

@@ -189,9 +189,11 @@ export function eventHandler (event: MpEvent) {
       ) {
         // 最上层组件统一 batchUpdate
         hooks.call('batchedEventUpdates', () => {
-          if (eventsBatch[type]) {
-            eventsBatch[type].forEach(fn => fn())
+          const batch = eventsBatch[type]
+          if (batch) {
+            // 回调可能抛错或同步触发同类事件，先移除当前批次，避免重复派发。
             delete eventsBatch[type]
+            batch.forEach(fn => fn())
           }
           dispatch()
         })
