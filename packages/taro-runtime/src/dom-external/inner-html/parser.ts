@@ -195,8 +195,7 @@ function format (
         const attr = child.attributes[i]
         const [key, value] = splitEqual(attr)
         if (key === 'class') {
-          const className = unquote(value || '')
-          if (className) el.className += ' ' + className
+          el.className = [el.className, unquote(value || '')].filter(Boolean).join(' ')
         } else if (key[0] === 'o' && key[1] === 'n') {
           continue
         } else {

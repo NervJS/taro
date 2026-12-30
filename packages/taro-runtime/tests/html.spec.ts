@@ -365,6 +365,15 @@ describe('unquoted attribute value', () => {
     expect(el.className).toBe('h5-a')
   })
 
+  test('should keep an empty class attribute with renderHTMLTag', () => {
+    options.html.renderHTMLTag = true
+    const [empty, link] = parser('<a class=""></a><a class=link></a>', document)
+    options.html.renderHTMLTag = false
+    expect(empty.hasAttribute('class')).toBe(true)
+    expect(empty.className).toBe('')
+    expect(link.className).toBe('link')
+  })
+
   test('should append a class to the tag class', () => {
     const [el] = parser('<a class=link>Go</a>', document)
     expect(el.className).toBe('h5-a link')
