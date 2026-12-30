@@ -55,7 +55,6 @@ export function getPxTransform (taro, designWid?: number) {
     }
     const targetUnit = config.targetUnit || defaultTargetUnit
     const unitPrecision = config.unitPrecision || defaultUnitPrecision
-    const formatSize = ~~size
     let rootValue = 1 / deviceRatio[designWidth]
     switch (targetUnit) {
       case 'rem':
@@ -65,7 +64,7 @@ export function getPxTransform (taro, designWid?: number) {
         rootValue *= 2
         break
     }
-    let val = formatSize / rootValue
+    let val = size / rootValue
     if (unitPrecision >= 0 && unitPrecision <= 100) {
       val = Number(val.toFixed(unitPrecision))
     }
