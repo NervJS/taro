@@ -195,11 +195,12 @@ function format (
         const attr = child.attributes[i]
         const [key, value] = splitEqual(attr)
         if (key === 'class') {
-          el.className += ' ' + unquote(value)
+          el.className = [el.className, unquote(value || '')].filter(Boolean).join(' ')
         } else if (key[0] === 'o' && key[1] === 'n') {
           continue
         } else {
-          el.setAttribute(key, value == null ? true : unquote(value))
+          // a bare `style` is an empty string, other bare attributes are booleans
+          el.setAttribute(key, value == null ? key !== 'style' || '' : unquote(value))
         }
       }
 
