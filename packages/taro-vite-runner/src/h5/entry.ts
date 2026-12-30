@@ -1,6 +1,7 @@
 import path from 'node:path'
 
 import { fs, normalizePath } from '@tarojs/helper'
+import { lookup } from 'mrmime'
 
 import { getDefaultPostcssConfig } from '../postcss/postcss.h5'
 import { appendVirtualModulePrefix, generateQueryString, getMode, getQueryParams } from '../utils'
@@ -60,16 +61,25 @@ export default function (viteCompilerContext: ViteH5CompilerContext): PluginOpti
         if (appConfig.tabBar) {
           // 图标地址交由 Vite 生成，使 publicPath 生效，并避免不同目录下的同名图标互相覆盖
           const getTabbarIcon = (name: string, iconPath: string) => {
-            const filePath = normalizePath(path.join(viteCompilerContext.sourceDir, iconPath))
+            // 以 / 开头的路径优先相对源码目录解析，不存在时再视为文件系统绝对路径
+            const sourcePath = path.join(viteCompilerContext.sourceDir, iconPath)
+            const filePath = normalizePath(path.isAbsolute(iconPath) && !fs.existsSync(sourcePath) ? iconPath : sourcePath)
             if (isProd) {
               // 按配置顺序输出，保证每次构建的文件名一致
               const referenceId = this.emitFile({
                 type: 'asset',
-                name: path.basename(filePath),
+                // [] 会被 Rollup 当作占位符，#、%、? 在 url 中有特殊含义
+                name: path.basename(filePath).replace(/[[\]#%?]/g, '_'),
                 source: Uint8Array.from(fs.readFileSync(filePath))
               })
               this.addWatchFile(filePath)
               return `"__VITE_ASSET__${referenceId}__"`
+            }
+            // 图标无法导入时不能影响应用启动：找不到的文件保留原路径，Vite 4 不支持导入含 #、%、? 的路径，改为内联
+            if (!fs.existsSync(filePath)) return JSON.stringify(iconPath)
+            if (/[#%?]/.test(filePath)) {
+              const mimeType = lookup(filePath) ?? 'application/octet-stream'
+              return JSON.stringify(`data:${mimeType};base64,${fs.readFileSync(filePath).toString('base64')}`)
             }
             tabBarImport += `import ${name} from ${JSON.stringify(`${filePath}?url`)}\n`
             return name
