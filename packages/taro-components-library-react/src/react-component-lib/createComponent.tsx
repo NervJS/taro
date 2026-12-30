@@ -21,6 +21,7 @@ export interface HTMLStencilElement extends HTMLElement {
 interface StencilReactInternalProps<ElementType> extends React.HTMLAttributes<ElementType> {
   forwardedRef: React.RefObject<ElementType>
   ref?: React.Ref<any>
+  scrollIntoViewOffset?: number
 }
 
 export const createReactComponent = <
@@ -113,10 +114,29 @@ export const createReactComponent = <
     }
   }
 
+  // ScrollView's legacy no-offset path needs to run during the normal DOM writes,
+  // before attachProps assigns the native scroll coordinates.
+  const Component = tagName === 'taro-scroll-view-core' ? class extends ReactComponent {
+    getSnapshotBeforeUpdate (prevProps: StencilReactInternalProps<ElementType>) {
+      const el = this.componentEl as ElementType & { __taroLegacyScrollAnchor?: boolean }
+      el.__taroLegacyScrollAnchor = prevProps.scrollIntoViewOffset == null && this.props.scrollIntoViewOffset == null
+      return null
+    }
+
+    componentDidUpdate (prevProps: StencilReactInternalProps<ElementType>) {
+      try {
+        super.componentDidUpdate(prevProps)
+      } finally {
+        const el = this.componentEl as ElementType & { __taroLegacyScrollAnchor?: boolean }
+        el.__taroLegacyScrollAnchor = false
+      }
+    }
+  } : ReactComponent
+
   // If context was passed to createReactComponent then conditionally add it to the Component Class
   if (ReactComponentContext) {
-    ReactComponent.contextType = ReactComponentContext
+    Component.contextType = ReactComponentContext
   }
 
-  return createForwardRef<PropType, ElementType>(ReactComponent, displayName)
+  return createForwardRef<PropType, ElementType>(Component, displayName)
 }

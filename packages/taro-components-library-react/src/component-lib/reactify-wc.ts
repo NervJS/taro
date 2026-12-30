@@ -93,6 +93,10 @@ function updateProp (ctx, comp, propKey, prevProps, props) {
       dom.mpScrollLeft = val
       return
     }
+    if (propKey === 'scrollIntoViewOffset') {
+      dom.mpScrollIntoViewOffset = val
+      return
+    }
     if (propKey === 'scrollIntoView') {
       dom.mpScrollIntoView = val
       return
@@ -139,15 +143,23 @@ const reactifyWebComponent = WC => {
       this.clearEventHandlers()
       if (!this.ref.current) return
 
-      Object.keys(prevProps || {}).forEach((key) => {
-        if (key !== 'children' && key !== 'key' && !(key in this.props)) {
-          updateProp(this, WC, key, prevProps, this.props)
-        }
-      })
+      const el = this.ref.current as HTMLElement & { __taroLegacyScrollAnchor?: boolean }
+      if (WC === SCROLL_VIEW) {
+        el.__taroLegacyScrollAnchor = prevProps?.scrollIntoViewOffset == null && this.props.scrollIntoViewOffset == null
+      }
+      try {
+        Object.keys(prevProps || {}).forEach((key) => {
+          if (key !== 'children' && key !== 'key' && !(key in this.props)) {
+            updateProp(this, WC, key, prevProps, this.props)
+          }
+        })
 
-      Object.keys(this.props).forEach((key) => {
-        updateProp(this, WC, key, prevProps, this.props)
-      })
+        Object.keys(this.props).forEach((key) => {
+          updateProp(this, WC, key, prevProps, this.props)
+        })
+      } finally {
+        if (WC === SCROLL_VIEW) el.__taroLegacyScrollAnchor = false
+      }
     }
 
     componentDidUpdate (prevProps) {
