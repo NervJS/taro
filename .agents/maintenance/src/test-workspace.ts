@@ -5,7 +5,7 @@ import { getOrCreate, grepRecords, testFile } from './test-files.ts'
 import { directImports, owner, runtimeLine } from './test-ranking.ts'
 import { loadTypeScript } from './workspace-deps.ts'
 
-import type { CompilerHost, ImportSpecifier, Node } from 'typescript'
+import type { CompilerHost, ImportClause, ImportSpecifier, NamespaceImport, Node } from 'typescript'
 import type { Grep } from './test-files.ts'
 import type { TestRecommendation, WorkspaceLink } from './test-ranking.ts'
 
@@ -202,18 +202,8 @@ function aliases (list: string) {
   return names
 }
 
-// Check calls on the imported binding, excluding method calls and declarations.
-function called (code: string, names: Set<string>) {
-  if (!runtimeLine(code)) return false
-  for (const match of code.matchAll(/(?<![.\w$])(\w+)\s*\(/g)) {
-    if (names.has(match[1]) && !/\bfunction\s+$/.test(code.slice(0, match.index))) return true
-  }
-  return false
-}
-
-// Bind only this file from the selected Git tree. A call must resolve to a
-// named import, even when a parameter or nested declaration shadows it.
-function importedCalls (file: string, code: string, targets: string[], entry?: { member?: string }) {
+// Bind only this file from the selected Git tree, including local shadowing.
+function callBindings (file: string, code: string, entry?: { member?: string }) {
   const ts = loadTypeScript()
   const tree = ts.createSourceFile(file, code, ts.ScriptTarget.Latest, true)
   const options = { noLib: true, noResolve: true, types: [], allowJs: true }
@@ -227,12 +217,18 @@ function importedCalls (file: string, code: string, targets: string[], entry?: {
     realpath: path => path
   }
   const checker = ts.createProgram([file], options, host).getTypeChecker()
-  const bindings = new Set<ImportSpecifier>()
+  const bindings: (ImportSpecifier | ImportClause | NamespaceImport)[] = []
   function visit (node: Node) {
-    if (entry && ts.isFunctionLike(node)) return
+    // Inline callbacks are part of the exported call path. Skip standalone
+    // nested functions, whose bodies may never run.
+    if (entry && ts.isFunctionLike(node) &&
+      !(node.parent && ts.isCallExpression(node.parent) &&
+        (node.parent.expression === node || node.parent.arguments.some(arg => arg === node)))) return
     if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
       const binding = checker.getSymbolAtLocation(node.expression)?.declarations?.[0]
-      if (binding && ts.isImportSpecifier(binding) && !binding.isTypeOnly && !binding.parent.parent.isTypeOnly) bindings.add(binding)
+      if (binding && (ts.isImportSpecifier(binding) || ts.isImportClause(binding) || ts.isNamespaceImport(binding))) {
+        bindings.push(binding)
+      }
     }
     ts.forEachChild(node, visit)
   }
@@ -244,8 +240,14 @@ function importedCalls (file: string, code: string, targets: string[], entry?: {
       if (flags & ts.ModifierFlags.Default || node.name?.text === entry.member) visit(node.body)
     }
   } else visit(tree)
+  return bindings
+}
+
+function importedCalls (file: string, code: string, targets: string[], entry?: { member?: string }) {
+  const ts = loadTypeScript()
   const calls = new Map<string, Set<string>>()
-  for (const binding of bindings) {
+  for (const binding of callBindings(file, code, entry)) {
+    if (!ts.isImportSpecifier(binding) || binding.isTypeOnly || binding.parent.parent.isTypeOnly) continue
     const ref = binding.parent.parent.parent.moduleSpecifier
     if (!ts.isStringLiteral(ref)) continue
     const [path] = directImports(file + '\0from ' + ref.getText(), targets).get(file) ?? []
@@ -298,13 +300,27 @@ function rootCalls (source: string, name: string, lines: string, tracked: Set<st
     if (locals.length) clients.set(test, new Set(locals))
   }
   if (!clients.size || clients.size > 8) return
-  const calls = grep([...clients.keys()], '-E', '-e', '[[:alnum:]_][[:space:]]*[(]')
-  // Prefer the busiest caller in each consumer so duplicate root calls
-  // cannot force distinct local checks out of the rank window.
+  const bodies = new Map<string, string[]>()
+  for (const [test, line] of records(grep([...clients.keys()], '-E', '-e', '^'))) {
+    getOrCreate(bodies, test, () => []).push(line)
+  }
+  // Prefer the busiest caller in each consumer, counting only calls to the
+  // relevant import from this package.
+  const ts = loadTypeScript()
   const counts = new Map<string, number>()
-  for (const [test, line] of records(calls)) {
-    const names = clients.get(test)
-    if (names && called(line, names)) counts.set(test, (counts.get(test) ?? 0) + 1)
+  for (const [test, body] of bodies) {
+    const locals = clients.get(test)
+    if (!locals) continue
+    for (const binding of callBindings(test, body.join('\n'))) {
+      const clause = ts.isImportSpecifier(binding) ? binding.parent.parent
+        : ts.isNamespaceImport(binding) ? binding.parent : binding
+      const ref = clause.parent.moduleSpecifier
+      if (clause.isTypeOnly || !ts.isStringLiteral(ref) || ref.text !== name ||
+        !binding.name || !locals.has(binding.name.text)) continue
+      if (ts.isImportSpecifier(binding) && (binding.isTypeOnly || !names.has((binding.propertyName ?? binding.name).text))) continue
+      if (!ts.isImportSpecifier(binding) && !names.has('default')) continue
+      counts.set(test, (counts.get(test) ?? 0) + 1)
+    }
   }
   const seen = new Set<string | undefined>()
   for (const [test] of [...counts].sort((a, b) => b[1] - a[1])) {

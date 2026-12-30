@@ -404,8 +404,8 @@ export function blindCheck ({ id, materials }: { id: string, materials: string[]
   const item = replayCases.find(row => row.id === id)
   assert.ok(item && Array.isArray(materials) && materials.length && materials.every(value => typeof value === 'string'), 'Invalid blind materials')
   const cause = clean(item.causes[item.cause - 1])
-  // Treat underscores as field separators and account for camelCase after lowercasing.
-  const key = String.raw`(?:(?:\b|_)(?:answer|cause|correctanswer|rootcause)|答案|正确选项)["']?`
+  // Treat underscores and camelCase boundaries as field separators.
+  const key = String.raw`(?:(?:\b|_)(?:answer|cause)|答案|正确选项)["']?`
   const incompleteKey = new RegExp(String.raw`${key}\s*[:=]?$`)
   const answerIndex = new RegExp(String.raw`${key}\s*[:=]\s*(["']?)${item.cause}(?!\d|\.\d)\1`)
   const words = cause.split(' ')
@@ -419,7 +419,7 @@ export function blindCheck ({ id, materials }: { id: string, materials: string[]
       const flag = (kind: string) => findings.push({ index, line: line + 1, kind })
       if (value.includes(item.revision.slice(0, 7))) flag('fix-revision')
       // Carry only an unfinished field across lines and report the line containing its value.
-      const answer = (pending + ' ' + value.replace(/\*\*|__|`/g, '')).trim()
+      const answer = (pending + ' ' + clean(raw.normalize('NFKC').replace(/([a-z0-9])([A-Z])/g, '$1_$2')).replace(/\*\*|__|`/g, '')).trim()
       if (answerIndex.test(answer)) flag('answer-index')
       pending = answer.match(incompleteKey)?.[0] ?? ''
       if ([...item.source, ...item.test].some(file => value.includes(clean(file)))) flag('answer-path')

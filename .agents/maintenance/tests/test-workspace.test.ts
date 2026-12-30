@@ -442,6 +442,17 @@ test('only the busiest package-root caller per consumer uses a slot', () => {
   assert.deepEqual([...links.keys()].sort(), [indirect, another].sort())
 })
 
+test('comments and shadowed imports cannot displace a real package-root caller', () => {
+  const entry = 'packages/core/src/index.ts'
+  const imported = "import { compile as run } from '@scope/core'"
+  const links = fixture({
+    [entry]: "export { compile } from './build/compiler'",
+    [direct]: imported + '\nrun(input)',
+    [indirect]: imported + '\n/*\nrun(first)\nrun(second)\n*/\nfunction helper (run) { run(first); run(second) }'
+  })
+  assert.deepEqual([...links.keys()], [direct])
+})
+
 test('a helper called only outside the exported function does not establish delegation', () => {
   const links = fixture({
     'packages/core/src/index.ts': [
@@ -465,6 +476,9 @@ test('a one-line callable entry stops at its own closing brace', () => {
     [direct]: "import run from '@scope/core'\nrun()"
   })
   assert.equal(calls('return compile()').get(direct)?.reason, 'workspace-call')
+  assert.equal(calls('return nums.map(n => compile(n))').get(direct)?.reason, 'workspace-call')
+  assert.equal(calls('return nums.map(compile => compile())').size, 0)
+  assert.equal(calls('const unused = () => compile(); return {}').size, 0)
   assert.equal(calls('return {}').size, 0)
 })
 

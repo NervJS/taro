@@ -158,11 +158,13 @@ test('split and formatted answer keys report the value line and exclude both arm
 
 test('compound answer fields exclude contaminated pairs without matching unrelated words', () => {
   const { pairs, review } = fixture()
-  const keys = ['correct_answer', 'root_cause', 'correctAnswer', 'rootCause']
+  const keys = ['correct_answer', 'root_cause', 'correctAnswer', 'rootCause', 'expectedAnswer', 'correctCause']
   for (const [i, pair] of pairs.entries()) {
     const { cause } = pair.baseline.answer
     const key = keys[i % keys.length]
     const text = '{"' + key + '":' + (i % 2 ? '\n' : '') + cause + '}'
+    assert.deepEqual(blindCheck({ id: pair.id, materials: [text] }).findings,
+      [{ index: 0, line: i % 2 ? 2 : 1, kind: 'answer-index' }])
     for (const run of [pair.baseline, pair.candidate]) run.reads.push({ ...material, text })
     const controls = [{ because: cause }, { [key]: cause * 10 }, { [key]: cause % 3 + 1 }]
     assert.ok(blindCheck({ id: pair.id, materials: controls.map(value => JSON.stringify(value)) }).clean)
