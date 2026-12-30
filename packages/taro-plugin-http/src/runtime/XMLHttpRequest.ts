@@ -117,6 +117,7 @@ export class XMLHttpRequest extends Events {
   #timeout: number
   #withCredentials: boolean
   #requestTask: null | Taro.RequestTask<any>
+  #timeoutTimer: ReturnType<typeof setTimeout> | undefined
 
   // 事件正常流转： loadstart => progress（可能多次） => load => loadend
   // error 流转： loadstart => error => loadend
@@ -200,7 +201,7 @@ export class XMLHttpRequest extends Events {
     }
 
     if (this.#timeout) {
-      setTimeout(() => {
+      this.#timeoutTimer = setTimeout(() => {
         if (!this.#status && this.#readyState !== XMLHttpRequest.DONE) {
           // 超时
           if (this.#requestTask) this.#requestTask.abort()
@@ -353,6 +354,7 @@ export class XMLHttpRequest extends Events {
     // HEAD、304 的 content-length 不代表实际收到的字节数
     const loaded = this.#method === 'HEAD' || status === 304 ? 0 : total
 
+    clearTimeout(this.#timeoutTimer)
     this.#requestTask = null
     this.#callReadyStateChange(XMLHttpRequest.DONE)
 

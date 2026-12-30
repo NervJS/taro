@@ -203,4 +203,40 @@ describe('XMLHttpRequest', () => {
     xhr.abort()
     expect(requests[1].task.abort).toHaveBeenCalledTimes(1)
   })
+
+  it('已完成请求的超时定时器不影响 onload 中发起的新请求', () => {
+    jest.useFakeTimers()
+    try {
+      const requests: any[] = []
+      requestMock.mockImplementation((opt) => {
+        const task = { abort: jest.fn() }
+        requests.push({ opt, task })
+        return task as any
+      })
+      const xhr = new XMLHttpRequest()
+      const ontimeout = jest.fn()
+      xhr.timeout = 100
+      xhr.ontimeout = ontimeout
+      xhr.onload = () => {
+        xhr.onload = null
+        xhr.timeout = 200
+        xhr.open('GET', 'localhost/second')
+        xhr.send('')
+      }
+      xhr.open('GET', 'localhost/first')
+      xhr.send('')
+      jest.advanceTimersByTime(20)
+      requests[0].opt.success({ data: 'success', header: {}, statusCode: 200, errMsg: '' })
+      requests[0].opt.complete({ errMsg: '' })
+
+      jest.advanceTimersByTime(199)
+      expect(requests[1].task.abort).not.toHaveBeenCalled()
+      expect(ontimeout).not.toHaveBeenCalled()
+      jest.advanceTimersByTime(1)
+      expect(requests[1].task.abort).toHaveBeenCalledTimes(1)
+      expect(ontimeout).toHaveBeenCalledTimes(1)
+    } finally {
+      jest.useRealTimers()
+    }
+  })
 })
