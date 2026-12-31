@@ -9,7 +9,6 @@ import {
   normalizePath,
   printLog,
   processTypeEnum,
-  promoteRelativePath,
   readConfig,
   REG_NODE_MODULES,
   REG_NODE_MODULES_DIR,
@@ -23,6 +22,7 @@ import { SyncHook, SyncWaterfallHook } from 'tapable'
 
 import { normalizeAsyncSubPackageRules } from './asyncSubPackageConfig'
 import AsyncSubPackagePlugin, { guardSplitChunksCacheGroups } from './asyncSubPackagePlugin'
+import { getComponentName as getComponentNameFromSourceDir, getNpmComponentName, getRelativeOutputPath } from './componentName'
 import { validatePrerenderPages } from './prerender'
 import { assertSharedRuntimeRootAvailable, SHARED_ASYNC_ROOT } from './sharedRuntimeConstants'
 import SubPackageIndiePlugin, { subPackageIndieCustomWrapperRootsKey } from './subPackageIndiePlugin'
@@ -1226,7 +1226,7 @@ export abstract class BaseMiniPlugin<
     this.onSubPackageIndieCustomWrapperRoots(compilation, subPackageIndieCustomWrapperRoots)
 
     this.components.forEach(component => {
-      const importBaseTemplatePath = promoteRelativePath(path.relative(component.path, path.join(sourceDir, isBuildPlugin ? 'plugin' : '', this.getTemplatePath(baseTemplateName))))
+      const importBaseTemplatePath = getRelativeOutputPath(this.getComponentName(component.path), this.getTemplatePath(baseTemplateName))
       const config = this.filesConfig[this.getConfigFilePath(component.name)]
       if (config) {
         this.hooks.modifyComponentConfig.call({ config, component }, subPackageIndieCustomWrapperRoots)
@@ -1240,11 +1240,11 @@ export abstract class BaseMiniPlugin<
     this.pages.forEach(page => {
       if (this.shouldSkipIndependentPageInMainGenerate(page)) { return }
 
-      let importBaseTemplatePath = promoteRelativePath(path.relative(page.path, path.join(sourceDir, isBuildPlugin ? 'plugin' : '', this.getTemplatePath(baseTemplateName))))
+      let importBaseTemplatePath = getRelativeOutputPath(this.getComponentName(page.path), this.getTemplatePath(baseTemplateName))
       const config = this.filesConfig[this.getConfigFilePath(page.name)]
 
-      let importBaseCompPath = promoteRelativePath(path.relative(page.path, path.join(sourceDir, isBuildPlugin ? 'plugin' : '', this.getTargetFilePath(baseCompName, ''))))
-      let importCustomWrapperPath = promoteRelativePath(path.relative(page.path, path.join(sourceDir, isBuildPlugin ? 'plugin' : '', this.getTargetFilePath(customWrapperName, ''))))
+      let importBaseCompPath = getRelativeOutputPath(this.getComponentName(page.path), this.getTargetFilePath(baseCompName, ''))
+      let importCustomWrapperPath = getRelativeOutputPath(this.getComponentName(page.path), this.getTargetFilePath(customWrapperName, ''))
       let isPageRecursiveDisabled = false
       let shouldUseCustomWrapper = isUsingCustomWrapper
 
@@ -1369,14 +1369,9 @@ export abstract class BaseMiniPlugin<
   getComponentName (componentPath: string) {
     let componentName: string
     if (REG_NODE_MODULES.test(componentPath)) {
-      const nodeModulesRegx = new RegExp(REG_NODE_MODULES, 'gi')
-      componentName = componentPath.replace(this.context, '').replace(/\\/g, '/').replace(path.extname(componentPath), '')
-      componentName = componentName.replace(nodeModulesRegx, 'npm')
+      componentName = getNpmComponentName(componentPath, this.context)
     } else {
-      componentName = componentPath.replace(this.options.sourceDir, '').replace(/\\/g, '/').replace(path.extname(componentPath), '')
-      if (this.options.isBuildPlugin) {
-        componentName = componentName.replace(/plugin\//, '')
-      }
+      componentName = getComponentNameFromSourceDir(componentPath, this.options.sourceDir, this.options.isBuildPlugin)
     }
 
     return componentName.replace(/^(\/|\\)/, '')
@@ -1683,7 +1678,7 @@ export abstract class BaseMiniPlugin<
 
   /** 生成小程序独立分包的相关文件 */
   async generateIndependentMiniFiles (compilation: any, compiler: any) {
-    const { template, sourceDir } = this.options
+    const { template } = this.options
     const componentConfig = this.getComponentConfig()
     const baseTemplateName = 'base'
     const isUsingCustomWrapper = componentConfig.thirdPartyComponents.has('custom-wrapper')
@@ -1718,7 +1713,7 @@ export abstract class BaseMiniPlugin<
     })
 
     this.pages.forEach(page => {
-      let importBaseTemplatePath = promoteRelativePath(path.relative(page.path, path.join(sourceDir, this.getTemplatePath(baseTemplateName))))
+      let importBaseTemplatePath = getRelativeOutputPath(this.getComponentName(page.path), this.getTemplatePath(baseTemplateName))
       const config = this.filesConfig[this.getConfigFilePath(page.name)]
       let isIndependent = false
       let independentName = ''
@@ -1726,7 +1721,7 @@ export abstract class BaseMiniPlugin<
         if (pages.includes(page.path) && name === childName) {
           isIndependent = true
           independentName = name
-          importBaseTemplatePath = promoteRelativePath(path.relative(page.path, path.join(sourceDir, name, this.getTemplatePath(baseTemplateName))))
+          importBaseTemplatePath = getRelativeOutputPath(this.getComponentName(page.path), path.posix.join(name, this.getTemplatePath(baseTemplateName)))
         }
       })
 
@@ -1737,8 +1732,8 @@ export abstract class BaseMiniPlugin<
       }
 
       if (config) {
-        const importBaseCompPath = promoteRelativePath(path.relative(page.path, path.join(sourceDir, independentName, this.getTargetFilePath(baseCompName, ''))))
-        const importCustomWrapperPath = promoteRelativePath(path.relative(page.path, path.join(sourceDir, independentName, this.getTargetFilePath(customWrapperName, ''))))
+        const importBaseCompPath = getRelativeOutputPath(this.getComponentName(page.path), path.posix.join(independentName, this.getTargetFilePath(baseCompName, '')))
+        const importCustomWrapperPath = getRelativeOutputPath(this.getComponentName(page.path), path.posix.join(independentName, this.getTargetFilePath(customWrapperName, '')))
         config.content.usingComponents = {
           ...config.content.usingComponents
         }

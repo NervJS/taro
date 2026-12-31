@@ -1,8 +1,9 @@
 import path from 'node:path'
 
-import { fs, META_TYPE, printLog, processTypeEnum, promoteRelativePath, resolveMainFilePath, taroJsComponents } from '@tarojs/helper'
+import { fs, META_TYPE, printLog, processTypeEnum, resolveMainFilePath, taroJsComponents } from '@tarojs/helper'
 import { urlToRequest } from 'loader-utils'
 
+import { getRelativeOutputPath, isPathInsideOf } from './componentName'
 import { addRequireToSourceWith } from './loadChunks'
 import {
   type BaseMiniPlugin,
@@ -100,7 +101,7 @@ export default class SubPackageIndiePlugin {
       }
 
       if (resolveData.request !== taroJsComponents) return
-      if (!issuer || !issuer.startsWith(this.options.sourceDir)) return
+      if (!issuer || !isPathInsideOf(this.options.sourceDir, issuer)) return
 
       const componentName = this.miniPlugin.getComponentName(issuer)
       const root = this.isInSubPackageIndieRoot(componentName)
@@ -337,7 +338,7 @@ export default class SubPackageIndiePlugin {
   }
 
   getRootRelativePath (fromPath: string, root: string, targetPath: string) {
-    return promoteRelativePath(path.relative(fromPath, path.join(this.options.sourceDir, root, targetPath)))
+    return getRelativeOutputPath(this.miniPlugin.getComponentName(fromPath), path.posix.join(root, targetPath))
   }
 
   normalizeIndieRoot (root: string): string {
@@ -884,7 +885,7 @@ export default class SubPackageIndiePlugin {
 
   shouldSkipSubPackageIndieModule (module: any, root: string) {
     const resource = this.getModuleResource(module)
-    if (typeof resource !== 'string' || !resource.startsWith(this.options.sourceDir)) {
+    if (typeof resource !== 'string' || !isPathInsideOf(this.options.sourceDir, resource)) {
       return false
     }
 
