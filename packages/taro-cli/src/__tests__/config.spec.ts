@@ -151,6 +151,39 @@ describe('config', () => {
     writeJSONSyncMocked.mockClear()
   })
 
+  describe.each([false, true])('setting config with existing file: %s', exists => {
+    it.each<[string, string, string | boolean]>([
+      ['useRemoteConfigSchema', 'false', false],
+      ['useRemoteConfigSchema', 'true', true],
+      ['useRemoteConfigSchema', 'FALSE', 'FALSE'],
+      ['useRemoteConfigSchema', 'invalid', 'invalid'],
+      ['templateSource', 'false', 'false'],
+      ['templateSource', 'true', 'true'],
+      ['remoteConfigSchemaUrl', 'https://example.com/schema.json', 'https://example.com/schema.json']
+    ])('should store %s=%s as %p', async (key, value, expected) => {
+      const configPath = path.join('/', `${TARO_CONFIG_FOLDER}/${TARO_BASE_CONFIG}`)
+      const initialConfig = { retained: 'unchanged', useRemoteConfigSchema: 'true' }
+      const logSpy = jest.spyOn(console, 'log').mockImplementation(() => {})
+      if (!exists) existsSyncMocked.mockReturnValue(false)
+      readJSONSyncMocked.mockReturnValue({ ...initialConfig })
+
+      try {
+        await runConfig(appPath, { args: ['set', key, value] })
+
+        expect(writeJSONSyncMocked).toBeCalledWith(configPath, {
+          ...(exists ? initialConfig : {}),
+          [key]: expected
+        })
+        expect(logSpy).toBeCalledWith(`set key: ${key}, value: ${value}`)
+      } finally {
+        logSpy.mockRestore()
+        readJSONSyncMocked.mockReset()
+        writeJSONSyncMocked.mockClear()
+        ensureFileSyncMocked.mockClear()
+      }
+    })
+  })
+
   it('should warn when deleting config without args key', async () => {
     const logSpy = jest.spyOn(console, 'log')
     logSpy.mockImplementation(() => {})
