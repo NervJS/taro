@@ -11,7 +11,7 @@ export default (viteCompilerContext: ViteHarmonyCompilerContext): PluginOption =
     name: '',
     enforce: 'pre',
     transform (code, id) {
-      if (/(\.(et|j|t)sx?|\.vue)$/.test(id.split('?')[0])) {
+      if (/\.(et|j|t)sx?$/.test(id.split('?')[0])) {
         const result = transformSync(code, {
           filename: id,
           sourceMaps: true,
