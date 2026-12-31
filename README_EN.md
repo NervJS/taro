@@ -113,7 +113,7 @@ Taro has been used in our production environment, and widely used in the industr
 
 #### Contribute to Taro
 
-You are very welcome to contribute your code for Taro, before submitting your code, please read [CONTRIBUTING](https://nervjs.github.io/taro/docs/CONTRIBUTING.html).
+You are very welcome to contribute your code for Taro, before submitting your code, please read [CONTRIBUTING](./CONTRIBUTING.md).
 
 If you want to implement a feature for Taro, you need to write an RFC document first. Follow the [RFC](https://github.com/NervJS/taro-rfcs) and submit your code after the discussion in the community.
 
