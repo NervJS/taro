@@ -15,11 +15,12 @@ import { logger } from '../utils/logger'
 import { TARO_COMP_SUFFIX } from './entry'
 import { QUERY_IS_NATIVE_SCRIPT } from './ets'
 import { PAGE_SUFFIX } from './page'
+import { getMaxParallelFileOps } from './parallelFileOps'
 
 import type { RollupInjectOptions } from '@rollup/plugin-inject'
 import type { ViteHarmonyCompilerContext } from '@tarojs/taro/types/compile/viteCompilerContext'
 import type { InputPluginOption, OutputOptions } from 'rollup'
-import type { Plugin, PluginOption } from 'vite'
+import type { Plugin, PluginOption, UserConfig } from 'vite'
 import type { TaroHarmonyPageMeta } from './template/page'
 
 export default function (viteCompilerContext: ViteHarmonyCompilerContext): PluginOption {
@@ -183,7 +184,7 @@ export default function (viteCompilerContext: ViteHarmonyCompilerContext): Plugi
         if (idx >= 0) opt.plugins.splice(idx, 1)
       }
     },
-    config: async () => {
+    config: async (userConfig: UserConfig) => {
       const output: OutputOptions = {
         entryFileNames(chunkInfo) {
           let name
@@ -292,6 +293,7 @@ export default function (viteCompilerContext: ViteHarmonyCompilerContext): Plugi
           // TODO doc needed: sourcemapType not supported
           sourcemap: taroConfig.enableSourceMap ?? taroConfig.isWatch ?? process.env.NODE_ENV !== 'production',
           rollupOptions: {
+            maxParallelFileOps: getMaxParallelFileOps(userConfig.build?.rollupOptions?.maxParallelFileOps),
             treeshake: !taroConfig.isWatch,
             external: HARMONY_SCOPES,
             makeAbsoluteExternalsRelative: 'ifRelativeSource',
