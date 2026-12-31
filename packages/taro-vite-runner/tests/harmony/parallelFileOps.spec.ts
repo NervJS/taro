@@ -76,7 +76,7 @@ function createFakeViteCompilerContext (options: { isBuildNativeComp?: boolean, 
 }
 
 function runDefaultLimitHook (context: ReturnType<typeof createFakeViteCompilerContext>, options: RollupLimitOptions): RollupLimitOptions {
-  defaultMaxParallelFileOpsPlugin(context).options(options)
+  defaultMaxParallelFileOpsPlugin(context).options.handler(options)
   return options
 }
 
@@ -127,8 +127,69 @@ test('keeps later plugin legacy-field overrides effective', async () => {
       },
       {
         name: 'project-limit',
-        options (opt) {
-          opt.maxParallelFileReads = 64
+        options: {
+          order: 'post',
+          handler (opt) {
+            opt.maxParallelFileReads = 64
+          },
+        },
+      },
+      defaultMaxParallelFileOpsPlugin(createFakeViteCompilerContext({ pageCount })),
+      {
+        name: 'capture-and-nested-load',
+        buildStart (options) {
+          effectiveLimit = options.maxParallelFileOps
+        },
+        resolveId (source) {
+          return source
+        },
+        async load (id) {
+          if (id === 'entry') {
+            await Promise.all(
+              Array.from({ length: pageCount }, (_, index) =>
+                this.load({ id: `page-${index}` })
+              )
+            )
+            return 'export default 1'
+          }
+
+          if (/^page-\d+$/.test(id)) {
+            await this.load({ id: `${id}-dependency` })
+            return 'export default 1'
+          }
+
+          if (id.endsWith('-dependency')) {
+            return 'export default 1'
+          }
+        },
+      },
+    ],
+  })
+
+  try {
+    expect(effectiveLimit).toBe(64)
+    await expect(bundle.generate({ format: 'es' })).resolves.toBeDefined()
+  } finally {
+    await bundle.close()
+  }
+})
+
+test('keeps post-ordered legacy-field overrides effective', async () => {
+  // 回归：用户插件用 options: { order: 'post' } 的后置 hook 设置旧字段（此前无任何配置）。
+  // Rollup 会按 hook order 二次排序，若默认填充 hook 不是后置，会先写 maxParallelFileOps，
+  // 用户的旧字段仍被忽略（30 个页面时默认 54、用户 64，错误生效 54）。
+  let effectiveLimit = -1
+  const pageCount = 30
+  const bundle = await rollup({
+    input: 'entry',
+    plugins: [
+      {
+        name: 'post-legacy-limit',
+        options: {
+          order: 'post',
+          handler (opt) {
+            opt.maxParallelFileReads = 64
+          },
         },
       },
       defaultMaxParallelFileOpsPlugin(createFakeViteCompilerContext({ pageCount })),
