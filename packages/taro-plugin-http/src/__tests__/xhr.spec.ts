@@ -204,6 +204,34 @@ describe('XMLHttpRequest', () => {
     expect(requests[1].task.abort).toHaveBeenCalledTimes(1)
   })
 
+  it.each([[204, ''], [200, 'first']])('%i 响应的 readystatechange 中复用实例，新请求的 load、loadend 只触发一次', (statusCode, data) => {
+    const requests: any[] = []
+    requestMock.mockImplementation((opt) => {
+      requests.push(opt)
+      return {} as RequestTask<any>
+    })
+    const xhr = new XMLHttpRequest()
+    const events: any[] = []
+    xhr.onreadystatechange = () => {
+      if (xhr.readyState !== XMLHttpRequest.DONE) return
+      xhr.onreadystatechange = null
+      xhr.open('GET', 'localhost/second')
+      xhr.onload = () => events.push(['load', xhr.status, xhr.response])
+      xhr.onloadend = () => events.push(['loadend', xhr.status, xhr.response])
+      xhr.send('')
+    }
+    xhr.open('GET', 'localhost/first')
+    xhr.send('')
+    requests[0].success({ data, header: {}, statusCode, errMsg: '' })
+    requests[0].complete({ errMsg: '' })
+    expect(requests).toHaveLength(2)
+    expect(events).toEqual([])
+
+    requests[1].success({ data: 'second', header: {}, statusCode: 200, errMsg: '' })
+    requests[1].complete({ errMsg: '' })
+    expect(events).toEqual([['load', 200, 'second'], ['loadend', 200, 'second']])
+  })
+
   it('已完成请求的超时定时器不影响 onload 中发起的新请求', () => {
     jest.useFakeTimers()
     try {

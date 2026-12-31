@@ -358,7 +358,8 @@ export class XMLHttpRequest extends Events {
     this.#requestTask = null
     this.#callReadyStateChange(XMLHttpRequest.DONE)
 
-    if (!status) return
+    // readystatechange 回调中已发起新请求时，不再触发本次请求的 load、loadend
+    if (!status || this.#readyState !== XMLHttpRequest.DONE) return
 
     const loadEvent = createXMLHttpRequestEvent('load', this, loaded, total)
     this.trigger('load', loadEvent)
