@@ -237,6 +237,13 @@ declare module './index' {
      */
     componentFramework?: 'exparser' | 'glass-easel'
     /**
+     * 在 WebView 渲染的页面上启用 glass-easel 运行时（微信基础库 3.8.12 起）。
+     * 需在应用中开启按需注入，建议与 componentFramework: 'glass-easel' 一起使用。
+     * @supported weapp
+     * @see https://developers.weixin.qq.com/miniprogram/dev/framework/custom-component/glass-easel/migration.html
+     */
+    glassEaselWebview?: boolean
+    /**
      * 指定特殊的样式隔离选项
      *
      * isolated 表示启用样式隔离，在自定义组件内外，使用 class 指定的样式将不会相互影响（一般情况下的默认值）
@@ -770,6 +777,13 @@ declare module './index' {
      * @see https://developers.weixin.qq.com/miniprogram/dev/framework/custom-component/glass-easel/migration.html
      */
     componentFramework?: 'exparser' | 'glass-easel'
+    /**
+     * 在 WebView 渲染的页面上启用 glass-easel 运行时（微信基础库 3.8.12 起）。
+     * 需开启 lazyCodeLoading: 'requiredComponents'，建议与 componentFramework: 'glass-easel' 一起使用。
+     * @supported weapp
+     * @see https://developers.weixin.qq.com/miniprogram/dev/framework/custom-component/glass-easel/migration.html
+     */
+    glassEaselWebview?: boolean
     /**
      * 多端模式场景接入身份管理服务时开启小程序授权页相关配置
      * @see https://dev.weixin.qq.com/docs/framework/getting_started/auth.html#%E6%96%B0%E6%89%8B%E5%BF%AB%E9%80%9F%E5%BC%80%E5%A7%8B

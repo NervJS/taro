@@ -1,5 +1,6 @@
 import { Shortcuts, UnRecursiveTemplate } from '@tarojs/shared/dist/template'
 
+import type { Attributes } from '@tarojs/shared/dist/template'
 import type { IOptions } from './index'
 
 export class Template extends UnRecursiveTemplate {
@@ -42,6 +43,30 @@ export class Template extends UnRecursiveTemplate {
 
   buildXsTemplate (filePath = './utils') {
     return `<wxs module="xs" src="${filePath}.wxs" />`
+  }
+
+  protected buildComponentAttrs (attrs: Attributes, nodeName: string) {
+    if (this.Adapter.type !== 'weapp') return super.buildComponentAttrs(attrs, nodeName)
+
+    // glass-easel 采用第一个同名属性。保留框架统一生成的节点标识，
+    // 只在输出时排除 audio 等组件声明的 id，避免改变运行时的属性别名。
+    if ('id' in attrs || 'data-sid' in attrs) {
+      attrs = { ...attrs }
+      delete attrs.id
+      delete attrs['data-sid']
+    }
+    // 逻辑节点 block 不支持 id 和 data-sid，但仍需保留插件注入的 slot 等属性。
+    return super.buildComponentAttrs(attrs, nodeName, nodeName !== 'block')
+  }
+
+  protected getThirdPartyAttrNames (attrs: Set<string>) {
+    const names = super.getThirdPartyAttrNames(attrs)
+    if (this.Adapter.type !== 'weapp') return names
+    // 不同写法的事件可能映射到同一个 WXML 属性，例如 onTap 和 bindtap。
+    const unique = new Set(names)
+    unique.delete('id')
+    unique.delete('data-sid')
+    return Array.from(unique)
   }
 
   createMiniComponents (components): any {

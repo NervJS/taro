@@ -129,10 +129,11 @@ export class BaseTemplate {
     return this._isUseXS
   }
 
-  private buildAttribute (attrs: Attributes, nodeName: string): string {
-    return Object.keys(attrs)
-      .map(k => `${k}="${k.startsWith('bind') || k.startsWith('on') || k.startsWith('catch') ? attrs[k] : `{${this.getAttrValue(attrs[k], k, nodeName)}}`}" `)
+  protected buildComponentAttrs (attrs: Attributes, nodeName: string, includeIds = true): string {
+    const props = Object.keys(attrs)
+      .map(k => ` ${k}="${k.startsWith('bind') || k.startsWith('on') || k.startsWith('catch') ? attrs[k] : `{${this.getAttrValue(attrs[k], k, nodeName)}}`}"`)
       .join('')
+    return includeIds ? `${props}  id="{{i.uid||i.sid}}" data-sid="{{i.sid}}"` : props
   }
 
   protected replacePropName (name: string, value: string, _componentName?: string, _componentAlias?) {
@@ -266,25 +267,20 @@ export class BaseTemplate {
 `
   }
 
+  protected getThirdPartyAttrNames (attrs: Set<string>) {
+    return Array.from(attrs, attr => {
+      // Vue 2 的 @event 和 React / Vue 3 的 onEvent 均转换为小程序事件名。
+      if (!attr.startsWith('@') && !attr.startsWith('on')) return attr
+      const event = attr.startsWith('@') ? attr.slice(1) : toKebabCase(attr.slice(2))
+      // 兼容如 vant 某些组件的 bind:a-b 这类属性
+      return event.includes('-') ? `bind:${event}` : `bind${event}`
+    })
+  }
+
   protected buildThirdPartyAttr (attrs: Set<string>, patcher: Record<string, string> = {}) {
-    return Array.from(attrs).reduce((str, attr) => {
-      if (attr.startsWith('@')) {
-        // vue2
-        let value = attr.slice(1)
-        if (value.indexOf('-') > -1) {
-          value = `:${value}`
-        }
-        return str + ` bind${value}="eh"`
-      } else if (attr.startsWith('bind')) {
+    return this.getThirdPartyAttrNames(attrs).reduce((str, attr) => {
+      if (attr.startsWith('bind')) {
         return str + ` ${attr}="eh"`
-      } else if (attr.startsWith('on')) {
-        // react, vue3
-        let value = toKebabCase(attr.slice(2))
-        if (value.indexOf('-') > -1) {
-          // 兼容如 vant 某些组件的 bind:a-b 这类属性
-          value = `:${value}`
-        }
-        return str + ` bind${value}="eh"`
       } else if (attr === 'class') {
         return str + ` class="{{i.${Shortcuts.Class}}}"`
       } else if (attr === 'style') {
@@ -408,11 +404,11 @@ export class BaseTemplate {
 </template>
 
 <template name="tmpl_${level}_${nodeAlias}_focus">
-  <${nodeName} ${this.buildAttribute(comp.attributes, nodeName)} id="{{i.uid||i.sid}}" data-sid="{{i.sid}}">${children}</${nodeName}>
+  <${nodeName}${this.buildComponentAttrs(comp.attributes, nodeName)}>${children}</${nodeName}>
 </template>
 
 <template name="tmpl_${level}_${nodeAlias}_blur">
-  <${nodeName} ${this.buildAttribute(attrs, nodeName)} id="{{i.uid||i.sid}}" data-sid="{{i.sid}}">${children}</${nodeName}>
+  <${nodeName}${this.buildComponentAttrs(attrs, nodeName)}>${children}</${nodeName}>
 </template>
 `
     if (isFunction(this.modifyTemplateResult)) {
@@ -452,7 +448,7 @@ export class BaseTemplate {
 
     let res = `
 <template name="tmpl_${level}_${nodeAlias}">
-  <${nodeName} ${this.buildAttribute(comp.attributes, comp.nodeName)} id="{{i.uid||i.sid}}" data-sid="{{i.sid}}">${children}</${nodeName}>
+  <${nodeName}${this.buildComponentAttrs(comp.attributes, comp.nodeName)}>${children}</${nodeName}>
 </template>
 `
 
