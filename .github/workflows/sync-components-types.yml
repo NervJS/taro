@@ -47,6 +47,10 @@ jobs:
           pnpm -r install --frozen-lockfile --strict-peer-dependencies
           pnpm --filter @tarojs/components add -D miniapp-types@latest
 
+      # The workspace cycle can schedule the component library prebuild before helper.
+      - name: Build helper for component library scripts
+        run: pnpm --filter @tarojs/helper build
+
       - name: build
         run: pnpm --filter=@tarojs/components... build
 
