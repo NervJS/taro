@@ -1,0 +1,37 @@
+name: Copilot Setup Steps
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/copilot-setup-steps.yml
+      - .agents/skills/taro-rspack-validation/**
+
+jobs:
+  copilot-setup-steps:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - name: Setup pnpm
+        uses: pnpm/action-setup@v4
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '24.x'
+          cache: pnpm
+      - name: Install dependencies
+        # Build the needed packages explicitly and skip the CLI's global plugin install.
+        run: pnpm -r install --frozen-lockfile --ignore-scripts
+      - name: Build Rspack test dependencies
+        env:
+          NODE_OPTIONS: --max-old-space-size=4096
+        run: bash .agents/skills/taro-rspack-validation/scripts/prepare.sh
+      - name: Verify the setup with the Rspack suite
+        if: github.event_name == 'pull_request' || github.event_name == 'workflow_dispatch'
+        run: pnpm --filter @tarojs/rspack-runner run test:ci
