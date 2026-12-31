@@ -9,6 +9,12 @@ import { expect, test } from 'vitest'
 import harmonyConfig from '../../src/harmony/config'
 import { getBuildEntryCount, getMaxParallelFileOps } from '../../src/harmony/parallelFileOps'
 
+interface RollupLimitOptions {
+  maxParallelFileOps?: number
+  maxParallelFileReads?: number
+  plugins?: unknown[]
+}
+
 test('respects explicitly configured file operation limits', () => {
   expect(getMaxParallelFileOps(20, 30)).toBe(20)
   expect(getMaxParallelFileOps(64, 8)).toBe(64)
@@ -69,42 +75,101 @@ function createFakeViteCompilerContext (options: { isBuildNativeComp?: boolean, 
   }
 }
 
-async function resolveHarmonyMaxParallelFileOps (context: ReturnType<typeof createFakeViteCompilerContext>, userConfig = {}) {
+function runHarmonyOptionsHook (context: ReturnType<typeof createFakeViteCompilerContext>, options: RollupLimitOptions): RollupLimitOptions {
   const plugin = harmonyConfig(context as never)
-  const resolved = await (Array.isArray(plugin) ? plugin[0] : plugin).config(userConfig as never) as {
-    build: { rollupOptions: { maxParallelFileOps: number } }
-  }
-  return resolved.build.rollupOptions.maxParallelFileOps
+  const hook = (Array.isArray(plugin) ? plugin[0] : plugin).options as (opt: RollupLimitOptions) => void
+  hook(options)
+  return options
 }
 
-test('wires the computed limit into the harmony build config', async () => {
-  // 组件构建：64 个组件入口需要 88 个槽位（64 + 24），固定 64 会死锁
-  await expect(resolveHarmonyMaxParallelFileOps(createFakeViteCompilerContext({ isBuildNativeComp: true, componentCount: 64 }))).resolves.toBe(88)
-  // 页面构建：按页面数计算
-  await expect(resolveHarmonyMaxParallelFileOps(createFakeViteCompilerContext({ pageCount: 50 }))).resolves.toBe(74)
+test('wires the default limit through the harmony options hook', () => {
+  // 组件构建：64 个组件入口需要 88 个槽位（64 + 24）
+  expect(runHarmonyOptionsHook(createFakeViteCompilerContext({ isBuildNativeComp: true, componentCount: 64 }), { plugins: [] }).maxParallelFileOps).toBe(88)
+  // 页面构建：按嵌套加载入口数计算
+  expect(runHarmonyOptionsHook(createFakeViteCompilerContext({ pageCount: 50 }), { plugins: [] }).maxParallelFileOps).toBe(74)
   // 原生 ETS 页面不计入：8 个普通页面 + 250 个原生页面 → 32
-  await expect(resolveHarmonyMaxParallelFileOps(createFakeViteCompilerContext({ pageCount: 8, nativePageCount: 250 }))).resolves.toBe(32)
-  // 用户显式配置不被覆盖
-  await expect(
-    resolveHarmonyMaxParallelFileOps(
-      createFakeViteCompilerContext({ isBuildNativeComp: true, componentCount: 64 }),
-      { build: { rollupOptions: { maxParallelFileOps: 64 } } }
-    )
-  ).resolves.toBe(64)
-  // 兼容 Rollup 3 弃用别名 maxParallelFileReads（仅配置旧字段时生效）
-  await expect(
-    resolveHarmonyMaxParallelFileOps(
-      createFakeViteCompilerContext({ pageCount: 8 }),
-      { build: { rollupOptions: { maxParallelFileReads: 20 } } }
-    )
-  ).resolves.toBe(20)
-  // 新旧字段同时配置时以 maxParallelFileOps 为准
-  await expect(
-    resolveHarmonyMaxParallelFileOps(
-      createFakeViteCompilerContext({ pageCount: 8 }),
-      { build: { rollupOptions: { maxParallelFileOps: 33, maxParallelFileReads: 20 } } }
-    )
-  ).resolves.toBe(33)
+  expect(runHarmonyOptionsHook(createFakeViteCompilerContext({ pageCount: 8, nativePageCount: 250 }), { plugins: [] }).maxParallelFileOps).toBe(32)
+})
+
+test('leaves explicitly configured limits to rollup', () => {
+  // 已配置 maxParallelFileOps：不覆盖
+  const explicit = runHarmonyOptionsHook(createFakeViteCompilerContext({ pageCount: 8 }), { maxParallelFileOps: 64, plugins: [] })
+  expect(explicit.maxParallelFileOps).toBe(64)
+  // 仅配置旧字段 maxParallelFileReads：不写入新字段，优先级交给 Rollup
+  const legacy = runHarmonyOptionsHook(createFakeViteCompilerContext({ pageCount: 8 }), { maxParallelFileReads: 20, plugins: [] })
+  expect(legacy.maxParallelFileOps).toBeUndefined()
+  expect(legacy.maxParallelFileReads).toBe(20)
+  // 新旧字段并存：保持原样
+  const both = runHarmonyOptionsHook(createFakeViteCompilerContext({ pageCount: 8 }), { maxParallelFileOps: 33, maxParallelFileReads: 20, plugins: [] })
+  expect(both.maxParallelFileOps).toBe(33)
+  expect(both.maxParallelFileReads).toBe(20)
+})
+
+test('keeps later plugin legacy-field overrides effective', async () => {
+  // 回归：后续 Vite 插件通过旧字段 maxParallelFileReads 覆盖并发时，默认值不得抢占
+  // （提前写入 maxParallelFileOps 会让 Rollup 忽略旧字段，30 个页面在 20 并发下死锁）
+  let effectiveLimit = -1
+  const pageCount = 30
+  const bundle = await rollup({
+    input: 'entry',
+    plugins: [
+      {
+        name: 'base-limit',
+        options (opt) {
+          opt.maxParallelFileReads = 20
+        },
+      },
+      {
+        name: 'project-limit',
+        options (opt) {
+          opt.maxParallelFileReads = 64
+        },
+      },
+      {
+        name: 'harmony-default-limit',
+        options (opt) {
+          if (opt.maxParallelFileOps === undefined && opt.maxParallelFileReads === undefined) {
+            opt.maxParallelFileOps = getMaxParallelFileOps(undefined, pageCount)
+          }
+        },
+      },
+      {
+        name: 'capture-and-nested-load',
+        buildStart (options) {
+          effectiveLimit = options.maxParallelFileOps
+        },
+        resolveId (source) {
+          return source
+        },
+        async load (id) {
+          if (id === 'entry') {
+            await Promise.all(
+              Array.from({ length: pageCount }, (_, index) =>
+                this.load({ id: `page-${index}` })
+              )
+            )
+            return 'export default 1'
+          }
+
+          if (/^page-\d+$/.test(id)) {
+            await this.load({ id: `${id}-dependency` })
+            return 'export default 1'
+          }
+
+          if (id.endsWith('-dependency')) {
+            return 'export default 1'
+          }
+        },
+      },
+    ],
+  })
+
+  try {
+    expect(effectiveLimit).toBe(64)
+    await expect(bundle.generate({ format: 'es' })).resolves.toBeDefined()
+  } finally {
+    await bundle.close()
+  }
 })
 
 test('supports nested load hooks for large page graphs', async () => {

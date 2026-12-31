@@ -20,7 +20,7 @@ import { getBuildEntryCount, getMaxParallelFileOps } from './parallelFileOps'
 import type { RollupInjectOptions } from '@rollup/plugin-inject'
 import type { ViteHarmonyCompilerContext } from '@tarojs/taro/types/compile/viteCompilerContext'
 import type { InputPluginOption, OutputOptions } from 'rollup'
-import type { Plugin, PluginOption, UserConfig } from 'vite'
+import type { Plugin, PluginOption } from 'vite'
 import type { TaroHarmonyPageMeta } from './template/page'
 
 export default function (viteCompilerContext: ViteHarmonyCompilerContext): PluginOption {
@@ -183,8 +183,13 @@ export default function (viteCompilerContext: ViteHarmonyCompilerContext): Plugi
         const idx = opt.plugins.findIndex(e => e && (e as Plugin).name === 'vite:react-babel')
         if (idx >= 0) opt.plugins.splice(idx, 1)
       }
+      // Note: 在 Vite 配置合并完成后（Rollup options 阶段）填充默认并发，避免提前写入
+      // maxParallelFileOps 导致后续插件对旧字段 maxParallelFileReads 的配置失效
+      if (opt.maxParallelFileOps === undefined && opt.maxParallelFileReads === undefined) {
+        opt.maxParallelFileOps = getMaxParallelFileOps(undefined, getBuildEntryCount(viteCompilerContext))
+      }
     },
-    config: async (userConfig: UserConfig) => {
+    config: async () => {
       const output: OutputOptions = {
         entryFileNames(chunkInfo) {
           let name
@@ -293,10 +298,6 @@ export default function (viteCompilerContext: ViteHarmonyCompilerContext): Plugi
           // TODO doc needed: sourcemapType not supported
           sourcemap: taroConfig.enableSourceMap ?? taroConfig.isWatch ?? process.env.NODE_ENV !== 'production',
           rollupOptions: {
-            maxParallelFileOps: getMaxParallelFileOps(
-              userConfig.build?.rollupOptions?.maxParallelFileOps ?? userConfig.build?.rollupOptions?.maxParallelFileReads,
-              getBuildEntryCount(viteCompilerContext)
-            ),
             treeshake: !taroConfig.isWatch,
             external: HARMONY_SCOPES,
             makeAbsoluteExternalsRelative: 'ifRelativeSource',
