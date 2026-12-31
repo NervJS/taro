@@ -129,10 +129,21 @@ describe('style', () => {
     expect(enqueue).toHaveBeenCalledWith({ path: 'root.st', value: 'width: 1px;' })
   })
 
-  test('cssText ends an unclosed quote at the line break', () => {
+  test.each(['\n', '\r', '\f', '\r\n'])('cssText ends an unclosed quote at the line break %j', lineBreak => {
     const style = new Style(document.createElement('root'))
-    style.cssText = `font-family: Bob's;\nwidth: 2px;\ncontent: 'x'`
+    style.cssText = `font-family: Bob's${lineBreak}; width: 2px; content: 'x'`
     expect(style.width).toBe('2px')
     expect(style.content).toBe(`'x'`)
+  })
+
+  test.each([
+    String.raw`image-url(icon, "logo\(1).png")`,
+    String.raw`image-\75rl(icon, "logo\(1).png")`
+  ])('cssText does not read the end of a longer function name as url(: %s', value => {
+    const style = new Style(document.createElement('root'))
+    style.cssText = `--icon: ${value}; color: red; font-family: "A"`
+    style.removeProperty('--icon')
+    expect(style.color).toBe('red')
+    expect(style.fontFamily).toBe('"A"')
   })
 })

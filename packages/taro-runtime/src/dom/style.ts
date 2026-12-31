@@ -11,14 +11,14 @@ const CSS_URL_REG = /(?:\\?u|\\0{0,4}[57]5(?:\r\n|[ \t\n\f\r])?)(?:\\?r|\\0{0,4}
 // 返回结束符的位置；没有闭合时返回 start，让后面的声明仍能按分号拆分
 function findCssValueEnd (text: string, start: number, delimiter: string) {
   // 未转义的换行会终止字符串，与浏览器一致
-  const stop = delimiter === ')' ? '(' : '\n'
+  const stop = delimiter === ')' ? '(' : '\n\r\f'
   for (let i = start + 1; i < text.length; i++) {
     const char = text[i]
     if (char === '\\') {
       i += text.startsWith('\r\n', i + 1) ? 2 : 1
     } else if (char === delimiter) {
       return i
-    } else if (char === stop) {
+    } else if (stop.includes(char)) {
       break
     }
   }
@@ -41,6 +41,11 @@ function splitCssDeclarations (text: string) {
       if (end === -1) break
       i = end + 1
     } else if (char === 'u' || char === 'U' || char === '\\') {
+      // image-url( 之类更长的函数名不是 url(
+      if (i > 0 && /[\w\x80-\uFFFF-]/.test(text[i - 1])) {
+        if (char === '\\') i++
+        continue
+      }
       CSS_URL_REG.lastIndex = i
       CSS_URL_REG.test(text)
       if (CSS_URL_REG.lastIndex > i) i = findCssValueEnd(text, CSS_URL_REG.lastIndex - 1, ')')
