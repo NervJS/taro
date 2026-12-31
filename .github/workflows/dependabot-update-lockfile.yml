@@ -1,31 +1,71 @@
-# https://github.com/dependabot/dependabot-core/issues/1736
-name: Dependabot
-on: pull_request_target
-permissions: read-all
+# PR Labeler listens for this workflow's requested event, including non-Dependabot PRs.
+name: PR metadata and SBOM
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+  pull-requests: read
+
 jobs:
-  update-lockfile:
+  generate:
+    if: github.event_name == 'push' || github.event.pull_request.user.login == 'dependabot[bot]'
     runs-on: ubuntu-latest
-    if: ${{ github.actor == 'dependabot[bot]' }}
-    permissions:
-      contents: write
-      id-token: write
-      pull-requests: write
     steps:
-      - name: Checkout
-        uses: actions/checkout@v5
+      # Rebuild from the merged commit instead of trusting a PR artifact with write access.
+      - name: Check whether main received a Dependabot merge
+        if: github.event_name == 'push'
+        id: merge
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          merged=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/pulls" |
+            jq --arg sha "$GITHUB_SHA" 'any(.[];
+              .base.ref == "main" and .merged_at != null and
+              .merge_commit_sha == $sha and .user.login == "dependabot[bot]")')
+          echo "dependabot=$merged" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v5
+        if: github.event_name == 'pull_request' || steps.merge.outputs.dependabot == 'true'
         with:
-          ref: ${{ github.head_ref }}
+          persist-credentials: false
 
       - name: Generate SBOM
+        if: github.event_name == 'pull_request' || steps.merge.outputs.dependabot == 'true'
         run: |
-          curl -Lo $RUNNER_TEMP/sbom-tool https://github.com/microsoft/sbom-tool/releases/latest/download/sbom-tool-linux-x64
-          chmod +x $RUNNER_TEMP/sbom-tool
-          $RUNNER_TEMP/sbom-tool generate -b . -bc . -pn ${{ github.repository }} -pv 1.0.0 -ps OwnerName -nsb https://sbom.mycompany.com -V Verbose
+          tool="$RUNNER_TEMP/sbom-tool"
+          curl -fsSL --retry 3 https://github.com/microsoft/sbom-tool/releases/download/v4.1.5/sbom-tool-linux-x64 -o "$tool"
+          echo "bf5d4f99bc98c119d549d08fc02ae92598a7a42772f17317c01031a92632e05b  $tool" | sha256sum -c -
+          chmod +x "$tool"
+          "$tool" generate -b . -bc . -pn "$GITHUB_REPOSITORY" -pv "$(jq -r .version package.json)" \
+            -ps "$GITHUB_REPOSITORY_OWNER" -nsb "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY" -mi SPDX:2.2 -li false
+          test -s _manifest/spdx_2.2/manifest.spdx.json
+
       - uses: actions/upload-artifact@v4
+        if: github.event_name == 'pull_request' || steps.merge.outputs.dependabot == 'true'
         with:
           name: sbom
-          path: _manifest/spdx_2.2
-      - name: SBOM upload
-        uses: jhutchings1/spdx-to-dependency-graph-action@v0.0.2
+          path: _manifest/spdx_2.2/manifest.spdx.json
+          if-no-files-found: error
+    outputs:
+      merged: ${{ steps.merge.outputs.dependabot }}
+
+  submit:
+    needs: generate
+    if: github.event_name == 'push' && needs.generate.outputs.merged == 'true'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v6
         with:
-          filePath: '_manifest/spdx_2.2/'
+          name: sbom
+          path: sbom
+      - name: Submit merged SBOM to the dependency graph
+        uses: jhutchings1/spdx-to-dependency-graph-action@18b183bb96461852e90574736c3c65812b0f3cd8 # v0.0.2
+        with:
+          filePath: sbom
