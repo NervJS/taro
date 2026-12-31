@@ -211,18 +211,16 @@ export class TaroElement<
   }
 
   public getElementsByClassName<T extends TaroElement = TaroElement>(className: string) {
-    const classNames = className.trim().split(new RegExp('\\s+'))
+    const classNames = className.match(/[^\t\n\f\r ]+/g) || []
+    if (!classNames.length) return []
 
     return (
       findChildNodeWithDFS<T>(
         this as TaroAny,
         (el) => {
+          if (el === (this as TaroAny)) return false
           const classList = el.classList
-          return classNames.every((c) => {
-            const bool = classList.contains(c)
-
-            return bool
-          })
+          return classNames.every(c => classList.contains(c))
         },
         true
       ) || []

@@ -1,11 +1,11 @@
 export class ClassList {
   private el: any
 
-  private tokenList: string[] = []
+  private tokenList: string[]
 
   constructor (className: string, el: any) {
     this.el = el
-    className.trim().split(/\s+/).forEach(token => this.tokenList.push(token))
+    this.tokenList = className.match(/[^\t\n\f\r ]+/g) || []
   }
 
   public get value () {
@@ -104,7 +104,7 @@ export class ClassList {
   }
 
   private checkTokenIsValid (token: string) {
-    if (token === '' || /\s/.test(token)) return false
+    if (token === '' || /[\t\n\f\r ]/.test(token)) return false
 
     return true
   }

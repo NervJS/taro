@@ -26,6 +26,43 @@ describe('Class', () => {
     })
   })
 
+  describe('getElementsByClassName', () => {
+    test.each(['shared', '\u00A0', '\u3000'])('matches descendants only for %j', (token) => {
+      const parent = document.createElement('div')
+      const child = document.createElement('div')
+      const sibling = document.createElement('div')
+      parent.className = token
+      child.className = token
+      sibling.className = 'other'
+      parent.appendChild(child)
+      parent.appendChild(sibling)
+
+      const matches = parent.getElementsByClassName(token)
+      expect(matches).toHaveLength(1)
+      expect(matches[0]).toBe(child)
+
+      child.className = 'other'
+      expect(parent.getElementsByClassName(token)).toHaveLength(0)
+    })
+
+    test('matches all ASCII-delimited tokens without splitting non-ASCII whitespace', () => {
+      const parent = document.createElement('div')
+      const child = document.createElement('div')
+      const sibling = document.createElement('div')
+      child.className = 'foo\u00A0bar \u3000'
+      sibling.className = 'foo bar'
+      parent.appendChild(child)
+      parent.appendChild(sibling)
+
+      const matches = parent.getElementsByClassName(' \tfoo\u00A0bar\r\n\f\u3000 ')
+      expect(matches).toHaveLength(1)
+      expect(matches[0]).toBe(child)
+      expect(parent.getElementsByClassName('foo')).toEqual([sibling])
+      expect(parent.getElementsByClassName('')).toHaveLength(0)
+      expect(parent.getElementsByClassName(' \t\n\f\r ')).toHaveLength(0)
+    })
+  })
+
   describe('classList', () => {
     test('get value', () => {
       const div = document.createElement('div')
@@ -40,6 +77,41 @@ describe('Class', () => {
       const div = document.createElement('div')
       div.className = 'test1 test2'
       expect(div.classList.value).toBe('test1 test2')
+    })
+
+    test('empty and whitespace-only classes have no tokens', () => {
+      const div = document.createElement('div')
+      expect(div.classList.length).toBe(0)
+      div.className = ' \t\n\f\r '
+      expect(div.classList.length).toBe(0)
+    })
+
+    test('preserve non-ASCII whitespace in class tokens', () => {
+      const div = document.createElement('div')
+      div.className = '\u00A0'
+      expect(div.classList.length).toBe(1)
+      expect(div.classList.value).toBe('\u00A0')
+
+      div.className = ' \t中文\u00A0class\r\n\f\u3000 '
+      expect(div.classList.length).toBe(2)
+      expect(div.classList.value).toBe('中文\u00A0class \u3000')
+    })
+
+    test.each(['\u00A0', '\u3000', 'foo\u00A0bar'])('accepts non-ASCII whitespace during mutation: %j', (token) => {
+      const div = document.createElement('div')
+      div.classList.add(token)
+      expect(div.classList.contains(token)).toBe(true)
+      expect(div.className).toBe(token)
+      div.classList.toggle(token)
+      expect(div.classList.contains(token)).toBe(false)
+      div.classList.toggle(token)
+      expect(div.classList.contains(token)).toBe(true)
+      div.classList.replace(token, 'other')
+      expect(div.className).toBe('other')
+      div.classList.replace('other', token)
+      expect(div.className).toBe(token)
+      div.classList.remove(token)
+      expect(div.className).toBe('')
     })
 
     test('get length', () => {

@@ -315,9 +315,11 @@ export class TaroElement extends TaroNode {
   }
 
   public getElementsByClassName (className: string): TaroElement[] {
-    const classNames = className.trim().split(/\s+/)
+    const classNames = className.match(/[^\t\n\f\r ]+/g) || []
+    if (!classNames.length) return []
 
     return treeToArray(this, (el) => {
+      if (el === this) return false
       const classList = el.classList
       return classNames.every(c => classList.contains(c))
     })
