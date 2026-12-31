@@ -58,7 +58,8 @@ process.on('exit', () => {
   lib.updateModulePackage(outputRoot, {
     name: PKG_NAME,
     version: PKG_VERSION,
-    author: 'Taro Team',
+    author: { name: 'Taro Team', url: 'https://github.com/NervJS/taro' },
+    repository: 'https://github.com/NervJS/taro-harmony-project',
     dependencies: Object.assign({}, PKG_DEPENDENCIES, {
       [CPP_LIBRARY_NAME]: CPP_LIBRARY_PATH,
     })
@@ -85,6 +86,7 @@ process.on('exit', () => {
       )
     } catch (err) {
       console.error(err)
+      process.exitCode = 1
     }
   }
 })
