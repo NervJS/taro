@@ -1,0 +1,98 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Taro maintenance checkpoint v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema",
+    "id",
+    "name",
+    "definition",
+    "revision",
+    "goal",
+    "files",
+    "writable",
+    "owner",
+    "version",
+    "status",
+    "completed",
+    "stale",
+    "current"
+  ],
+  "properties": {
+    "schema": { "const": 1 },
+    "id": { "$ref": "#/definitions/label" },
+    "name": { "enum": ["issue", "review", "api", "compiler", "performance", "build", "release"] },
+    "scopeId": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "definition": { "type": "string", "pattern": "^[a-f0-9]{64}$" },
+    "revision": { "type": "string", "pattern": "^([a-f0-9]{40}|[a-f0-9]{64})$" },
+    "goal": { "$ref": "#/definitions/text" },
+    "files": { "$ref": "#/definitions/paths" },
+    "writable": { "type": "boolean" },
+    "owner": { "$ref": "#/definitions/label" },
+    "version": { "type": "integer", "minimum": 1 },
+    "status": { "enum": ["running", "paused", "cancelled", "done"] },
+    "stale": { "type": "boolean" },
+    "reason": { "$ref": "#/definitions/text" },
+    "handoff": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["from", "to", "note"],
+      "properties": {
+        "from": { "$ref": "#/definitions/label" },
+        "to": { "$ref": "#/definitions/label" },
+        "note": { "$ref": "#/definitions/text" }
+      }
+    },
+    "current": {
+      "type": ["null", "object"],
+      "required": ["id", "access", "evidence"],
+      "properties": {
+        "id": { "$ref": "#/definitions/label" },
+        "access": { "$ref": "#/definitions/access" },
+        "evidence": { "type": "string" },
+        "role": { "type": "string" },
+        "skill": { "type": "string" },
+        "reports": { "type": "array", "items": { "type": "string" } },
+        "requires": { "type": "array", "items": { "type": "string" } }
+      },
+      "additionalProperties": false
+    },
+    "completed": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["step", "access", "actor", "evidence"],
+        "additionalProperties": false,
+        "properties": {
+          "step": { "$ref": "#/definitions/label" },
+          "access": { "$ref": "#/definitions/access" },
+          "actor": { "$ref": "#/definitions/label" },
+          "evidence": {
+            "type": "object",
+            "required": ["observation"],
+            "additionalProperties": false,
+            "properties": {
+              "observation": { "$ref": "#/definitions/text" },
+              "check": { "$ref": "#/definitions/text" },
+              "changed": { "$ref": "#/definitions/paths" },
+              "outcome": { "enum": ["passed", "reproduced"] }
+            }
+          }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "label": { "type": "string", "pattern": "^[a-z0-9][a-z0-9_-]{0,63}$" },
+    "text": { "type": "string", "minLength": 1, "maxLength": 1024 },
+    "access": { "enum": ["read", "test", "edit"] },
+    "paths": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/text" },
+      "minItems": 1,
+      "maxItems": 100,
+      "uniqueItems": true
+    }
+  }
+}

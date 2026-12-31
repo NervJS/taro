@@ -1,0 +1,184 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Taro offline preview request v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "dryRun", "report", "input"],
+  "properties": {
+    "version": { "const": 1 },
+    "dryRun": { "const": true },
+    "report": { "type": "string" },
+    "input": { "type": "object" }
+  },
+  "oneOf": [
+    { "properties": { "report": { "const": "issue-plan" }, "input": { "$ref": "#/definitions/issuePlan" } } },
+    { "properties": { "report": { "const": "pr-plan" }, "input": { "$ref": "#/definitions/prPlan" } } },
+    { "properties": { "report": { "const": "test-summary" }, "input": { "$ref": "#/definitions/testRun" } } },
+    { "properties": { "report": { "const": "triage-replay" }, "input": { "$ref": "#/definitions/replay" } } }
+  ],
+  "definitions": {
+    "id": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "ids": { "type": "array", "items": { "$ref": "#/definitions/id" } },
+    "strings": { "type": "array", "items": { "type": "string" } },
+    "search": { "enum": ["available", "incomplete", "unavailable", "skipped"] },
+    "repo": { "type": "string", "pattern": "^[A-Za-z0-9-]+/[A-Za-z0-9_.-]+$" },
+    "issue": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number", "title", "body", "labels"],
+      "properties": {
+        "number": { "$ref": "#/definitions/id" },
+        "title": { "type": "string" },
+        "body": { "type": "string" },
+        "labels": { "$ref": "#/definitions/strings" }
+      }
+    },
+    "candidates": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["repo", "number", "type", "title"],
+        "properties": {
+          "repo": { "$ref": "#/definitions/repo" },
+          "number": { "$ref": "#/definitions/id" },
+          "type": { "enum": ["Issue", "PR"] },
+          "title": { "type": "string" },
+          "body": { "type": "string" },
+          "state": { "type": "string" },
+          "commits": { "$ref": "#/definitions/strings" }
+        }
+      }
+    },
+    "issuePlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["repo", "issue"],
+      "properties": {
+        "repo": { "$ref": "#/definitions/repo" },
+        "issue": { "$ref": "#/definitions/issue" },
+        "candidates": { "$ref": "#/definitions/candidates" },
+        "search": { "$ref": "#/definitions/search" },
+        "previousComment": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["id", "digest"],
+          "properties": {
+            "id": { "$ref": "#/definitions/id" },
+            "digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+          }
+        }
+      }
+    },
+    "pr": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["number", "base", "title", "files", "issues"],
+      "properties": {
+        "number": { "$ref": "#/definitions/id" },
+        "title": { "type": "string", "minLength": 1 },
+        "base": { "type": "string", "minLength": 1 },
+        "files": { "$ref": "#/definitions/strings" },
+        "issues": { "$ref": "#/definitions/ids" },
+        "body": { "type": "string" },
+        "author": { "type": "string" },
+        "evidence": { "type": "object" },
+        "renames": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["from", "to"],
+            "additionalProperties": false,
+            "properties": { "from": { "type": "string" }, "to": { "type": "string" } }
+          }
+        }
+      }
+    },
+    "prPlan": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["pr"],
+      "properties": {
+        "pr": { "allOf": [{ "$ref": "#/definitions/pr" }, { "required": ["body"] }] },
+        "related": { "type": "array", "items": { "$ref": "#/definitions/pr" } },
+        "codeowners": { "type": "string" },
+        "contributions": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "required": ["author", "files"],
+            "additionalProperties": false,
+            "properties": { "author": { "type": "string" }, "files": { "$ref": "#/definitions/strings" } }
+          }
+        }
+      }
+    },
+    "testRun": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["runner", "data"],
+      "properties": {
+        "runner": { "enum": ["jest", "vitest", "rust"] },
+        "data": {},
+        "limit": { "type": "integer", "minimum": 1, "maximum": 20 },
+        "exitCode": { "type": "integer", "minimum": 0 }
+      },
+      "if": { "properties": { "runner": { "const": "rust" } } },
+      "then": { "properties": { "data": { "type": "string" } } },
+      "else": {
+        "properties": {
+          "data": {
+            "type": "object",
+            "required": [
+              "success",
+              "testResults",
+              "numTotalTests",
+              "numPassedTests",
+              "numFailedTests",
+              "numPendingTests",
+              "numTodoTests",
+              "numFailedTestSuites"
+            ]
+          }
+        }
+      }
+    },
+    "replay": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["cases"],
+      "properties": {
+        "cases": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["repo", "issue"],
+            "properties": {
+              "repo": { "$ref": "#/definitions/repo" },
+              "issue": { "$ref": "#/definitions/issue" },
+              "candidates": { "$ref": "#/definitions/candidates" },
+              "confirmedLabels": { "$ref": "#/definitions/strings" },
+              "confirmedRelated": { "$ref": "#/definitions/ids" },
+              "provenance": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["ruleVersion", "ruleOrder", "modelStatus"],
+                "properties": {
+                  "source": { "type": "string" },
+                  "ruleVersion": { "$ref": "#/definitions/id" },
+                  "ruleOrder": { "$ref": "#/definitions/ids" },
+                  "ranking": { "enum": ["rules", "model"] },
+                  "modelStatus": { "type": "string" },
+                  "search": { "$ref": "#/definitions/search" }
+                }
+              },
+              "aiOrder": { "description": "Untrusted recorded proposal. The scorer discards invalid permutations." }
+            }
+          }
+        }
+      }
+    }
+  }
+}
