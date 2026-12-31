@@ -23,6 +23,7 @@ import { SyncHook, SyncWaterfallHook } from 'tapable'
 
 import { normalizeAsyncSubPackageRules } from './asyncSubPackageConfig'
 import AsyncSubPackagePlugin, { guardSplitChunksCacheGroups } from './asyncSubPackagePlugin'
+import { getComponentName as getComponentNameFromSourceDir } from './componentName'
 import { validatePrerenderPages } from './prerender'
 import { assertSharedRuntimeRootAvailable, SHARED_ASYNC_ROOT } from './sharedRuntimeConstants'
 import SubPackageIndiePlugin, { subPackageIndieCustomWrapperRootsKey } from './subPackageIndiePlugin'
@@ -1373,10 +1374,7 @@ export abstract class BaseMiniPlugin<
       componentName = componentPath.replace(this.context, '').replace(/\\/g, '/').replace(path.extname(componentPath), '')
       componentName = componentName.replace(nodeModulesRegx, 'npm')
     } else {
-      componentName = componentPath.replace(this.options.sourceDir, '').replace(/\\/g, '/').replace(path.extname(componentPath), '')
-      if (this.options.isBuildPlugin) {
-        componentName = componentName.replace(/plugin\//, '')
-      }
+      componentName = getComponentNameFromSourceDir(componentPath, this.options.sourceDir, this.options.isBuildPlugin)
     }
 
     return componentName.replace(/^(\/|\\)/, '')
