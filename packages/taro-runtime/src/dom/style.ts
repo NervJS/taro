@@ -5,6 +5,57 @@ import { MutationObserver, MutationRecordType } from '../dom-external/mutation-o
 import { TaroElement } from './element'
 import { styleProperties } from './style_properties'
 
+// 不带引号的 url(，字母可能写成转义形式，例如 u\72l(；带引号的 url 由引号分支处理
+const CSS_URL_REG = /(?:\\?u|\\0{0,4}[57]5(?:\r\n|[ \t\n\f\r])?)(?:\\?r|\\0{0,4}[57]2(?:\r\n|[ \t\n\f\r])?)(?:\\?l|\\0{0,4}[46]c(?:\r\n|[ \t\n\f\r])?)\((?!\s*["'])|/gi
+
+// 返回结束符的位置；没有闭合时返回 start，让后面的声明仍能按分号拆分
+function findCssValueEnd (text: string, start: number, delimiter: string) {
+  // 未转义的换行会终止字符串，与浏览器一致
+  const stop = delimiter === ')' ? '(' : '\n\r\f'
+  for (let i = start + 1; i < text.length; i++) {
+    const char = text[i]
+    if (char === '\\') {
+      i += text.startsWith('\r\n', i + 1) ? 2 : 1
+    } else if (char === delimiter) {
+      return i
+    } else if (stop.includes(char)) {
+      break
+    }
+  }
+  return start
+}
+
+// 按分号拆分声明，注释、字符串、转义字符和 url(...) 中的分号除外。逐字符扫描，避免超长的值让正则栈溢出
+function splitCssDeclarations (text: string) {
+  const rules: string[] = []
+  let start = 0
+  for (let i = 0; i < text.length; i++) {
+    const char = text[i]
+    if (char === ';') {
+      rules.push(text.slice(start, i))
+      start = i + 1
+    } else if (char === '"' || char === "'") {
+      i = findCssValueEnd(text, i, char)
+    } else if (char === '/' && text[i + 1] === '*') {
+      const end = text.indexOf('*/', i + 2)
+      if (end === -1) break
+      i = end + 1
+    } else if (char === 'u' || char === 'U' || char === '\\') {
+      // image-url( 之类更长的函数名不是 url(
+      if (i > 0 && /[\w\x80-\uFFFF-]/.test(text[i - 1])) {
+        if (char === '\\') i++
+        continue
+      }
+      CSS_URL_REG.lastIndex = i
+      CSS_URL_REG.test(text)
+      if (CSS_URL_REG.lastIndex > i) i = findCssValueEnd(text, CSS_URL_REG.lastIndex - 1, ')')
+      else if (char === '\\') i++
+    }
+  }
+  rules.push(text.slice(start))
+  return rules
+}
+
 function recordCss (obj: Style) {
   MutationObserver.record({
     type: MutationRecordType.ATTRIBUTES,
@@ -118,38 +169,21 @@ export class Style {
   }
 
   public set cssText (str: string) {
+    const rules = splitCssDeclarations(str ?? '')
     this._pending = true
-    recordCss(this)
-
-    this._usedStyleProp.forEach(prop => {
-      this.removeProperty(prop)
-    })
-
-    if (str === '' || isUndefined(str) || isNull(str)) {
+    try {
+      recordCss(this)
+      this._usedStyleProp.forEach(prop => this.removeProperty(prop))
+      for (let i = 0; i < rules.length; i++) {
+        const rule = rules[i].trim()
+        if (!rule) continue
+        // 可能存在 'background: url(http:x/y/z)' 的情况
+        const [name, ...parts] = rule.split(':')
+        this.setProperty(name.trim(), parts.join(':').trim())
+      }
+    } finally {
       this._pending = false
-      enqueueUpdate(this)
-      return
     }
-
-    const rules = str.split(';')
-
-    for (let i = 0; i < rules.length; i++) {
-      const rule = rules[i].trim()
-      if (rule === '') {
-        continue
-      }
-
-      // 可能存在 'background: url(http:x/y/z)' 的情况
-      const [propName, ...valList] = rule.split(':')
-      const val = valList.join(':')
-
-      if (isUndefined(val)) {
-        continue
-      }
-      this.setProperty(propName.trim(), val.trim())
-    }
-
-    this._pending = false
     enqueueUpdate(this)
   }
 
