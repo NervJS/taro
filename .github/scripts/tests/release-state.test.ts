@@ -18,6 +18,41 @@ function registry (missing: string[] = [], status = 404) {
 }
 
 const tags = () => 'release-sha'
+const verification = { ...release, verify: true }
+
+test('only post-publish verification retries npm 404s and only for missing packages', async () => {
+  const available = registry()
+  const calls: string[] = []
+  const delays: number[] = []
+  const request = async (url: string) => {
+    calls.push(url)
+    if (url.includes('cli/') && delays.length === 0) return new Response(null, { status: 404 })
+    return available(url)
+  }
+  const wait = async (ms: number) => { delays.push(ms) }
+  await assert.rejects(checkRelease(release, tags, request, wait), /Missing: npm @tarojs\/cli/)
+  assert.deepEqual(delays, [])
+  calls.length = 0
+  assert.equal(await checkRelease(verification, tags, request, wait), 'complete')
+  assert.deepEqual(delays, [60_000])
+  assert.equal(calls.filter(url => url.includes('cli/')).length, 2)
+  assert.equal(calls.filter(url => !url.includes('cli/')).length, 3)
+})
+
+test('prerelease verification reports only packages still missing after the last retry', async () => {
+  let retries = 0
+  const wait = async () => { retries++ }
+  const request = (url: string) => registry(retries ? ['cli/'] : ['registry.npmjs.org'])(url)
+  await assert.rejects(checkRelease({ ...verification, stable: false }, tags, request, wait), /Missing: npm @tarojs\/cli\. Check/)
+  assert.equal(retries, 15)
+})
+
+test('verification does not wait on tag conflicts or other registry errors', async () => {
+  const unexpectedWait = async () => assert.fail('unexpected npm retry')
+  await assert.rejects(checkRelease(verification, () => 'other', registry(['cli/']), unexpectedWait), /points to other/)
+  await assert.rejects(checkRelease(verification, tags, registry(['cli/'], 503), unexpectedWait), /503/)
+  await assert.rejects(checkRelease(verification, tags, registry(['cli/', 'releases/tags']), unexpectedWait), /GitHub Release/)
+})
 
 test('only a completely new version may publish', async () => {
   const empty = registry(['registry.npmjs.org', 'releases/tags'])

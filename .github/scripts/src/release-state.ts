@@ -1,5 +1,6 @@
 import { execFileSync } from 'node:child_process'
 import { appendFileSync } from 'node:fs'
+import { setTimeout as delay } from 'node:timers/promises'
 import { pathToFileURL } from 'node:url'
 
 interface Release {
@@ -8,7 +9,11 @@ interface Release {
   commit: string
   packages: string[]
   stable: boolean
+  verify?: boolean
 }
+
+const npmRetryIntervalMs = 60_000
+const npmMaxRetries = 15
 
 function readTag (repo: string, tag: string): string {
   // An annotated tag has an extra peeled ref pointing to the commit.
@@ -38,8 +43,26 @@ function requestMetadata (url: string) {
   return fetch(url, { headers, signal: AbortSignal.timeout(30000) })
 }
 
+async function missingNpmPackages (packages: string[], version: string, request: typeof requestMetadata) {
+  const missing: string[] = []
+  const batchSize = 8
+  for (let index = 0; index < packages.length; index += batchSize) {
+    await Promise.all(packages.slice(index, index + batchSize).map(async name => {
+      const pkg = await metadata(`https://registry.npmjs.org/${name.replace('/', '%2f')}/${version}`, request)
+      if (pkg && pkg.version !== version) throw new Error(`Unexpected npm metadata for ${name}`)
+      if (!pkg) missing.push(name)
+    }))
+  }
+  return missing
+}
+
 /** Only an entirely absent version is safe to publish. Never repair partial releases by overwriting tags. */
-export async function checkRelease (release: Release, tagFor = readTag, request = requestMetadata) {
+export async function checkRelease (
+  release: Release,
+  tagFor = readTag,
+  request = requestMetadata,
+  wait: (ms: number) => Promise<void> = delay
+) {
   const { version, repository, commit, packages, stable } = release
   if (!packages.length) throw new Error('No publishable workspace packages found')
   const tag = 'v' + version
@@ -54,20 +77,22 @@ export async function checkRelease (release: Release, tagFor = readTag, request 
   if (!ohpm?.versions || typeof ohpm.versions !== 'object') throw new Error('Cannot read OHPM @taro-oh/library versions')
   state.set('OHPM @taro-oh/library', Object.hasOwn(ohpm.versions, version))
 
-  // Bound registry requests while checking every public package pnpm publish -r would publish.
-  const batchSize = 8
-  for (let index = 0; index < packages.length; index += batchSize) {
-    await Promise.all(packages.slice(index, index + batchSize).map(async name => {
-      const pkg = await metadata(`https://registry.npmjs.org/${name.replace('/', '%2f')}/${version}`, request)
-      if (pkg && pkg.version !== version) throw new Error(`Unexpected npm metadata for ${name}`)
-      state.set('npm ' + name, Boolean(pkg))
-    }))
-  }
   if (stable) {
     const notes = await metadata(`https://api.github.com/repos/${repository}/releases/tags/${tag}`, request)
     if (notes && notes.tag_name !== tag) throw new Error('Unexpected GitHub Release metadata')
     state.set('GitHub Release', Boolean(notes && !notes.draft && !notes.prerelease))
   }
+
+  // npm's publish-time scan can temporarily hide a successfully published version.
+  let pending = await missingNpmPackages(packages, version, request)
+  if (release.verify && target === commit && [...state.values()].every(Boolean)) {
+    for (let retry = 1; pending.length && retry <= npmMaxRetries; retry++) {
+      console.log(`Waiting for ${pending.length} npm package(s) to become visible (retry ${retry}/${npmMaxRetries})`)
+      await wait(npmRetryIntervalMs)
+      pending = await missingNpmPackages(pending, version, request)
+    }
+  }
+  for (const name of packages) state.set('npm ' + name, !pending.includes(name))
 
   const missing = [...state.keys()].filter(name => !state.get(name))
   if (missing.length === state.size) return 'new'
@@ -87,11 +112,13 @@ async function main () {
     execFileSync('pnpm', ['-r', 'list', '--depth', '-1', '--json'], { encoding: 'utf8' })
   )
   const packages = workspace.filter(pkg => !pkg.private && pkg.version === CURRENT_VERSION).map(pkg => pkg.name)
+  const verify = process.argv.includes('--verify')
   const status = await checkRelease({
-    repository: GITHUB_REPOSITORY, commit: GITHUB_SHA, version: CURRENT_VERSION, packages, stable: GITHUB_EVENT_NAME === 'pull_request'
+    repository: GITHUB_REPOSITORY, commit: GITHUB_SHA, version: CURRENT_VERSION,
+    packages, stable: GITHUB_EVENT_NAME === 'pull_request', verify
   })
   console.log(`Release v${CURRENT_VERSION}: ${status} (${packages.length} npm packages)`)
-  if (process.argv.includes('--verify') && status !== 'complete') throw new Error('No published version found')
+  if (verify && status !== 'complete') throw new Error('No published version found')
   appendFileSync(GITHUB_OUTPUT, `should_publish=${status === 'new'}\n`)
 }
 
