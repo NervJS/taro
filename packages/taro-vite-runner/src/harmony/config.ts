@@ -15,7 +15,7 @@ import { logger } from '../utils/logger'
 import { TARO_COMP_SUFFIX } from './entry'
 import { QUERY_IS_NATIVE_SCRIPT } from './ets'
 import { PAGE_SUFFIX } from './page'
-import { getMaxParallelFileOps } from './parallelFileOps'
+import { getBuildEntryCount, getMaxParallelFileOps } from './parallelFileOps'
 
 import type { RollupInjectOptions } from '@rollup/plugin-inject'
 import type { ViteHarmonyCompilerContext } from '@tarojs/taro/types/compile/viteCompilerContext'
@@ -293,7 +293,7 @@ export default function (viteCompilerContext: ViteHarmonyCompilerContext): Plugi
           // TODO doc needed: sourcemapType not supported
           sourcemap: taroConfig.enableSourceMap ?? taroConfig.isWatch ?? process.env.NODE_ENV !== 'production',
           rollupOptions: {
-            maxParallelFileOps: getMaxParallelFileOps(userConfig.build?.rollupOptions?.maxParallelFileOps, viteCompilerContext.pages?.length),
+            maxParallelFileOps: getMaxParallelFileOps(userConfig.build?.rollupOptions?.maxParallelFileOps, getBuildEntryCount(viteCompilerContext)),
             treeshake: !taroConfig.isWatch,
             external: HARMONY_SCOPES,
             makeAbsoluteExternalsRelative: 'ifRelativeSource',

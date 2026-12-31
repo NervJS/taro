@@ -6,7 +6,8 @@ import path from 'node:path'
 import { rollup } from 'rollup'
 import { expect, test } from 'vitest'
 
-import { getMaxParallelFileOps } from '../../src/harmony/parallelFileOps'
+import harmonyConfig from '../../src/harmony/config'
+import { getBuildEntryCount, getMaxParallelFileOps } from '../../src/harmony/parallelFileOps'
 
 test('respects explicitly configured file operation limits', () => {
   expect(getMaxParallelFileOps(20, 30)).toBe(20)
@@ -15,13 +16,69 @@ test('respects explicitly configured file operation limits', () => {
   expect(getMaxParallelFileOps(0, 30)).toBe(0)
 })
 
-test('scales the default limit with page count', () => {
+test('scales the default limit with entry count', () => {
   // 小项目取下限，避免 fd 受限环境 EMFILE
   expect(getMaxParallelFileOps(undefined, 8)).toBe(64)
-  // 页面数 + 余量，保证嵌套 load 不死锁
-  expect(getMaxParallelFileOps(undefined, 50)).toBe(74)
+  // 入口数 + 余量，保证嵌套 load 不死锁
+  expect(getMaxParallelFileOps(undefined, 64)).toBe(88)
   // 超大项目收敛到上限
   expect(getMaxParallelFileOps(undefined, 2000)).toBe(1024)
+})
+
+test('counts components as build entries in component build mode', () => {
+  const components = Array.from({ length: 64 }, (_, i) => ({ name: `comp-${i}` }))
+  const pages = Array.from({ length: 30 }, (_, i) => ({ name: `page-${i}` }))
+
+  // isBuildNativeComp 模式下 getPages() 返回空数组，入口来自 components
+  expect(getBuildEntryCount({ taroConfig: { isBuildNativeComp: true }, pages: [], components })).toBe(64)
+  expect(getBuildEntryCount({ taroConfig: { isBuildNativeComp: false }, pages, components: [] })).toBe(30)
+})
+
+function createFakeViteCompilerContext (options: { isBuildNativeComp?: boolean, pageCount?: number, componentCount?: number }) {
+  const { isBuildNativeComp = false, pageCount = 0, componentCount = 0 } = options
+  return {
+    cwd: '/tmp/app',
+    taroConfig: {
+      sourceRoot: 'src',
+      outputRoot: 'dist',
+      isWatch: false,
+      isBuildNativeComp,
+      fileType: { script: '.ets' },
+      entry: { app: ['src/app.ts'] },
+      designWidth: 750,
+      framework: 'react',
+      postcss: { pxtransform: { config: {} } },
+    },
+    app: { config: { appId: 'test' } },
+    pages: Array.from({ length: pageCount }, (_, i) => ({ name: `page-${i}`, scriptPath: `/tmp/app/src/page-${i}.ts` })),
+    components: Array.from({ length: componentCount }, (_, i) => ({ name: `comp-${i}`, scriptPath: `/tmp/app/src/comp-${i}.ts` })),
+    nativeComponents: new Map(),
+    loaderMeta: {},
+    getScriptPath: (name: string) => name,
+    getTargetFilePath: (name: string, ext: string) => name + ext,
+  }
+}
+
+async function resolveHarmonyMaxParallelFileOps (context: ReturnType<typeof createFakeViteCompilerContext>, userConfig = {}) {
+  const plugin = harmonyConfig(context as never)
+  const resolved = await (Array.isArray(plugin) ? plugin[0] : plugin).config(userConfig as never) as {
+    build: { rollupOptions: { maxParallelFileOps: number } }
+  }
+  return resolved.build.rollupOptions.maxParallelFileOps
+}
+
+test('wires the computed limit into the harmony build config', async () => {
+  // 组件构建：64 个组件入口需要 88 个槽位（64 + 24），固定 64 会死锁
+  await expect(resolveHarmonyMaxParallelFileOps(createFakeViteCompilerContext({ isBuildNativeComp: true, componentCount: 64 }))).resolves.toBe(88)
+  // 页面构建：按页面数计算
+  await expect(resolveHarmonyMaxParallelFileOps(createFakeViteCompilerContext({ isBuildNativeComp: false, pageCount: 50 }))).resolves.toBe(74)
+  // 用户显式配置不被覆盖
+  await expect(
+    resolveHarmonyMaxParallelFileOps(
+      createFakeViteCompilerContext({ isBuildNativeComp: true, componentCount: 64 }),
+      { build: { rollupOptions: { maxParallelFileOps: 64 } } }
+    )
+  ).resolves.toBe(64)
 })
 
 test('supports nested load hooks for large page graphs', async () => {
@@ -46,6 +103,39 @@ test('supports nested load hooks for large page graphs', async () => {
           }
 
           if (/^page-\d+$/.test(id)) {
+            await this.load({ id: `${id}-dependency` })
+            return 'export default 1'
+          }
+
+          if (id.endsWith('-dependency')) {
+            return 'export default 1'
+          }
+        },
+      },
+    ],
+  })
+
+  try {
+    await expect(bundle.generate({ format: 'es' })).resolves.toBeDefined()
+  } finally {
+    await bundle.close()
+  }
+})
+
+test('supports nested load hooks across many component entries', async () => {
+  // 组件构建模式的结构：每个入口模块的 load 内嵌套 this.load()（collectedDeps）
+  const entryCount = 64
+  const bundle = await rollup({
+    input: Array.from({ length: entryCount }, (_, index) => `entry-${index}`),
+    maxParallelFileOps: getMaxParallelFileOps(undefined, entryCount),
+    plugins: [
+      {
+        name: 'nested-load-repro',
+        resolveId (source) {
+          return source
+        },
+        async load (id) {
+          if (/^entry-\d+$/.test(id)) {
             await this.load({ id: `${id}-dependency` })
             return 'export default 1'
           }
@@ -102,7 +192,12 @@ const total = Number(process.argv[4])
   process.exit(1)
 })
 `)
-    const result = spawnSync('sh', ['-c', `ulimit -n 256 && node ${JSON.stringify(script)} ${getMaxParallelFileOps(undefined, 8)} ${JSON.stringify(dir)} ${fileCount}`], { encoding: 'utf8' })
+    // 通过位置参数传路径，避免 shell 展开路径中的特殊字符
+    const result = spawnSync('sh', [
+      '-c', 'ulimit -n 256 && exec "$@"', 'sh',
+      process.execPath, script,
+      String(getMaxParallelFileOps(undefined, 8)), dir, String(fileCount),
+    ], { encoding: 'utf8' })
     expect(result.status, result.stderr).toBe(0)
   } finally {
     fs.rmSync(dir, { recursive: true, force: true })
