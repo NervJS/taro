@@ -21,6 +21,10 @@ describe('getComponentName', () => {
     ).toBe('product/pages/components/menulistview/ascf/index')
   })
 
+  it.each(['comp', 'base', 'custom-wrapper', 'sub-package/base'])('保留内部相对输出名 %s', outputName => {
+    expect(getComponentName(outputName, '/project/src')).toBe(outputName)
+  })
+
   it('在 buildPlugin 模式下移除 plugin 目录', () => {
     expect(
       getComponentName(
