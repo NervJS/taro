@@ -293,7 +293,10 @@ export default function (viteCompilerContext: ViteHarmonyCompilerContext): Plugi
           // TODO doc needed: sourcemapType not supported
           sourcemap: taroConfig.enableSourceMap ?? taroConfig.isWatch ?? process.env.NODE_ENV !== 'production',
           rollupOptions: {
-            maxParallelFileOps: getMaxParallelFileOps(userConfig.build?.rollupOptions?.maxParallelFileOps, getBuildEntryCount(viteCompilerContext)),
+            maxParallelFileOps: getMaxParallelFileOps(
+              userConfig.build?.rollupOptions?.maxParallelFileOps ?? userConfig.build?.rollupOptions?.maxParallelFileReads,
+              getBuildEntryCount(viteCompilerContext)
+            ),
             treeshake: !taroConfig.isWatch,
             external: HARMONY_SCOPES,
             makeAbsoluteExternalsRelative: 'ifRelativeSource',

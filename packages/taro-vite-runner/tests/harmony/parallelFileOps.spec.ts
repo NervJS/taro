@@ -17,9 +17,8 @@ test('respects explicitly configured file operation limits', () => {
 })
 
 test('scales the default limit with entry count', () => {
-  // 小项目取下限，避免 fd 受限环境 EMFILE
-  expect(getMaxParallelFileOps(undefined, 8)).toBe(64)
-  // 入口数 + 余量，保证嵌套 load 不死锁
+  // 入口数 + 余量，保证嵌套 load 不死锁，同时给进程自身留出文件描述符
+  expect(getMaxParallelFileOps(undefined, 8)).toBe(32)
   expect(getMaxParallelFileOps(undefined, 64)).toBe(88)
   // 超大项目收敛到上限
   expect(getMaxParallelFileOps(undefined, 2000)).toBe(1024)
@@ -27,15 +26,23 @@ test('scales the default limit with entry count', () => {
 
 test('counts components as build entries in component build mode', () => {
   const components = Array.from({ length: 64 }, (_, i) => ({ name: `comp-${i}` }))
-  const pages = Array.from({ length: 30 }, (_, i) => ({ name: `page-${i}` }))
+  const pages = Array.from({ length: 30 }, (_, i) => ({ name: `page-${i}`, isNative: false }))
 
   // isBuildNativeComp 模式下 getPages() 返回空数组，入口来自 components
   expect(getBuildEntryCount({ taroConfig: { isBuildNativeComp: true }, pages: [], components })).toBe(64)
   expect(getBuildEntryCount({ taroConfig: { isBuildNativeComp: false }, pages, components: [] })).toBe(30)
 })
 
-function createFakeViteCompilerContext (options: { isBuildNativeComp?: boolean, pageCount?: number, componentCount?: number }) {
-  const { isBuildNativeComp = false, pageCount = 0, componentCount = 0 } = options
+test('excludes native pages that never nest load hooks', () => {
+  const pages = [
+    ...Array.from({ length: 8 }, (_, i) => ({ name: `page-${i}`, isNative: false })),
+    ...Array.from({ length: 250 }, (_, i) => ({ name: `ets-${i}`, isNative: true })),
+  ]
+  expect(getBuildEntryCount({ taroConfig: {}, pages, components: [] })).toBe(8)
+})
+
+function createFakeViteCompilerContext (options: { isBuildNativeComp?: boolean, pageCount?: number, nativePageCount?: number, componentCount?: number }) {
+  const { isBuildNativeComp = false, pageCount = 0, nativePageCount = 0, componentCount = 0 } = options
   return {
     cwd: '/tmp/app',
     taroConfig: {
@@ -50,7 +57,10 @@ function createFakeViteCompilerContext (options: { isBuildNativeComp?: boolean, 
       postcss: { pxtransform: { config: {} } },
     },
     app: { config: { appId: 'test' } },
-    pages: Array.from({ length: pageCount }, (_, i) => ({ name: `page-${i}`, scriptPath: `/tmp/app/src/page-${i}.ts` })),
+    pages: [
+      ...Array.from({ length: pageCount }, (_, i) => ({ name: `page-${i}`, scriptPath: `/tmp/app/src/page-${i}.ts`, isNative: false })),
+      ...Array.from({ length: nativePageCount }, (_, i) => ({ name: `ets-${i}`, scriptPath: `/tmp/app/src/ets-${i}.ets`, isNative: true })),
+    ],
     components: Array.from({ length: componentCount }, (_, i) => ({ name: `comp-${i}`, scriptPath: `/tmp/app/src/comp-${i}.ts` })),
     nativeComponents: new Map(),
     loaderMeta: {},
@@ -71,7 +81,9 @@ test('wires the computed limit into the harmony build config', async () => {
   // 组件构建：64 个组件入口需要 88 个槽位（64 + 24），固定 64 会死锁
   await expect(resolveHarmonyMaxParallelFileOps(createFakeViteCompilerContext({ isBuildNativeComp: true, componentCount: 64 }))).resolves.toBe(88)
   // 页面构建：按页面数计算
-  await expect(resolveHarmonyMaxParallelFileOps(createFakeViteCompilerContext({ isBuildNativeComp: false, pageCount: 50 }))).resolves.toBe(74)
+  await expect(resolveHarmonyMaxParallelFileOps(createFakeViteCompilerContext({ pageCount: 50 }))).resolves.toBe(74)
+  // 原生 ETS 页面不计入：8 个普通页面 + 250 个原生页面 → 32
+  await expect(resolveHarmonyMaxParallelFileOps(createFakeViteCompilerContext({ pageCount: 8, nativePageCount: 250 }))).resolves.toBe(32)
   // 用户显式配置不被覆盖
   await expect(
     resolveHarmonyMaxParallelFileOps(
@@ -79,6 +91,20 @@ test('wires the computed limit into the harmony build config', async () => {
       { build: { rollupOptions: { maxParallelFileOps: 64 } } }
     )
   ).resolves.toBe(64)
+  // 兼容 Rollup 3 弃用别名 maxParallelFileReads（仅配置旧字段时生效）
+  await expect(
+    resolveHarmonyMaxParallelFileOps(
+      createFakeViteCompilerContext({ pageCount: 8 }),
+      { build: { rollupOptions: { maxParallelFileReads: 20 } } }
+    )
+  ).resolves.toBe(20)
+  // 新旧字段同时配置时以 maxParallelFileOps 为准
+  await expect(
+    resolveHarmonyMaxParallelFileOps(
+      createFakeViteCompilerContext({ pageCount: 8 }),
+      { build: { rollupOptions: { maxParallelFileOps: 33, maxParallelFileReads: 20 } } }
+    )
+  ).resolves.toBe(33)
 })
 
 test('supports nested load hooks for large page graphs', async () => {
