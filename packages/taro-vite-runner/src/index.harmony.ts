@@ -2,6 +2,7 @@ import { isString } from '@tarojs/shared'
 import { type UserConfig, build } from 'vite'
 
 import harmonyPreset from './harmony'
+import { defaultMaxParallelFileOpsPlugin } from './harmony/parallelFileOps'
 import { convertCopyOptions } from './utils'
 import { TaroCompilerContext } from './utils/compiler/harmony'
 import { componentConfig } from './utils/component'
@@ -39,5 +40,10 @@ export default async function (appPath: string, rawTaroConfig: ViteHarmonyBuildC
     },
     viteCompilerContext
   )
+
+  // Note: 默认并发填充插件必须最后追加（配合 enforce: 'post'），保证其 options hook 在
+  // 所有用户插件之后执行，避免默认值覆盖用户插件的显式并发配置
+  ;(commonConfig.plugins ??= []).push(defaultMaxParallelFileOpsPlugin(viteCompilerContext))
+
   await build(commonConfig)
 }

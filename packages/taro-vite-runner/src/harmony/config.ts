@@ -15,7 +15,6 @@ import { logger } from '../utils/logger'
 import { TARO_COMP_SUFFIX } from './entry'
 import { QUERY_IS_NATIVE_SCRIPT } from './ets'
 import { PAGE_SUFFIX } from './page'
-import { getBuildEntryCount, getMaxParallelFileOps } from './parallelFileOps'
 
 import type { RollupInjectOptions } from '@rollup/plugin-inject'
 import type { ViteHarmonyCompilerContext } from '@tarojs/taro/types/compile/viteCompilerContext'
@@ -182,11 +181,6 @@ export default function (viteCompilerContext: ViteHarmonyCompilerContext): Plugi
         // Note: 移除冗余的 babel 插件，改用 runner 提供的版本
         const idx = opt.plugins.findIndex(e => e && (e as Plugin).name === 'vite:react-babel')
         if (idx >= 0) opt.plugins.splice(idx, 1)
-      }
-      // Note: 在 Vite 配置合并完成后（Rollup options 阶段）填充默认并发，避免提前写入
-      // maxParallelFileOps 导致后续插件对旧字段 maxParallelFileReads 的配置失效
-      if (opt.maxParallelFileOps === undefined && opt.maxParallelFileReads === undefined) {
-        opt.maxParallelFileOps = getMaxParallelFileOps(undefined, getBuildEntryCount(viteCompilerContext))
       }
     },
     config: async () => {

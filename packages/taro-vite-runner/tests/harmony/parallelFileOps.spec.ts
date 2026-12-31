@@ -7,7 +7,7 @@ import { rollup } from 'rollup'
 import { expect, test } from 'vitest'
 
 import harmonyConfig from '../../src/harmony/config'
-import { getBuildEntryCount, getMaxParallelFileOps } from '../../src/harmony/parallelFileOps'
+import { defaultMaxParallelFileOpsPlugin, getBuildEntryCount, getMaxParallelFileOps } from '../../src/harmony/parallelFileOps'
 
 interface RollupLimitOptions {
   maxParallelFileOps?: number
@@ -75,34 +75,40 @@ function createFakeViteCompilerContext (options: { isBuildNativeComp?: boolean, 
   }
 }
 
-function runHarmonyOptionsHook (context: ReturnType<typeof createFakeViteCompilerContext>, options: RollupLimitOptions): RollupLimitOptions {
-  const plugin = harmonyConfig(context as never)
-  const hook = (Array.isArray(plugin) ? plugin[0] : plugin).options as (opt: RollupLimitOptions) => void
-  hook(options)
+function runDefaultLimitHook (context: ReturnType<typeof createFakeViteCompilerContext>, options: RollupLimitOptions): RollupLimitOptions {
+  defaultMaxParallelFileOpsPlugin(context).options(options)
   return options
 }
 
 test('wires the default limit through the harmony options hook', () => {
   // 组件构建：64 个组件入口需要 88 个槽位（64 + 24）
-  expect(runHarmonyOptionsHook(createFakeViteCompilerContext({ isBuildNativeComp: true, componentCount: 64 }), { plugins: [] }).maxParallelFileOps).toBe(88)
+  expect(runDefaultLimitHook(createFakeViteCompilerContext({ isBuildNativeComp: true, componentCount: 64 }), { plugins: [] }).maxParallelFileOps).toBe(88)
   // 页面构建：按嵌套加载入口数计算
-  expect(runHarmonyOptionsHook(createFakeViteCompilerContext({ pageCount: 50 }), { plugins: [] }).maxParallelFileOps).toBe(74)
+  expect(runDefaultLimitHook(createFakeViteCompilerContext({ pageCount: 50 }), { plugins: [] }).maxParallelFileOps).toBe(74)
   // 原生 ETS 页面不计入：8 个普通页面 + 250 个原生页面 → 32
-  expect(runHarmonyOptionsHook(createFakeViteCompilerContext({ pageCount: 8, nativePageCount: 250 }), { plugins: [] }).maxParallelFileOps).toBe(32)
+  expect(runDefaultLimitHook(createFakeViteCompilerContext({ pageCount: 8, nativePageCount: 250 }), { plugins: [] }).maxParallelFileOps).toBe(32)
 })
 
 test('leaves explicitly configured limits to rollup', () => {
   // 已配置 maxParallelFileOps：不覆盖
-  const explicit = runHarmonyOptionsHook(createFakeViteCompilerContext({ pageCount: 8 }), { maxParallelFileOps: 64, plugins: [] })
+  const explicit = runDefaultLimitHook(createFakeViteCompilerContext({ pageCount: 8 }), { maxParallelFileOps: 64, plugins: [] })
   expect(explicit.maxParallelFileOps).toBe(64)
   // 仅配置旧字段 maxParallelFileReads：不写入新字段，优先级交给 Rollup
-  const legacy = runHarmonyOptionsHook(createFakeViteCompilerContext({ pageCount: 8 }), { maxParallelFileReads: 20, plugins: [] })
+  const legacy = runDefaultLimitHook(createFakeViteCompilerContext({ pageCount: 8 }), { maxParallelFileReads: 20, plugins: [] })
   expect(legacy.maxParallelFileOps).toBeUndefined()
   expect(legacy.maxParallelFileReads).toBe(20)
   // 新旧字段并存：保持原样
-  const both = runHarmonyOptionsHook(createFakeViteCompilerContext({ pageCount: 8 }), { maxParallelFileOps: 33, maxParallelFileReads: 20, plugins: [] })
+  const both = runDefaultLimitHook(createFakeViteCompilerContext({ pageCount: 8 }), { maxParallelFileOps: 33, maxParallelFileReads: 20, plugins: [] })
   expect(both.maxParallelFileOps).toBe(33)
   expect(both.maxParallelFileReads).toBe(20)
+})
+
+test('does not pre-fill the limit in the harmony config plugin', () => {
+  // harmony config 插件的 options hook 先于用户插件执行，不得在此写入默认并发
+  const plugin = harmonyConfig(createFakeViteCompilerContext({ pageCount: 8 }) as never)
+  const options: RollupLimitOptions = { plugins: [] }
+  ;(Array.isArray(plugin) ? plugin[0] : plugin).options!(options)
+  expect(options.maxParallelFileOps).toBeUndefined()
 })
 
 test('keeps later plugin legacy-field overrides effective', async () => {
@@ -125,14 +131,7 @@ test('keeps later plugin legacy-field overrides effective', async () => {
           opt.maxParallelFileReads = 64
         },
       },
-      {
-        name: 'harmony-default-limit',
-        options (opt) {
-          if (opt.maxParallelFileOps === undefined && opt.maxParallelFileReads === undefined) {
-            opt.maxParallelFileOps = getMaxParallelFileOps(undefined, pageCount)
-          }
-        },
-      },
+      defaultMaxParallelFileOpsPlugin(createFakeViteCompilerContext({ pageCount })),
       {
         name: 'capture-and-nested-load',
         buildStart (options) {

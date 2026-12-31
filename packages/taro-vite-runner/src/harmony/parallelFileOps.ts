@@ -25,3 +25,22 @@ export function getBuildEntryCount (viteCompilerContext: {
 
   return viteCompilerContext.pages?.filter(page => !page.isNative).length ?? 0
 }
+
+// 默认并发必须在所有用户插件的 options hook 之后填充：先写入 maxParallelFileOps 会让 Rollup
+// 忽略后续插件对旧字段 maxParallelFileReads 的配置。因此该插件以 enforce: 'post' 注册，
+// 并由 index.harmony.ts 追加到插件数组末尾，仅在两个字段均未配置时生效。
+export function defaultMaxParallelFileOpsPlugin (viteCompilerContext: Parameters<typeof getBuildEntryCount>[0]): {
+  name: string
+  enforce: 'post'
+  options (opt: { maxParallelFileOps?: number, maxParallelFileReads?: number }): void
+} {
+  return {
+    name: 'taro:vite-harmony-default-max-parallel-file-ops',
+    enforce: 'post',
+    options (opt) {
+      if (opt.maxParallelFileOps === undefined && opt.maxParallelFileReads === undefined) {
+        opt.maxParallelFileOps = getMaxParallelFileOps(undefined, getBuildEntryCount(viteCompilerContext))
+      }
+    },
+  }
+}
