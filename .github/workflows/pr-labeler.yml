@@ -1,7 +1,8 @@
 name: PR Labeler
 on:
-  pull_request_target:
-    types: [opened, synchronize, reopened]
+  workflow_run:
+    workflows: [PR metadata and SBOM]
+    types: [requested]
 
 permissions:
   contents: read
@@ -9,8 +10,32 @@ permissions:
 
 jobs:
   label:
+    if: github.event.workflow_run.event == 'pull_request'
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/labeler@v5
+      # Fork runs can have an empty pull_requests array. Resolve the live PR using
+      # GitHub metadata only, without checking out code or reading PR artifacts.
+      - name: Find open pull requests for this revision
+        id: lookup
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER: ${{ github.event.workflow_run.head_repository.owner.login }}
+          HEAD_BRANCH: ${{ github.event.workflow_run.head_branch }}
+          HEAD_REPO_ID: ${{ github.event.workflow_run.head_repository.id }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          numbers=$(gh api --method GET "repos/$GITHUB_REPOSITORY/pulls" --paginate \
+            -f state=open -f "head=$OWNER:$HEAD_BRANCH" |
+            jq -r --arg id "$HEAD_REPO_ID" --arg sha "$HEAD_SHA" \
+              '.[] | select((.head.repo.id | tostring) == $id and .head.sha == $sha) | .number')
+          {
+            echo 'numbers<<EOF'
+            echo "$numbers"
+            echo 'EOF'
+          } >> "$GITHUB_OUTPUT"
+
+      - uses: actions/labeler@8558fd74291d67161a8a78ce36a881fa63b766a9 # v5
+        if: steps.lookup.outputs.numbers != ''
         with:
-          repo-token: ${{ secrets.GITHUB_TOKEN }}
+          pr-number: ${{ steps.lookup.outputs.numbers }}
