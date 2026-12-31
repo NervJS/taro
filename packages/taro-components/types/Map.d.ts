@@ -1,5 +1,5 @@
 import { ComponentType } from 'react'
-import { StandardProps, CommonEventFunction } from './common'
+import { StandardProps, CommonEvent, CommonEventFunction } from './common'
 interface MapProps extends StandardProps {
   /** 中心经度
    * @supported weapp, alipay, swan, tt, qq, jd, ascf
@@ -217,7 +217,9 @@ interface MapProps extends StandardProps {
   /** 视野发生变化时触发
    * @supported weapp, alipay, swan, tt, qq, jd, ascf
    */
-  onRegionChange?: CommonEventFunction<MapProps.onRegionEventDetail<'begin'> | MapProps.onRegionEventDetail<'end'>>
+  onRegionChange?: (event: Omit<CommonEvent, 'detail'> & (
+    MapProps.onRegionEventDetail<'begin'> | MapProps.onRegionEventDetail<'end'>
+  )) => void
   /** 点击地图poi点时触发，e.detail = {name, longitude, latitude}
    * @supported weapp, swan, qq
    */
