@@ -158,7 +158,10 @@ test('split and formatted answer keys report the value line and exclude both arm
 
 test('compound answer fields exclude contaminated pairs without matching unrelated words', () => {
   const { pairs, review } = fixture()
-  const keys = ['correct_answer', 'root_cause', 'correctAnswer', 'rootCause', 'expectedAnswer', 'correctCause']
+  const keys = [
+    'correct_answer', 'root_cause', 'correctAnswer', 'rootCause', 'expectedAnswer', 'correctCause',
+    'correctanswer', 'rootcause', 'CORRECTANSWER', 'ROOTCAUSE'
+  ]
   for (const [i, pair] of pairs.entries()) {
     const { cause } = pair.baseline.answer
     const key = keys[i % keys.length]

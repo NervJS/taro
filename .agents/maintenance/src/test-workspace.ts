@@ -224,7 +224,7 @@ function callBindings (file: string, code: string, entry?: { member?: string }) 
     if (entry && ts.isFunctionLike(node) &&
       !(node.parent && ts.isCallExpression(node.parent) &&
         (node.parent.expression === node || node.parent.arguments.some(arg => arg === node)))) return
-    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression)) {
+    if ((ts.isCallExpression(node) || ts.isNewExpression(node)) && ts.isIdentifier(node.expression)) {
       const binding = checker.getSymbolAtLocation(node.expression)?.declarations?.[0]
       if (binding && (ts.isImportSpecifier(binding) || ts.isImportClause(binding) || ts.isNamespaceImport(binding))) {
         bindings.push(binding)

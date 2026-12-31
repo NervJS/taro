@@ -453,6 +453,22 @@ test('comments and shadowed imports cannot displace a real package-root caller',
   assert.deepEqual([...links.keys()], [direct])
 })
 
+test('package-root ranking counts constructors bound to direct and aliased imports', () => {
+  for (const alias of ['', ' as Params']) {
+    const imported = 'import { URLSearchParams' + alias + " } from '@scope/core'"
+    const name = alias ? 'Params' : 'URLSearchParams'
+    const construct = 'new ' + name + '("n=2")'
+    const links = fixture({
+      'packages/core/src/index.ts': "export { URLSearchParams } from './build/compiler'",
+      [direct]: imported + '\n' + construct,
+      [indirect]: imported + '\n/*\n' + construct + '\n' + construct + '\n*/',
+      [control]: imported + '\nfunction shadow (' + name + ') { ' + construct + '; ' + construct + ' }'
+    })
+    assert.deepEqual([...links.keys()], [direct])
+    assert.equal(links.get(direct)?.reason, 'workspace-call')
+  }
+})
+
 test('a helper called only outside the exported function does not establish delegation', () => {
   const links = fixture({
     'packages/core/src/index.ts': [
