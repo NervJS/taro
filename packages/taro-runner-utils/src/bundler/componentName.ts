@@ -61,6 +61,28 @@ export function getComponentName (componentPath: string, sourceDir: string, isBu
   return componentName
 }
 
+export function isPathInsideOf (dir: string, target: string): boolean {
+  return resolveInsideOf(dir, target) != null
+}
+
+// 按输出名计算产物文件之间的相对引用路径（wxml <import src>）。
+// 产物布局由输出名决定，按输出名计算不受源码路径/符号链接影响。
+export function getRelativeOutputPath (fromName: string, toFile: string): string {
+  const fromDirs = fromName.split('/').filter(Boolean)
+  fromDirs.pop()
+  const toSegs = toFile.split('/').filter(Boolean)
+  const toFileName = toSegs.pop() as string
+
+  let common = 0
+  while (common < fromDirs.length && common < toSegs.length && fromDirs[common] === toSegs[common]) {
+    common++
+  }
+
+  const ups = fromDirs.length - common
+  const rel = `${'../'.repeat(ups)}${toSegs.slice(common).concat(toFileName).join('/')}`
+  return ups === 0 ? `./${rel}` : rel
+}
+
 export function getNpmComponentName (componentPath: string, context: string): string {
   let name = resolveInsideOf(context, componentPath)
   if (name == null) {

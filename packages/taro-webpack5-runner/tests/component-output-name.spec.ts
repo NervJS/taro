@@ -4,7 +4,7 @@ import path from 'node:path'
 
 import { describe, expect, it } from 'vitest'
 
-import { getComponentName, getNpmComponentName } from '../../taro-runner-utils/src/bundler/componentName'
+import { getComponentName, getNpmComponentName, getRelativeOutputPath, isPathInsideOf } from '../../taro-runner-utils/src/bundler/componentName'
 
 describe('getComponentName', () => {
   it('生成相对于 sourceDir 的组件路径并移除扩展名', () => {
@@ -96,5 +96,73 @@ describe('getNpmComponentName', () => {
     ['不同盘符', 'E:\\other\\node_modules\\foo\\bar.js', 'D:\\project'],
   ])('不在 context 内时去掉盘符/根前缀：%s', (_name, componentPath, context) => {
     expect(getNpmComponentName(componentPath, context)).toBe('other/npm/foo/bar')
+  })
+})
+
+describe('isPathInsideOf', () => {
+  it.each([
+    ['源码目录内的文件', '/project/src', '/project/src/pages/index.js', true],
+    ['同前缀相邻目录不算在内', '/project/src', '/project/src-shared/Card.js', false],
+    ['同前缀相邻目录（src-other）', '/project/src', '/project/src-other/x.js', false],
+    ['Windows 盘符大小写差异', 'D:\\project\\src', 'd:\\project\\src\\pages\\a.js', true],
+    ['Windows 同前缀相邻目录', 'D:\\project\\src', 'D:\\project\\src-shared\\Card.js', false],
+    ['不同盘符', 'D:\\project\\src', 'E:\\project\\src\\a.js', false],
+    ['目录外的普通依赖', '/project/src', '/other/lib.js', false],
+  ])('%s', (_name, dir, target, expected) => {
+    expect(isPathInsideOf(dir, target)).toBe(expected)
+  })
+
+  it('符号链接项目根不误判为越界', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-inside-of-'))
+    try {
+      const realRoot = path.join(tmp, 'real')
+      const realSrc = path.join(realRoot, 'src')
+      fs.mkdirSync(realSrc, { recursive: true })
+      const realComp = path.join(realSrc, 'foo.tsx')
+      fs.writeFileSync(realComp, '')
+      const linkRoot = path.join(tmp, 'link')
+      fs.symlinkSync(realRoot, linkRoot, 'dir')
+
+      expect(isPathInsideOf(path.join(linkRoot, 'src'), realComp)).toBe(true)
+      expect(isPathInsideOf(realSrc, path.join(linkRoot, 'src', 'foo.tsx'))).toBe(true)
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
+  })
+})
+
+describe('getRelativeOutputPath', () => {
+  it.each([
+    ['根级组件引用根级 base', 'foo', 'base.wxml', './base.wxml'],
+    ['一级目录组件', 'components/foo', 'base.wxml', '../base.wxml'],
+    ['多级目录组件', 'components/share/index', 'base.wxml', '../../base.wxml'],
+    ['页面引用根级 base', 'pages/index/index', 'base.wxml', '../../base.wxml'],
+    ['页面引用根级 comp', 'pages/index/index', 'comp', '../../comp'],
+    ['独立分包页面引用分包内 base', 'sub1/pages/foo/foo', 'sub1/base.wxml', '../../base.wxml'],
+    ['同目录引用分包内 base', 'pages/sub1/index', 'pages/sub1/base.wxml', './base.wxml'],
+    ['同目录引用分包内 comp', 'pages/sub1/index', 'pages/sub1/comp', './comp'],
+    ['跨目录引用', 'shared/foo', 'sub1/base.wxml', '../sub1/base.wxml'],
+  ])('%s', (_name, fromName, toFile, expected) => {
+    expect(getRelativeOutputPath(fromName, toFile)).toBe(expected)
+  })
+
+  it('符号链接下产物名与模板引用保持一致', () => {
+    const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'taro-output-name-'))
+    try {
+      const realRoot = path.join(tmp, 'real')
+      const realSrc = path.join(realRoot, 'src')
+      const realComp = path.join(realSrc, 'components', 'foo.tsx')
+      fs.mkdirSync(path.dirname(realComp), { recursive: true })
+      fs.writeFileSync(realComp, '')
+      const linkRoot = path.join(tmp, 'link')
+      fs.symlinkSync(realRoot, linkRoot, 'dir')
+
+      // 产物名与模板引用必须出自同一输出名，否则 <import src> 会指到产物目录之外
+      const name = getComponentName(realComp, path.join(linkRoot, 'src'))
+      expect(name).toBe('components/foo')
+      expect(getRelativeOutputPath(name, 'base.wxml')).toBe('../base.wxml')
+    } finally {
+      fs.rmSync(tmp, { recursive: true, force: true })
+    }
   })
 })
