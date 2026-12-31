@@ -1,9 +1,17 @@
-const DEFAULT_MAX_PARALLEL_FILE_OPS = 1000
+// 默认并发下限：嵌套 load 死锁的临界点是「入口 + 全部页面」占满槽位，页面数较小时取该值即可，
+// 同时保证 fd 受限环境（如 ulimit -n 256）下批量文件打开不会耗尽文件描述符。
+const MIN_MAX_PARALLEL_FILE_OPS = 64
 
-export function getMaxParallelFileOps (configured?: number): number {
-  if (typeof configured !== 'number') {
-    return DEFAULT_MAX_PARALLEL_FILE_OPS
+// 默认并发上限：控制 fd 压力；超大页面规模的项目需要更高并发才能避免死锁，可显式配置。
+const MAX_MAX_PARALLEL_FILE_OPS = 1024
+
+// 嵌套依赖加载的余量：entry 与全部页面等待时仍需空闲槽位让 collectedDeps 的 this.load() 流动。
+const NESTED_LOAD_SLACK = 24
+
+export function getMaxParallelFileOps (configured?: number, pageCount?: number): number {
+  if (typeof configured === 'number') {
+    return configured
   }
 
-  return configured <= 0 ? configured : Math.max(configured, DEFAULT_MAX_PARALLEL_FILE_OPS)
+  return Math.min(MAX_MAX_PARALLEL_FILE_OPS, Math.max(MIN_MAX_PARALLEL_FILE_OPS, (pageCount ?? 0) + NESTED_LOAD_SLACK))
 }
