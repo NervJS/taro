@@ -203,6 +203,7 @@ jobs:
       - name: Verify engines.node consistency (D01/D02)
         run: node scripts/check-node-engines.js --mode=check --expected "^20.19.0 || >=22.13.0"
       - name: Lint
+        if: ${{ matrix.host == 'ubuntu-latest' && matrix.node-version == '24.x' }}
         run: pnpm lint
       - name: Download artifact bindings-${{ matrix.target }}
         uses: actions/download-artifact@v6
