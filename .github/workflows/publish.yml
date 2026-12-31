@@ -17,83 +17,87 @@ on:
 
 jobs:
   need-publish:
+    if: github.event_name == 'push' || github.event.pull_request.merged == true
     permissions:
-      actions: write # to cancel running workflow (andymckay/cancel-action)
+      contents: read
     name: Need Publish
     runs-on: ubuntu-latest
     outputs:
-      ABORT: ${{ env.ABORT }}
-    env:
-      ABORT: false
-      COMMIT_MESSAGE: ''
+      should_publish: ${{ steps.check.outputs.should_publish }}
+      version: ${{ steps.check.outputs.version }}
     steps:
       # Setup
       - name: Checkout
         uses: actions/checkout@v5
 
-      # Log meta
-      - name: GITHUB CONTEXT
-        env:
-          GITHUB_CONTEXT: ${{ toJson(github) }}
-        run: echo "$GITHUB_CONTEXT"
-
-      # Get commit message
-      - name: Get commit message
+      - name: Check release event and version tag
+        id: check
+        shell: bash
         run: |
           COMMIT_MESSAGE=$(git log --format=%s -n 1)
-          echo "COMMIT_MESSAGE=${COMMIT_MESSAGE}" >> $GITHUB_ENV
-      - name: Show commit message
-        run: echo "$COMMIT_MESSAGE"
-
-      - name: Determine if should abort publish
-        run: |
-          ABORT=false
-
-          if [[ "${{ env.COMMIT_MESSAGE }}" == *"--skip"* ]]; then
-            echo "Found --skip flag, aborting publish"
-            ABORT=true
-          elif [[ "${{ env.COMMIT_MESSAGE }}" != "chore(release):"* ]]; then
-            echo "Not a release commit"
-            ABORT=${{ !env.MOCK_PUBLISH }}
-          elif [[ "${{ github.event_name }}" == "push" && "${{ env.COMMIT_MESSAGE }}" != *"--tag="* ]]; then
-            echo "Push event without tag"
-            ABORT=${{ !env.MOCK_PUBLISH }}
+          if [[ "$COMMIT_MESSAGE" == *"--skip"* ]]; then
+            echo "Found --skip flag, skipping publish"
+            exit 0
           fi
 
-          echo "ABORT=$ABORT" >> $GITHUB_ENV
-          echo "Final ABORT value: $ABORT"
+          # Reserve latest (including the npm default) for merges into main.
+          dist_tag=latest
+          if [[ "$COMMIT_MESSAGE" =~ [[:space:]]--tag=([^[:space:]]+) ]]; then
+            dist_tag=${BASH_REMATCH[1]}
+          fi
+          if [[ "$MOCK_PUBLISH" != "true" ]]; then
+            if [[ "$COMMIT_MESSAGE" != "chore(release):"* ]]; then
+              echo "Not a release commit"
+              exit 0
+            fi
+            if [[ "$GITHUB_EVENT_NAME" == "push" && "$dist_tag" == "latest" ]] ||
+               [[ "$GITHUB_EVENT_NAME" == "pull_request" && "$dist_tag" != "latest" ]]; then
+              echo "Skipping $GITHUB_EVENT_NAME for npm tag $dist_tag"
+              exit 0
+            fi
+          fi
+
+          version=$(node -p 'require("./package.json").version')
+          if git ls-remote --exit-code --refs origin "refs/tags/v$version"; then
+            echo "Tag v$version already exists, skipping publish"
+            exit 0
+          elif [[ $? -ne 2 ]]; then
+            # Only exit code 2 means the remote was reachable and the tag was absent.
+            echo "::error::Failed to check remote tag v$version"
+            exit 1
+          fi
+
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "should_publish=true" >> "$GITHUB_OUTPUT"
 
   build-rust-binding:
     name: Build Rust Binding
     needs: [need-publish]
-    if: needs.need-publish.outputs.ABORT != 'true'
+    if: needs.need-publish.outputs.should_publish == 'true'
     uses: ./.github/workflows/build-rust-binding.yml
 
   build-rust-wasm:
     name: Build Rust WASM
     needs: [need-publish]
-    if: needs.need-publish.outputs.ABORT != 'true'
+    if: needs.need-publish.outputs.should_publish == 'true'
     uses: ./.github/workflows/build-rust-wasm.yml
 
   publish:
     permissions:
       contents: write # to create tags and refs
-      actions: write # to cancel running workflow (andymckay/cancel-action)
       issues: write # to create comment
       pull-requests: write # to create comment and so on
     name: Publish
     runs-on: ubuntu-24.04
     needs: [need-publish, build-rust-binding, build-rust-wasm]
-    if: needs.need-publish.outputs.ABORT != 'true'
+    if: needs.need-publish.outputs.should_publish == 'true'
     env:
-      CURRENT_VERSION: ''
+      CURRENT_VERSION: ${{ needs.need-publish.outputs.version }}
       PUBLISH_PARAMS: ''
     steps:
       # Setup
       - name: Checkout
         uses: actions/checkout@v5
-        with:
-          ref: ${{ github.ref_name }}
       - name: Setup pnpm
         uses: pnpm/action-setup@v4
         with:
@@ -136,35 +140,6 @@ jobs:
       - name: Show publish params
         if: github.event_name == 'push'
         run: echo "Publish pushing provide parameter [$PUBLISH_PARAMS]."
-
-      # Define ${CURRENT_VERSION}
-      - name: Set Current Version
-        shell: bash -ex {0}
-        run: |
-          CURRENT_VERSION=$(node -p 'require("./package.json").version')
-          echo "CURRENT_VERSION=${CURRENT_VERSION}" >> $GITHUB_ENV
-
-      # Check git tag
-      - name: Tag Check
-        id: tag_check
-        shell: bash -ex {0}
-        run: |
-          GET_API_URL="https://api.github.com/repos/${GITHUB_REPOSITORY}/git/ref/tags/v${CURRENT_VERSION}"
-          http_status_code=$(curl -LI $GET_API_URL -o /dev/null -w '%{http_code}\n' -s \
-            -H "Authorization: token ${GITHUB_TOKEN}")
-          if [ "$http_status_code" -ne "404" ] ; then
-            echo "::set-output name=exists_tag::true"
-          else
-            echo "::set-output name=exists_tag::false"
-          fi
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      # ------------------ If git tag already exists, skip -------------
-
-      - name: Git tag verification
-        if: steps.tag_check.outputs.exists_tag == false
-        uses: andymckay/cancel-action@0.3
 
       # Bootstrap project
       - name: Install dependencies
