@@ -16,7 +16,7 @@ import {
   resolveMainFilePath,
   SCRIPT_EXT
 } from '@tarojs/helper'
-import { getComponentName as getComponentNameFromSourceDir } from '@tarojs/runner-utils/bundler/componentName'
+import { getComponentName as getComponentNameFromSourceDir, getNpmComponentName } from '@tarojs/runner-utils/bundler/componentName'
 import { urlToRequest } from 'loader-utils'
 import EntryDependency from 'webpack/lib/dependencies/EntryDependency'
 
@@ -961,10 +961,7 @@ export default class TaroHarmonyPlugin {
   getComponentName (componentPath: string) {
     let componentName: string
     if (REG_NODE_MODULES.test(componentPath)) {
-      const nodeModulesRegx = new RegExp(REG_NODE_MODULES, 'gi')
-
-      componentName = componentPath.replace(this.context, '').replace(/\\/g, '/').replace(path.extname(componentPath), '')
-      componentName = componentName.replace(nodeModulesRegx, 'npm')
+      componentName = getNpmComponentName(componentPath, this.context)
     } else {
       componentName = getComponentNameFromSourceDir(componentPath, this.options.sourceDir)
     }
