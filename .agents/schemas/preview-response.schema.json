@@ -1,0 +1,148 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "Taro offline preview response v1",
+  "oneOf": [
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "ok", "error"],
+      "properties": {
+        "version": { "const": 1 },
+        "ok": { "const": false },
+        "error": { "const": "report-failed" }
+      }
+    },
+    {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["version", "ok", "dryRun", "report", "provenance", "publication", "result"],
+      "properties": {
+        "version": { "const": 1 },
+        "ok": { "const": true },
+        "dryRun": { "const": true },
+        "report": { "enum": ["issue-plan", "pr-plan", "test-summary", "triage-replay"] },
+        "provenance": {
+          "type": "object",
+          "required": ["source", "ruleVersion"],
+          "additionalProperties": false,
+          "properties": {
+            "source": { "enum": ["snapshot", "snapshot-and-checkout", "test-export", "historical-snapshots"] },
+            "ruleVersion": { "type": "integer", "minimum": 1 },
+            "labelPolicyId": { "$ref": "#/definitions/digest" },
+            "ranking": { "const": "rules" },
+            "comparison": { "const": "recorded-orders" }
+          }
+        },
+        "publication": {
+          "type": "object",
+          "required": ["reason", "writes", "digest"],
+          "additionalProperties": false,
+          "properties": {
+            "reason": { "enum": ["read-only", "empty", "unchanged", "search-unavailable", "create", "update"] },
+            "digest": { "anyOf": [{ "type": "null" }, { "$ref": "#/definitions/digest" }] },
+            "writes": {
+              "type": "array",
+              "maxItems": 1,
+              "items": {
+                "type": "object",
+                "additionalProperties": false,
+                "required": ["kind", "issueNumber", "body"],
+                "properties": {
+                  "kind": { "enum": ["create-comment", "update-comment"] },
+                  "issueNumber": { "$ref": "#/definitions/id" },
+                  "commentId": { "$ref": "#/definitions/id" },
+                  "body": { "type": "string", "minLength": 1 }
+                },
+                "if": { "properties": { "kind": { "const": "update-comment" } } },
+                "then": { "required": ["commentId"] },
+                "else": { "not": { "required": ["commentId"] } }
+              }
+            }
+          },
+          "if": { "properties": { "reason": { "enum": ["create", "update"] } } },
+          "then": { "properties": { "writes": { "minItems": 1 }, "digest": { "$ref": "#/definitions/digest" } } },
+          "else": { "properties": { "writes": { "maxItems": 0 } } }
+        },
+        "result": { "type": "object" }
+      },
+      "if": { "properties": { "report": { "const": "issue-plan" } } },
+      "else": { "properties": { "publication": { "properties": { "reason": { "const": "read-only" } } } } },
+      "oneOf": [
+        {
+          "properties": {
+            "report": { "const": "issue-plan" },
+            "provenance": {
+              "required": ["labelPolicyId", "ranking"],
+              "properties": { "source": { "const": "snapshot" } }
+            },
+            "result": {
+              "required": ["labels", "checks", "matches", "related", "missingInfo", "comment"],
+              "properties": {
+                "related": {
+                  "type": "array",
+                  "maxItems": 3,
+                  "uniqueItems": true,
+                  "items": { "$ref": "#/definitions/id" }
+                },
+                "missingInfo": {
+                  "type": "array",
+                  "items": { "enum": ["version", "reproduction", "steps", "platform"] }
+                },
+                "comment": { "type": "string" }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "report": { "const": "pr-plan" },
+            "provenance": { "properties": { "source": { "const": "snapshot-and-checkout" } } },
+            "result": {
+              "required": ["number", "risk", "tests", "reviewers", "missing"],
+              "properties": {
+                "number": { "$ref": "#/definitions/id" },
+                "risk": {
+                  "type": "object",
+                  "required": ["level", "reasons"],
+                  "properties": { "level": { "enum": ["low", "medium", "high"] } }
+                }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "report": { "const": "test-summary" },
+            "provenance": { "properties": { "source": { "const": "test-export" } } },
+            "result": {
+              "required": ["runner", "status", "passed", "failed", "skipped", "failedSuites", "failures"],
+              "properties": {
+                "runner": { "enum": ["jest", "vitest", "rust"] },
+                "status": { "enum": ["passed", "failed", "inconclusive"] },
+                "passed": { "$ref": "#/definitions/count" },
+                "failed": { "$ref": "#/definitions/count" },
+                "skipped": { "$ref": "#/definitions/count" },
+                "failedSuites": { "$ref": "#/definitions/count" }
+              }
+            }
+          }
+        },
+        {
+          "properties": {
+            "report": { "const": "triage-replay" },
+            "provenance": {
+              "required": ["labelPolicyId", "ranking", "comparison"],
+              "properties": { "source": { "const": "historical-snapshots" } }
+            },
+            "result": { "required": ["results", "metrics", "comparison"] }
+          }
+        }
+      ]
+    }
+  ],
+  "definitions": {
+    "count": { "type": "integer", "minimum": 0 },
+    "id": { "type": "integer", "minimum": 1, "maximum": 9007199254740991 },
+    "digest": { "type": "string", "pattern": "^[a-f0-9]{64}$" }
+  }
+}
