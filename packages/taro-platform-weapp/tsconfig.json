@@ -5,9 +5,7 @@
     "module": "ESNext",
     "sourceMap": true,
     "declaration": true,
-    "declarationDir": "types"
+    "declarationDir": "dist/types"
   },
-  "include": [
-    "./src"
-  ]
+  "include": ["./src"]
 }

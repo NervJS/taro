@@ -7,7 +7,7 @@ import traverse from '@babel/traverse'
 import * as t from '@babel/types'
 import { readConfig, REG_NODE_MODULES, resolveMainFilePath } from '@tarojs/helper'
 import * as mimeType from 'mime-types'
-import * as mkdirp from 'mkdirp'
+import { mkdirp } from 'mkdirp'
 import * as normalize from 'normalize-path'
 
 import { globalAny, TransformLinariaOption } from './types/index'

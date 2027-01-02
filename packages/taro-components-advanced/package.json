@@ -43,7 +43,7 @@
     "@tarojs/shared": "workspace:*",
     "@tarojs/taro": "workspace:*",
     "identity-obj-proxy": "^3.0.0",
-    "vue": "3.2.47"
+    "vue": "^3.5.0"
   },
   "peerDependencies": {
     "@tarojs/runtime": "workspace:~",

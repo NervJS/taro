@@ -4,7 +4,7 @@ import { nodeResolve } from '@rollup/plugin-node-resolve'
 import ts from '@rollup/plugin-typescript'
 import { merge } from 'lodash'
 import { defineConfig } from 'rollup'
-import externals from 'rollup-plugin-node-externals'
+import { nodeExternals as externals } from 'rollup-plugin-node-externals'
 
 import exportNameOnly from './build/rollup-plugin-export-name-only'
 

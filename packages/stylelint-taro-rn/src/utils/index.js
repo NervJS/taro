@@ -1,3 +1,4 @@
+export { declarationValueIndex } from './declarationValueIndex.js'
 export { endsWith } from './endsWith.js'
 export { hasInterpolation } from './hasInterpolation.js'
 export { hasLessInterpolation } from './hasLessInterpolation.js'

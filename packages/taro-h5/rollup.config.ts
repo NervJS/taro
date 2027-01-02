@@ -4,7 +4,7 @@ import ts from '@rollup/plugin-typescript'
 import { mergeWith } from 'lodash'
 import { defineConfig } from 'rollup'
 import { dts } from 'rollup-plugin-dts'
-import externals from 'rollup-plugin-node-externals'
+import { nodeExternals as externals } from 'rollup-plugin-node-externals'
 import postcss from 'rollup-plugin-postcss'
 
 import type { InputPluginOption, RollupOptions } from 'rollup'

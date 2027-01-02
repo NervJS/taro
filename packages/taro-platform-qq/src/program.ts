@@ -2,7 +2,7 @@ import { Weapp } from '@tarojs/plugin-platform-weapp'
 
 import { components } from './components'
 
-import type { IOptions } from '../../taro-platform-weapp/dist/types'
+import type { IOptions } from '@tarojs/plugin-platform-weapp'
 
 const PACKAGE_NAME = '@tarojs/plugin-platform-qq'
 

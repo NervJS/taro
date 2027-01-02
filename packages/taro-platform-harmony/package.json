@@ -44,13 +44,13 @@
     "@tarojs/taro": "workspace:*",
     "webpack-sources": "^3.2.3",
     "@babel/preset-react": "^7.24.1",
-    "webpack": "5.104.1"
+    "webpack": "^5.104.1"
   },
   "devDependencies": {
     "fast-glob": "^3.3.3",
-    "rollup": "^3.30.0",
+    "rollup": "^4.59.0",
     "rollup-plugin-copy": "workspace:*",
-    "rollup-plugin-node-externals": "^5.0.0",
+    "rollup-plugin-node-externals": "^7.1.1",
     "@rollup/plugin-typescript": "^12.1.2",
     "solid-js": "^1.8.17",
     "tslib": "^2.6.3"
