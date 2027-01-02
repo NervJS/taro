@@ -33,11 +33,13 @@ const { Link } = Taro
 
 function generateRequestUrlWithParams (url = '', params?: unknown) {
   params = typeof params === 'string' ? params : serializeParams(params)
+  const hashIndex = url.indexOf('#')
+  const fragment = hashIndex < 0 ? '' : url.slice(hashIndex)
+  let requestUrl = hashIndex < 0 ? url : url.slice(0, hashIndex)
   if (params) {
-    url += (~url.indexOf('?') ? '&' : '?') + params
+    requestUrl += (requestUrl.includes('?') ? '&' : '?') + params
   }
-  url = url.replace('?&', '?')
-  return url
+  return requestUrl.replace('?&', '?') + fragment
 }
 
 function _request (options: Partial<Taro.request.Option> = {}) {
