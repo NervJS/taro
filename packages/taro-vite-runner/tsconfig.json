@@ -9,7 +9,8 @@
     "module": "commonjs",
     "sourceMap": true,
     "esModuleInterop": true,
-    "preserveConstEnums": true
+    "preserveConstEnums": true,
+    "target": "ES2018"
   },
   "include": ["./src"],
   "exclude": ["./src/__tests__", "./src/template/comp.ts", "./src/template/custom-wrapper.ts"]

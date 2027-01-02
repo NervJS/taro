@@ -5,8 +5,7 @@ interface LoadingViewState {
   rotateValue: Animated.Value
 }
 
-// eslint-disable-next-line @typescript-eslint/no-empty-interface
-interface LoadingViewProps { }
+type LoadingViewProps = Record<string, unknown>
 
 const styles = StyleSheet.create({
   toastLoading: {

@@ -43,7 +43,7 @@ export function getComponentEventCallback (node: TaroElement, eventName: string,
   return null
 }
 
-// eslint-disable-next-line @typescript-eslint/ban-types
+// eslint-disable-next-line @typescript-eslint/no-unsafe-function-type
 function tapCallbackToNodeAndUpdate (node: TaroElement, eventName: string, callback: Function) {
   node._nodeInfo.eventMap[createEventTapName(eventName)] = true
   node[createEventOnName(eventName)] = (eventResult) => {
@@ -55,7 +55,7 @@ function tapCallbackToNodeAndUpdate (node: TaroElement, eventName: string, callb
   }
 }
 
-// eslint-disable-next-line @typescript-eslint/ban-types
+// eslint-disable-next-line @typescript-eslint/no-unsafe-function-type
 export async function setNodeEventCallbackAndTriggerComponentUpdate (node: TaroElement, eventName: string, callback: Function, isAsync = false) {
   if (isAsync) {
     // 阻塞函数执行，等待监听节点绑定上的回调函数
@@ -79,7 +79,7 @@ export async function setNodeEventCallbackAndTriggerComponentUpdate (node: TaroE
   }
 }
 
-// eslint-disable-next-line @typescript-eslint/ban-types
+// eslint-disable-next-line @typescript-eslint/no-unsafe-function-type
 export function bindAttributesCallback (node: TaroElement, _: string, callback: Function) {
   if (!node) return
 

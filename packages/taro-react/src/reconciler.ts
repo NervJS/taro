@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/indent */
 import { document, FormElement } from '@tarojs/runtime'
 import { isBoolean, isUndefined, noop } from '@tarojs/shared'
 import Reconciler from 'react-reconciler'

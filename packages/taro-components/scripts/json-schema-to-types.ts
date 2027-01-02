@@ -39,8 +39,7 @@ class GenerateTypes {
           this.jsonSchemas[componentName] = {}
         }
         this.jsonSchemas[componentName][type] = json
-      } catch (error) {
-        // console.log(error)
+      } catch {
         if (!this.jsonSchemas[componentName]) {
           this.jsonSchemas[componentName] = {}
         }

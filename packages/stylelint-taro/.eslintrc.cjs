@@ -5,11 +5,7 @@ module.exports = {
   rules: {
     ...config.rules,
     'no-use-before-define': 0,
-    '@typescript-eslint/ban-types': ['error', {
-      types: {
-        Function: false,
-        Object: false
-      }
-    }],
+    '@typescript-eslint/no-unsafe-function-type': 0,
+    '@typescript-eslint/no-wrapper-object-types': 0,
   }
 }

@@ -3,6 +3,16 @@ import { isFunction, isNumber } from '@tarojs/shared'
 
 import { throttle } from '../utils'
 
+interface IntersectionObserverEntryInit {
+  boundingClientRect: DOMRectInit
+  intersectionRatio: number
+  intersectionRect: DOMRectInit
+  isIntersecting: boolean
+  rootBounds: DOMRectInit | null
+  target: Element
+  time: DOMHighResTimeStamp
+}
+
 export function handleIntersectionObserverPolyfill () {
   // Exit early if all IntersectionObserver and IntersectionObserverEntry
   // features are natively supported.
