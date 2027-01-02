@@ -18,6 +18,7 @@ const TextBaseLineMap: Record<keyof Taro.CanvasContext.TextBaseline, CanvasTextB
 export class CanvasContext implements Taro.CanvasContext {
   __raw__: CanvasRenderingContext2D
   actions: IAction[] = []
+  private pendingDraw: Promise<void> = Promise.resolve()
 
   constructor (canvas, ctx) {
     this.canvas = canvas
@@ -117,23 +118,28 @@ export class CanvasContext implements Taro.CanvasContext {
    * @todo 每次 draw 都会读取 width 和 height
    */
   async draw (reserve?: boolean, callback?: (...args: any[]) => any): Promise<void> {
-    try {
+    const actions = this.actions.slice()
+    this.emptyActions()
+    const batch = this.pendingDraw.then(async () => {
       if (!reserve) {
         this.ctx.clearRect(0, 0, this.canvas.width, this.canvas.height)
       }
 
       // 部分 action 是异步的
-      for (const { func, args } of this.actions) {
+      for (const { func, args } of actions) {
         await func.apply(this.ctx, args)
       }
 
-      this.emptyActions()
       callback && callback()
-    } catch (e) {
-      /* eslint-disable no-throw-literal */
-      throw {
-        errMsg: e.message
-      }
+    })
+
+    // A rejected batch must not block later draws.
+    this.pendingDraw = batch.catch(() => {})
+    try {
+      await batch
+    } catch (error) {
+      // eslint-disable-next-line no-throw-literal
+      throw { errMsg: error.message }
     }
   }
 
