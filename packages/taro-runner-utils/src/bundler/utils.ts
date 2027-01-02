@@ -1,5 +1,6 @@
 import { networkInterfaces } from 'node:os'
 import path from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
 
 import { chalk, fs, PLATFORMS, recursiveMerge, resolveMainFilePath } from '@tarojs/helper'
 import { isArray, isBoolean, isFunction, PLATFORM_TYPE } from '@tarojs/shared'
@@ -169,42 +170,220 @@ export function getCssModuleOptions (cssModuleOptions: { namingPattern?: string,
   return recursiveMerge({}, defaultOptions, cssLoaderOption)
 }
 
-export function getBaseSassOptions (implementation: any) {
-  return {
-    sourceMap: true,
-    implementation,
-    sassOptions: {
-      outputStyle: 'expanded',
-      silenceDeprecations: ['legacy-js-api'],
-      importer (url, prev, done) {
-        // 让 sass-loader 处理 @import 'xx.scss'
-        const extname = path.extname(url)
-        if (extname === '.scss' || extname === '.sass' || extname === '.css' || !extname) {
-          return null
+const SASS_SKIP_IMPORTER_EXTS = new Set(['.scss', '.sass', '.css', ''])
+
+function createLegacyStaticAssetImporter () {
+  return function importer (url, prev, done) {
+    // 让 sass-loader 处理 @import 'xx.scss'
+    const extname = path.extname(url)
+    if (SASS_SKIP_IMPORTER_EXTS.has(extname)) {
+      return null
+    } else {
+      // 统一使用 node:fs 处理静态资源如 .png, 避免 webpack 寻找不到资源的问题
+      const filePath = path.resolve(path.dirname(prev), url)
+      fs.access(filePath, fs.constants.F_OK, (err) => {
+        if (err) {
+          // eslint-disable-next-line no-console
+          console.log(err)
+          done(null)
         } else {
-          // 统一使用 node:fs 处理静态资源如 .png, 避免 webpack 寻找不到资源的问题
-          const filePath = path.resolve(path.dirname(prev), url)
-          fs.access(filePath, fs.constants.F_OK, (err) => {
-            if (err) {
+          fs.readFile(filePath)
+            .then(res => {
+              done({ contents: res.toString() })
+            })
+            .catch(err2 => {
               // eslint-disable-next-line no-console
-              console.log(err)
-              return null
-            } else {
-              fs.readFile(filePath)
-                .then(res => {
-                  done({ contents: res.toString() })
-                })
-                .catch(err2 => {
-                  // eslint-disable-next-line no-console
-                  console.log(err2)
-                  return null
-                })
-            }
-          })
+              console.log(err2)
+              done(err2 instanceof Error ? err2 : new Error(String(err2)))
+            })
         }
+      })
+    }
+  }
+}
+
+function createModernStaticAssetImporter () {
+  return {
+    canonicalize (url: string, context: { containingUrl?: URL | null }) {
+      if (!context?.containingUrl || context.containingUrl.protocol !== 'file:') {
+        return null
+      }
+      let resolvedUrl: URL
+      try {
+        resolvedUrl = new URL(url, context.containingUrl)
+      } catch {
+        return null
+      }
+      if (resolvedUrl.protocol !== 'file:') {
+        return null
+      }
+      const filePath = fileURLToPath(resolvedUrl)
+      const extname = path.extname(filePath)
+      if (SASS_SKIP_IMPORTER_EXTS.has(extname)) {
+        return null
+      }
+      if (!fs.existsSync(filePath)) {
+        return null
+      }
+      return pathToFileURL(filePath)
+    },
+    load (canonicalUrl: URL) {
+      const filePath = fileURLToPath(canonicalUrl)
+      return {
+        contents: fs.readFileSync(filePath, 'utf8'),
+        syntax: 'scss' as const
       }
     }
   }
+}
+
+function resolveSassImplementation (implementation: any, sassLoaderOption?: Record<string, any>) {
+  const candidate = sassLoaderOption?.implementation ?? implementation
+  if (candidate) {
+    if (typeof candidate === 'object') {
+      return candidate
+    }
+    if (typeof candidate === 'string') {
+      try {
+        return require(candidate)
+      } catch {
+        return undefined
+      }
+    }
+    return candidate
+  }
+  try {
+    return require('sass')
+  } catch {
+    return undefined
+  }
+}
+
+function shouldUseLegacySassApi (sassLoaderOption?: Record<string, any>, implementation?: any): boolean {
+  const explicitApi = sassLoaderOption?.api
+  if (explicitApi === 'legacy') return true
+  if (explicitApi === 'modern' || explicitApi === 'modern-compiler') return false
+  if (implementation && typeof implementation.compileStringAsync !== 'function') {
+    return true
+  }
+  const userSassOptions = sassLoaderOption?.sassOptions
+  if (typeof userSassOptions === 'function') return true
+  if (!userSassOptions || typeof userSassOptions !== 'object') return false
+  return Boolean(
+    userSassOptions.importer ||
+    userSassOptions.includePaths ||
+    userSassOptions.functions ||
+    userSassOptions.fiber
+  )
+}
+
+function normalizeModernSassOptions (
+  baseSassOptions: Record<string, any>,
+  userSassOptions: Record<string, any>,
+  modernImporter: ReturnType<typeof createModernStaticAssetImporter>
+) {
+  const normalizedUserSassOptions = { ...userSassOptions }
+  if (normalizedUserSassOptions.outputStyle && !normalizedUserSassOptions.style) {
+    normalizedUserSassOptions.style = normalizedUserSassOptions.outputStyle
+  }
+  delete normalizedUserSassOptions.outputStyle
+  if (normalizedUserSassOptions.indentedSyntax !== undefined && !normalizedUserSassOptions.syntax) {
+    normalizedUserSassOptions.syntax = normalizedUserSassOptions.indentedSyntax ? 'indented' : 'scss'
+  }
+  delete normalizedUserSassOptions.indentedSyntax
+
+  const userImporters = normalizedUserSassOptions.importers
+    ? (Array.isArray(normalizedUserSassOptions.importers) ? normalizedUserSassOptions.importers : [normalizedUserSassOptions.importers])
+    : []
+  delete normalizedUserSassOptions.importers
+
+  const mergedSassOptions = recursiveMerge<any>({}, baseSassOptions, normalizedUserSassOptions)
+  mergedSassOptions.importers = [...userImporters, modernImporter]
+  return mergedSassOptions
+}
+
+export function getBaseSassOptions (implementation: any, sassLoaderOption?: Record<string, any>, isIndented = false) {
+  const effectiveImplementation = sassLoaderOption?.implementation ?? implementation
+  const resolvedImplementation = resolveSassImplementation(implementation, sassLoaderOption)
+
+  if (shouldUseLegacySassApi(sassLoaderOption, resolvedImplementation)) {
+    const baseOptions: Record<string, any> = {
+      sourceMap: true,
+      api: 'legacy',
+      sassOptions: {
+        outputStyle: 'expanded',
+        silenceDeprecations: ['legacy-js-api'],
+        ...(isIndented ? { indentedSyntax: true } : {}),
+        importer: createLegacyStaticAssetImporter()
+      }
+    }
+    if (!sassLoaderOption) {
+      return {
+        ...baseOptions,
+        implementation: effectiveImplementation
+      }
+    }
+    const { sassOptions: userSassOptions, ...restLoaderOption } = sassLoaderOption
+    delete restLoaderOption.implementation
+    if (typeof userSassOptions === 'function') {
+      const defaultLegacySassOptions = baseOptions.sassOptions
+      const merged = recursiveMerge<any>({}, baseOptions, restLoaderOption)
+      merged.implementation = effectiveImplementation
+      merged.sassOptions = (loaderContext: any) => {
+        const resolved = userSassOptions(loaderContext)
+        if (!resolved || typeof resolved !== 'object') {
+          return defaultLegacySassOptions
+        }
+        return recursiveMerge<any>({}, defaultLegacySassOptions, resolved)
+      }
+      return merged
+    }
+    const merged = recursiveMerge<any>({}, baseOptions, restLoaderOption, userSassOptions ? { sassOptions: userSassOptions } : {})
+    merged.implementation = effectiveImplementation
+    return merged
+  }
+
+  const modernImporter = createModernStaticAssetImporter()
+  const defaultApi = typeof resolvedImplementation?.initAsyncCompiler === 'function' ? 'modern-compiler' : 'modern'
+  const baseOptions: Record<string, any> = {
+    sourceMap: true,
+    api: defaultApi,
+    sassOptions: {
+      style: 'expanded',
+      ...(isIndented ? { syntax: 'indented' } : {}),
+      importers: [modernImporter]
+    }
+  }
+
+  if (!sassLoaderOption) {
+    return {
+      ...baseOptions,
+      implementation: effectiveImplementation
+    }
+  }
+
+  const { sassOptions: userSassOptions, ...restLoaderOption } = sassLoaderOption
+  delete restLoaderOption.implementation
+  if (typeof userSassOptions === 'function') {
+    const defaultModernSassOptions = baseOptions.sassOptions
+    const merged = recursiveMerge<any>({}, baseOptions, restLoaderOption)
+    merged.implementation = effectiveImplementation
+    merged.sassOptions = (loaderContext: any) => {
+      const resolved = userSassOptions(loaderContext)
+      if (!resolved || typeof resolved !== 'object') {
+        return defaultModernSassOptions
+      }
+      return normalizeModernSassOptions(defaultModernSassOptions, resolved, modernImporter)
+    }
+    return merged
+  }
+
+  const merged = recursiveMerge<any>({}, baseOptions, restLoaderOption)
+  merged.implementation = effectiveImplementation
+  if (userSassOptions && typeof userSassOptions === 'object') {
+    merged.sassOptions = normalizeModernSassOptions(merged.sassOptions, userSassOptions, modernImporter)
+  }
+  return merged
 }
 
 export function normalizeCopyPatterns (appPath: string, copy: ICopyOptions) {

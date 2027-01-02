@@ -71,6 +71,7 @@ export function Dynamic<T extends ValidComponent> (props: DynamicProps<T>): JSX.
     const component = cached()
     switch (typeof component) {
       case 'function':
+        // @ts-expect-error Solid dev marker replaced at build time
         // eslint-disable-next-line no-constant-condition
         if ('_DX_DEV_') Object.assign(component, { [$DEVCOMP]: true })
         return untrack(() => component(others))

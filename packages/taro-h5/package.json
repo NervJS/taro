@@ -71,12 +71,12 @@
     "mock-socket": "^7.1.0",
     "swiper": "11.1.15",
     "react-test-renderer": "^18.2.0",
-    "rollup": "^3.30.0",
-    "rollup-plugin-node-externals": "^5.0.0",
+    "rollup": "^4.59.0",
+    "rollup-plugin-node-externals": "^7.1.1",
     "@rollup/plugin-typescript": "^12.1.2",
     "@rollup/plugin-node-resolve": "^15.2.3",
     "rollup-plugin-dts": "^6.2.1",
-    "vue": "^3.4.25"
+    "vue": "^3.5.0"
   },
   "peerDependencies": {
     "@tarojs/components": "workspace:~"

@@ -1,5 +1,4 @@
 import {
-  recursiveMerge,
   REG_FONT,
   REG_IMAGE,
   REG_MEDIA,
@@ -56,7 +55,8 @@ export function createBundlerModule (adapter: IBundlerModuleAdapter | IBundlerMo
     options
   })
 
-  const getBaseSassOptionsImpl = () => getBaseSassOptions(loadModule('sass'))
+  const getBaseSassOptionsImpl = (sassLoaderOption?, isIndented = false) =>
+    getBaseSassOptions(loadModule('sass'), sassLoaderOption, isIndented)
 
   return class {
     static getLoader = getLoader
@@ -86,16 +86,12 @@ export function createBundlerModule (adapter: IBundlerModuleAdapter | IBundlerMo
     static getBaseSassOptions = getBaseSassOptionsImpl
 
     static getSassLoader = (sassLoaderOption?) => {
-      const options = recursiveMerge<any>({}, getBaseSassOptionsImpl(), {
-        sassOptions: {
-          indentedSyntax: true
-        }
-      }, sassLoaderOption)
+      const options = getBaseSassOptionsImpl(sassLoaderOption, true)
       return getLoader('sass-loader', options)
     }
 
     static getScssLoader = (sassLoaderOption?) => {
-      const options = recursiveMerge({}, getBaseSassOptionsImpl(), sassLoaderOption)
+      const options = getBaseSassOptionsImpl(sassLoaderOption, false)
       return getLoader('sass-loader', options)
     }
 

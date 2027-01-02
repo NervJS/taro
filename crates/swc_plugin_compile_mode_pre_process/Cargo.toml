@@ -10,7 +10,7 @@ crate-type = ["cdylib"]
 serde = { workspace = true }
 serde_json = { workspace = true }
 swc_core = { workspace = true }
-regex = "1.10.2"
+regex = { workspace = true }
 rustc-hash = "1.1.0"
 
 [dev-dependencies]

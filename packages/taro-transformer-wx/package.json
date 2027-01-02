@@ -50,7 +50,7 @@
     "eslint-plugin-taro": "workspace:*",
     "lodash": "^4.18.0",
     "prettier": "^2.8.8",
-    "typescript": "~5.4.5"
+    "typescript": "~5.9.3"
   },
   "devDependencies": {
     "@types/babel__core": "^7.20.5",

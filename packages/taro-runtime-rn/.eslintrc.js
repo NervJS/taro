@@ -6,6 +6,8 @@ module.exports = {
     ...config.rules,
     'no-empty': 0,
     'react/display-name': 0,
-    '@typescript-eslint/ban-types': 0,
+    '@typescript-eslint/no-empty-object-type': 0,
+    '@typescript-eslint/no-unsafe-function-type': 0,
+    '@typescript-eslint/no-wrapper-object-types': 0,
   }
 }

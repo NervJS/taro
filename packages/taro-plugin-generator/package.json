@@ -48,6 +48,6 @@
     "@types/babel__generator": "^7.6.8",
     "@types/babel__traverse": "^7.20.6",
     "@types/inquirer": "^8.2.1",
-    "typescript": "~5.4.5"
+    "typescript": "~5.9.3"
   }
 }

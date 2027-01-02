@@ -22,7 +22,7 @@
   },
   "devDependencies": {
     "@tarojs/helper": "workspace:*",
-    "vue": "3.2.47"
+    "vue": "^3.5.0"
   },
   "peerDependencies": {
     "@tarojs/helper": "workspace:*"

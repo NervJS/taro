@@ -10,7 +10,8 @@
     "outDir": "dist",
     "preserveConstEnums": true,
     "rootDir": "./src",
-    "sourceMap": true
+    "sourceMap": true,
+    "target": "ES2018"
   },
   "include": ["./src", "../taro-webpack5-runner/types"],
   "exclude": ["./src/__tests__"]

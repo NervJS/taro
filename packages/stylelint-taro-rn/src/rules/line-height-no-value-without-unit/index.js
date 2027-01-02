@@ -1,7 +1,6 @@
 import stylelint from 'stylelint'
-import declarationValueIndex from 'stylelint/lib/utils/declarationValueIndex.cjs'
 
-import { namespace } from '../../utils/index.js'
+import { declarationValueIndex, namespace } from '../../utils/index.js'
 
 export const ruleName = namespace('line-height-no-value-without-unit')
 

@@ -20,7 +20,8 @@ const config: Config = {
     url: 'https://taro.aotu.io',
   },
   transform: {
-    '^.+\\.m?[tj]sx?$': [
+    '^.+\\.m?jsx?$': [require.resolve('babel-jest'), { rootMode: 'upward' }],
+    '^.+\\.tsx?$': [
       'ts-jest',
       {
         diagnostics: false,
