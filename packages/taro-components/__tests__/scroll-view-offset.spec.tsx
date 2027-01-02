@@ -192,7 +192,7 @@ it.each([[false, false], [false, true], [true, false], [true, true]])('keeps no-
     }
     el.__taroLegacyScrollAnchor = false
     await page.waitForChanges()
-    expect(target.scrollIntoView).toHaveBeenCalledTimes(!marker && anchorFirst ? 0 : 1)
+    expect(target.scrollIntoView).toHaveBeenCalledTimes(1)
     expect(el.scrollTop).toBe(anchorFirst ? 400 : 150)
   } finally {
     scrollTo.mockRestore()
@@ -219,6 +219,27 @@ it.each([
     root.setAttribute(prop, String(value))
     await page.waitForChanges()
     expect([root.scrollLeft, root.scrollTop]).toEqual([left, top])
+  } finally {
+    scrollTo.mockRestore()
+  }
+})
+
+it.each([[undefined, 1100], [0, 0]] as const)('keeps the expected outer scroll with offset %s', async (offset, expectedPageTop) => {
+  const { page, root, target, scrollTo } = await createOffsetFixture({ mpScrollIntoViewAlignment: 'start' })
+  page.win.scrollY = 0
+  target.scrollIntoView = jest.fn(() => {
+    page.win.scrollY = 1100
+    root.scrollTop = 150
+  })
+
+  try {
+    if (offset !== undefined) root.setAttribute('scroll-into-view-offset', String(offset))
+    root.setAttribute('scroll-into-view', 'anchor')
+    root.setAttribute('scroll-top', '150')
+    await page.waitForChanges()
+
+    expect(root.scrollTop).toBe(150)
+    expect(page.win.scrollY).toBe(expectedPageTop)
   } finally {
     scrollTo.mockRestore()
   }

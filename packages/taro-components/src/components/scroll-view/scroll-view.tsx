@@ -140,20 +140,17 @@ export class ScrollView implements ComponentInterface {
         this.coordinatesAfterAnchor = {}
         return
       }
-      // An explicit offset takes precedence over controlled coordinates. Without
-      // one, run the native anchor first for any axis still needing alignment.
-      const { top, left } = this.coordinatesAfterAnchor
       if (this.mpScrollIntoViewOffset != null) {
         this.applyPendingCoordinates()
         this.mpScrollIntoViewMethod(this.mpScrollIntoView)
         return
       }
-      if ((top == null && left == null) || (this.scrollY && top == null) || (this.scrollX && left == null)) {
-        this.mpScrollIntoViewMethod(this.mpScrollIntoView)
-        // Native scrolling may have changed even a previously cached coordinate.
-        if (top != null) this._scrollTop = this.el.scrollTop
-        if (left != null) this._scrollLeft = this.el.scrollLeft
-      }
+      // The native anchor also brings the container into the outer viewport.
+      const { top, left } = this.coordinatesAfterAnchor
+      this.mpScrollIntoViewMethod(this.mpScrollIntoView)
+      // Native scrolling may have changed even a previously cached coordinate.
+      if (top != null) this._scrollTop = this.el.scrollTop
+      if (left != null) this._scrollLeft = this.el.scrollLeft
       this.applyPendingCoordinates()
     })
   }
