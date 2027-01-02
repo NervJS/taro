@@ -35,7 +35,7 @@ export function getOutput<T extends IMiniBuildConfig | IH5BuildConfig = CommonBu
 ${file === 'dist/runtime.js' ? '' : fs.readFileSync(file)}
 `
   }, '')
-  fs.rmdirSync(config.outputRoot || '', { recursive: true })
+  fs.rmSync(config.outputRoot || '', { recursive: true, force: true })
   return output
 }
 

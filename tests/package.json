@@ -29,8 +29,8 @@
     "@tarojs/plugin-platform-swan": "workspace:*",
     "@tarojs/plugin-platform-tt": "workspace:*",
     "babel-preset-taro": "workspace:*",
-    "babel-loader": "8.2.1",
-    "copy-webpack-plugin": "^12.0.2",
+    "babel-loader": "^10.1.1",
+    "copy-webpack-plugin": "^14.0.0",
     "memfs": "^4.9.1",
     "globby": "^12.0.2",
     "@babel/core": "^7.24.7",
@@ -39,7 +39,7 @@
     "tapable": "^2.2.1",
     "vue-loader": "^17.0.0",
     "webpack-chain": "^6.5.1",
-    "webpack": "5.104.1",
+    "webpack": "^5.104.1",
     "webpack-merge": "^5.10.0"
   }
 }
