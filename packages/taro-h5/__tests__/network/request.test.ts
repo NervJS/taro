@@ -10,6 +10,18 @@ describe('request', () => {
     fetch.resetMocks()
   })
 
+  test('appends GET data before a fragment containing a query and another hash', async () => {
+    fetch.once('{}')
+    await Taro.request({ url: '/items#detail?tab=1#top', data: { page: 2 } })
+    expect(fetch.mock.calls[0][0]).toBe('/items?page=2#detail?tab=1#top')
+  })
+
+  test('appends HEAD data to the existing query before the fragment', async () => {
+    fetch.once('')
+    await Taro.request({ url: '/items?a=1#detail', method: 'HEAD', data: 'page=2' })
+    expect(fetch.mock.calls[0][0]).toBe('/items?a=1&page=2#detail')
+  })
+
   test('should return fetch data', () => {
     const success = jest.fn()
     const fail = jest.fn()
