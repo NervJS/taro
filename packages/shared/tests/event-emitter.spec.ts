@@ -3,6 +3,23 @@ import { describe, expect, test, vi } from 'vitest'
 import { Events } from '../src/event-emitter'
 
 describe('Events', () => {
+  test('#once 与 on 使用相同的回调上下文，未指定时使用事件实例', () => {
+    const events = new Events()
+    const context = {}
+    const receivers: unknown[] = []
+    function record (this: unknown) {
+      receivers.push(this)
+    }
+
+    events.once('item', record, context)
+    events.once('item', record)
+    events.trigger('item').trigger('item')
+
+    expect(receivers).toHaveLength(2)
+    expect(receivers[0]).toBe(context)
+    expect(receivers[1]).toBe(events)
+  })
+
   test('#once 回调内再次 trigger 同一事件时只执行一次', () => {
     const events = new Events()
     const spy = vi.fn(() => {
