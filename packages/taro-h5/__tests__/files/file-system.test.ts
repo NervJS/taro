@@ -393,6 +393,20 @@ it('reads a classic ZIP with a locator signature inside its last extra field', a
   expect(fs.readFileSync('out/hello.txt', 'utf8')).toBe('hello world')
 })
 
+it('rejects a ZIP whose parsed entries omit a declared file', async () => {
+  const archive = zipSync({ a: text('first'), b: text('second') })
+  const view = new DataView(archive.buffer, archive.byteOffset, archive.byteLength)
+  // The classic end record declares two entries in total, but only one on this disk.
+  view.setUint16(archive.length - 22 + 8, 1, true)
+  fs.writeFileSync('partial.zip', buffer(archive))
+  fs.mkdirSync('out')
+
+  const error = { errMsg: expect.stringContaining('invalid ZIP entry count') }
+  await expect(fs.readZipEntry({ filePath: 'partial.zip', entries: 'all' })).rejects.toMatchObject(error)
+  await expect(call(fs, 'unzip', { zipFilePath: 'partial.zip', targetPath: 'out' })).rejects.toMatchObject(error)
+  expect(fs.readdirSync('out')).toEqual([])
+})
+
 it('rejects a ZIP64 archive with a real locator', async () => {
   // Python zipfile with ZIP64_LIMIT = 0, containing a single file named a.
   fs.writeFileSync('test.zip', buffer(Buffer.from('504b03042d00000000000000210043beb7e8ffffffffffffffff0100140061010010000100000000000000010000000000000061504b01022d032d00000000000000210043beb7e8ffffffffffffffff010014000000000000000000800100000000610100100001000000000000000100000000000000504b06062c000000000000002d002d0000000000000000000100000000000000010000000000000043000000000000003400000000000000504b060700000000770000000000000001000000504b0506000000000100010043000000340000000000', 'hex')))

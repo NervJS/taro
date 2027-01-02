@@ -98,6 +98,7 @@ function zipEntries (data: Uint8Array) {
       return false
     }
   })
+  if (Object.keys(files).length !== u16(end + 10)) throw new Error('invalid ZIP entry count')
   return files
 }
 
