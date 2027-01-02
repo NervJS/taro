@@ -7,7 +7,7 @@ export class SocketTask {
   OPEN: number
   CLOSING: number
   CLOSED: number
-  closeDetail: { code: any, reason: any }
+  closeDetail?: { code: any, reason: any }
   _destroyWhenClose?: () => void
 
   constructor (url, protocols) {
@@ -55,15 +55,28 @@ export class SocketTask {
 
     const {
       code = 1000,
-      reason = 'server complete,close',
+      reason,
+      fail,
       success,
       complete
     } = opts
 
-    this.closeDetail = { code, reason }
-    // 主动断开时需要重置链接数
+    const previous = this.closeDetail
+    this.closeDetail = { code, reason: reason ?? 'server complete,close' }
+    try {
+      if (opts.code === undefined && reason === undefined) {
+        this.ws.close()
+      } else {
+        this.ws.close(code, reason)
+      }
+    } catch (error) {
+      this.closeDetail = previous
+      const res = { errMsg: 'closeSocket:fail ' + error.message }
+      isFunction(fail) && fail(res)
+      isFunction(complete) && complete(res)
+      return Promise.reject(res)
+    }
     this._destroyWhenClose && this._destroyWhenClose()
-    this.ws.close()
 
     const res = { errMsg: 'closeSocket:ok' }
     isFunction(success) && success(res)
@@ -80,8 +93,8 @@ export class SocketTask {
   }
 
   onClose (func) {
-    this.ws.onclose = () => {
-      func(this.closeDetail || { code: 1006, reason: 'abnormal closure' })
+    this.ws.onclose = ({ code, reason }) => {
+      func(this.closeDetail || { code, reason })
     }
   }
 
