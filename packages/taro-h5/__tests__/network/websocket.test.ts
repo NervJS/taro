@@ -136,7 +136,7 @@ describe('websocket', () => {
       complete
     })
       .then((task: any) => {
-        const closeCode = 100
+        const closeCode = 4001
         const closeReason = 'yeah'
         jest.spyOn(task.ws, 'send')
         jest.spyOn(task.ws, 'close')
@@ -155,7 +155,6 @@ describe('websocket', () => {
             reason: closeReason
           })
             .then(res => {
-              expect(task.ws.close).toHaveBeenCalled()
               expect(res.errMsg).toMatch('closeSocket:ok')
             })
         })
@@ -164,6 +163,7 @@ describe('websocket', () => {
           expect(connected.mock.calls.length).toBe(1)
           expect(success.mock.calls[0][0].errMsg).toMatch(expectMsg)
           expect(complete.mock.calls[0][0].errMsg).toMatch(expectMsg)
+          expect(task.ws.close).toHaveBeenCalledWith(closeCode, closeReason)
           expect(code).toBe(closeCode)
           expect(reason).toBe(closeReason)
           done()
