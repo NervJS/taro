@@ -74,7 +74,7 @@ export class Events {
     if (typeof events === 'symbol') {
       _events = [events]
     } else {
-      _events = events ? events.split(Events.eventSplitter) : Object.keys(calls)
+      _events = events ? events.split(Events.eventSplitter) : Reflect.ownKeys(calls)
     }
     while ((event = _events.shift())) {
       let node: any = calls[event]

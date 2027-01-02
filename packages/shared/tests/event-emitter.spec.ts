@@ -373,4 +373,31 @@ describe('Events', () => {
     expect(spy).toBeCalledTimes(1)
     expect(throwing).toBeCalledTimes(1)
   })
+
+  test('#off 按回调跨事件解绑时同时处理字符串和 symbol', () => {
+    const events = new Events()
+    const key = Symbol('item')
+    const removed = vi.fn()
+    const kept = vi.fn()
+    events.on('item', removed).once(key, removed).on(key, kept)
+
+    events.off(undefined, removed)
+    events.trigger('item').trigger(key)
+
+    expect(removed).not.toHaveBeenCalled()
+    expect(kept).toHaveBeenCalledTimes(1)
+  })
+
+  test('#off 按 context 解绑时保留其他上下文的 symbol 监听器', () => {
+    const events = new Events()
+    const key = Symbol('item')
+    const context = {}
+    const callback = vi.fn()
+    events.on(key, callback, context).on(key, callback, {})
+
+    events.off(undefined, undefined, context)
+    events.trigger(key)
+
+    expect(callback).toHaveBeenCalledTimes(1)
+  })
 })
