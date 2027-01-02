@@ -32,7 +32,11 @@ describe('canvas export dimensions', () => {
       fileType: 'jpg',
       quality: 0.7
     })
-    expect(drawImage).toHaveBeenCalledWith(source, 10, 20, 30, 40, 0, 0, 60, 80)
+    expect(drawImage).toHaveBeenNthCalledWith(1, source, 10, 20, 30, 40, 0, 0, 30, 40)
+    const cropped = drawImage.mock.calls[1][0]
+    expect(cropped).not.toBe(source)
+    expect(cropped).toMatchObject({ width: 30, height: 40 })
+    expect(drawImage).toHaveBeenNthCalledWith(2, cropped, 0, 0, 60, 80)
     const encode = jest.mocked(HTMLCanvasElement.prototype.toDataURL)
     expect(encode.mock.contexts[0]).toMatchObject({ width: 60, height: 80 })
     expect(encode).toHaveBeenCalledWith('image/jpeg', 0.7)
@@ -42,7 +46,14 @@ describe('canvas export dimensions', () => {
 
   test('defaults to the remaining source area and keeps unspecified dimensions', async () => {
     await canvasToTempFilePath({ canvasId: 'test', x: 10, y: 20, destHeight: 65 })
-    expect(drawImage).toHaveBeenCalledWith(source, 10, 20, 290, 130, 0, 0, 290, 65)
+    expect(drawImage).toHaveBeenCalledWith(source, 10, 20, 290, 130, 0, 0, 290, 130)
+    expect(drawImage).toHaveBeenLastCalledWith(expect.any(HTMLCanvasElement), 0, 0, 290, 65)
+  })
+
+  test('scales the full canvas without an intermediate copy', async () => {
+    await canvasToTempFilePath({ canvasId: 'test', destWidth: 150, destHeight: 75 })
+    expect(drawImage).toHaveBeenCalledTimes(1)
+    expect(drawImage).toHaveBeenCalledWith(source, 0, 0, 150, 75)
   })
 
   test('rejects an empty output instead of exporting the entire source', async () => {

@@ -33,21 +33,31 @@ function getExportCanvas (canvas: HTMLCanvasElement, options: Taro.canvasToTempF
     destWidth = width, destHeight = height
   } = options
 
-  if (x === 0 && y === 0 && width === canvas.width && height === canvas.height &&
-      destWidth === width && destHeight === height) {
-    return canvas
-  }
   if (![x, y].every(Number.isFinite) ||
       ![width, height, destWidth, destHeight].every(size => Number.isFinite(size) && size > 0)) {
     throw new Error('invalid canvas dimensions')
   }
 
-  const output = document.createElement('canvas')
-  output.width = destWidth
-  output.height = destHeight
-  if (!output.width || !output.height) throw new Error('invalid canvas dimensions')
-  const ctx = output.getContext('2d')
+  // Isolate the crop before scaling so interpolation cannot sample adjacent pixels.
+  let source = canvas
+  if (x !== 0 || y !== 0 || width !== canvas.width || height !== canvas.height) {
+    const crop = createSurface(width, height)
+    crop.ctx.drawImage(canvas, x, y, width, height, 0, 0, width, height)
+    source = crop.canvas
+  }
+  if (destWidth === width && destHeight === height) return source
+
+  const output = createSurface(destWidth, destHeight)
+  output.ctx.drawImage(source, 0, 0, destWidth, destHeight)
+  return output.canvas
+}
+
+function createSurface (width: number, height: number) {
+  const canvas = document.createElement('canvas')
+  canvas.width = width
+  canvas.height = height
+  if (!canvas.width || !canvas.height) throw new Error('invalid canvas dimensions')
+  const ctx = canvas.getContext('2d')
   if (!ctx) throw new Error('canvas context is not available')
-  ctx.drawImage(canvas, x, y, width, height, 0, 0, output.width, output.height)
-  return output
+  return { canvas, ctx }
 }
