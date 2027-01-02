@@ -49,7 +49,7 @@ export class Events {
       }
       fired = true
       try {
-        callback.apply(this, args)
+        callback.apply(context || this, args)
       } finally {
         this.off(events, wrapper, context)
       }
